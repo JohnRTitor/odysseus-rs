@@ -1,6 +1,6 @@
 [package]
 name = "odysseus-llm"
-description = "LLM provider request shaping: the payload builders and the local-cache affinity gate."
+description = "LLM provider request shaping: the payload builders, the message sanitiser, and the call layer over an injected transport."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,12 @@ workspace = true
 
 [dependencies]
 serde_json = { workspace = true }
+
+# No HTTP client on purpose. `AGENTS.md` §8 allows `odysseus-llm` to depend on
+# `reqwest`, but adding one here is a `Cargo.lock` change, and the call layer
+# takes its transport as an injected trait instead — the same seam
+# `crates/web/src/routes/mod.rs` uses. The retry policy, the sanitiser and the
+# consolidation are then testable with a fake transport and no network.
 
 [dev-dependencies]
 # `AGENTS.md` §11 asks for a property test on a parser. The Anthropic version

@@ -26,6 +26,7 @@
 pub mod auth;
 pub mod model_endpoints;
 pub mod oauth;
+pub mod sessions;
 pub mod system;
 
 use std::{collections::BTreeMap, fmt, sync::Arc, time::Duration};
@@ -64,6 +65,19 @@ pub trait HttpTransport: Send + Sync + fmt::Debug {
         body: &PostBody,
         timeout: Duration,
     ) -> Result<ProbeResponse, TransportError>;
+
+    /// Whether this transport can reach anything at all.
+    ///
+    /// The production default cannot ([`UnavailableTransport`]), and a route
+    /// that needs an outbound call has to be able to tell "this server has no
+    /// transport" from "the remote server refused" — the first is a 503 on
+    /// this side, the second is the caller's problem, and answering both with
+    /// the same status would blame the caller for a gap that is ours.
+    ///
+    /// Defaults to `true`: a transport that exists is assumed to work.
+    fn is_available(&self) -> bool {
+        true
+    }
 }
 
 /// The body of an outbound POST.
@@ -145,6 +159,10 @@ impl HttpTransport for UnavailableTransport {
         Err(TransportError::Failed(String::from(
             "no HTTP transport is configured",
         )))
+    }
+
+    fn is_available(&self) -> bool {
+        false
     }
 }
 

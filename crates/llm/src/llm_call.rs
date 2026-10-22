@@ -1,0 +1,1118 @@
+//! The call layer: the retry wrapper, and the request every provider call goes
+//! through.
+//!
+//! Ports `llm_call` (`src/llm_core.py:1969`) and `llm_call_async`
+//! (`src/llm_core.py:2262`), including the retry policy of the latter.
+//!
+//! # The transport is injected
+//!
+//! This crate has no HTTP client. `AGENTS.md` §8 allows `odysseus-llm` to
+//! depend on `reqwest`, but adding it here is a `Cargo.lock` change, so the
+//! transport is a **trait** instead — the same shape `crates/web/src/routes/mod.rs`
+//! uses for its outbound calls:
+//!
+//! * [`LlmTransport`] is the outbound surface, and the caller supplies it.
+//! * [`RequestBody`] is a distinct type with a redacting `Debug`, because a
+//!   request body carries the user's own words.
+//! * [`UnavailableTransport`] fails loudly instead of fabricating a success.
+//!
+//! The result is that the retry policy, the sanitiser and the consolidation
+//! are all testable with a fake transport and no network at all.
+//!
+//! # What is retried, and what is not
+//!
+//! The Python's retry lives in `llm_call_async`; its synchronous sibling does
+//! not retry at all. This port has one call layer, and it carries the async
+//! path's policy:
+//!
+//! * **A provider status is retried only for `429`, `502`, `503` and `504`.**
+//!   Every other status — `400`, `401`, `403`, `404`, `422`, and also `500` —
+//!   is raised immediately. A blanket "retry any error" would hammer a
+//!   provider that has already said the request is wrong, and would turn one
+//!   bad request into three.
+//! * **A transport failure is retried for everything except a request that
+//!   could not be configured.** A connect error, a connect timeout, a read,
+//!   pool or write timeout, a protocol error and a network error are all
+//!   transient as far as the Python is concerned; a malformed request is not.
+//! * **The attempt count is three, in total.** `LLMConfig.MAX_RETRIES` is 3
+//!   and the Python's loop is `while attempt < max_retries`, so three is the
+//!   number of *attempts*, not three attempts after the first.
+//!
+//! The dead-host cooldown (`DEAD_HOST_COOLDOWN`, `src/llm_core.py:231`) is
+//! **not** part of this port — it is a separate task, and it is entangled with
+//! the retry path in one place only: the Python stops retrying a connect
+//! failure once the host has been marked dead, and reports HTTP 503 instead.
+//! Without the cooldown, a connect failure is retried until the attempts run
+//! out and is then reported as HTTP 503, which is the same status the Python
+//! reports. See [`TransportError::Connect`].
+//!
+//! # The call is synchronous
+//!
+//! The transport is a blocking one, so the whole call blocks: the caller must
+//! run it on a blocking task (`AGENTS.md` §6), not on the async runtime.
+
+use std::{collections::BTreeMap, fmt, time::Duration};
+
+use serde_json::Value;
+
+use crate::{
+    cache_affinity::UrlParts,
+    payloads::{
+        build_anthropic_headers, build_anthropic_payload, build_ollama_payload,
+        build_openai_payload, is_falsy, python_str,
+    },
+    sanitize::{consolidate_system_messages, sanitize_llm_messages},
+};
+
+/// The number of attempts a call makes before it gives up.
+///
+/// Ports `LLMConfig.MAX_RETRIES` (`src/llm_core.py:147`).
+///
+/// The Python's loop is `while attempt < max_retries`, so this is the *total*
+/// number of attempts: one call and two retries.
+pub const MAX_RETRIES: u32 = 3;
+
+/// The delay between two attempts.
+///
+/// Ports `LLMConfig.RETRY_DELAY` (`src/llm_core.py:148`).
+pub const RETRY_DELAY: Duration = Duration::from_millis(500);
+
+/// The per-request timeout of a non-streaming call.
+///
+/// Ports `LLMConfig.DEFAULT_TIMEOUT` (`src/llm_core.py:144`).
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The provider a request goes to.
+///
+/// A wire name, as the Python's `_detect_provider` returns it
+/// (`src/llm_core.py:966`). The host of the endpoint URL decides the name,
+/// and the caller — which already holds the configured endpoint — resolves it
+/// before the call. An unknown name is the OpenAI-compatible default, which
+/// is what the Python does with an unknown host.
+pub type ProviderName = String;
+
+/// The outbound HTTP surface the call layer uses.
+///
+/// **Synchronous on purpose.** The transport blocks, so the call blocks, and
+/// the caller has to run it on a blocking task (`AGENTS.md` §6).
+pub trait LlmTransport: Send + Sync + fmt::Debug {
+    /// Posts `body` to `url`, and waits at most `timeout` for the answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`TransportError`] that stopped the request. A provider
+    /// that answered — with any status — is a success here; the status is
+    /// the call layer's business, not the transport's.
+    fn post(
+        &self,
+        url: &str,
+        headers: &BTreeMap<String, String>,
+        body: &RequestBody,
+        timeout: Duration,
+    ) -> Result<LlmResponse, TransportError>;
+}
+
+/// The body of an outbound provider request.
+///
+/// A distinct type rather than a `serde_json::Value` alone, so that a `{:?}`
+/// in a log line cannot print the conversation: it carries the user's own
+/// words, and a provider's error message can quote them back
+/// (`AGENTS.md` §7).
+pub struct RequestBody(Value);
+
+impl RequestBody {
+    /// Wraps a JSON body.
+    #[must_use]
+    pub fn new(body: Value) -> Self {
+        Self(body)
+    }
+
+    /// The body, as JSON.
+    #[must_use]
+    pub fn as_value(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl fmt::Debug for RequestBody {
+    /// Redacted, always.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RequestBody(<redacted>)")
+    }
+}
+
+/// A provider's answer to a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LlmResponse {
+    /// The HTTP status the provider answered with.
+    pub status: u16,
+    /// The response body.
+    pub body: String,
+}
+
+impl LlmResponse {
+    /// A response with the given status and body.
+    #[must_use]
+    pub fn new(status: u16, body: impl Into<String>) -> Self {
+        Self {
+            status,
+            body: body.into(),
+        }
+    }
+
+    /// Whether the status is a success.
+    ///
+    /// The Python's `httpx.Response.is_success`: any `2xx`.
+    #[must_use]
+    pub const fn is_success(&self) -> bool {
+        self.status >= 200 && self.status < 300
+    }
+}
+
+/// Why a request never reached the provider.
+///
+/// The variants mirror the `httpx` exception classes the Python's
+/// `llm_call_async` tells apart (`src/llm_core.py:2479`), because each one
+/// carries its own retry rule and its own reported status.
+///
+/// There is no free-form message: a transport failure is reported as a
+/// status and a fixed phrase, so a client library's error text — which can
+/// contain the URL it was connecting to — never reaches a log line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TransportError {
+    /// The connection could not be established.
+    Connect,
+    /// The connection could not be established in time.
+    ConnectTimeout,
+    /// The provider did not answer in time.
+    ReadTimeout,
+    /// No connection could be taken from the pool in time.
+    PoolTimeout,
+    /// The request could not be delivered in time.
+    WriteTimeout,
+    /// The peer broke the protocol.
+    Protocol,
+    /// The network failed.
+    Network,
+    /// The request could not be configured at all.
+    ///
+    /// A malformed URL or an unusable client is not transient, so this is the
+    /// one transport failure the Python does not retry.
+    Request,
+}
+
+impl TransportError {
+    /// Whether the Python retries this failure.
+    ///
+    /// Everything except [`TransportError::Request`] is transient as far as
+    /// the Python is concerned (`src/llm_core.py:2479`).
+    #[must_use]
+    pub const fn is_retriable(self) -> bool {
+        !matches!(self, Self::Request)
+    }
+
+    /// The HTTP status the Python reports for this failure.
+    ///
+    /// Ports the status each `except` clause raises (`src/llm_core.py:2479`):
+    /// an unreachable host is a 503, a timeout is a 504, and everything else
+    /// is a 502.
+    #[must_use]
+    pub const fn status(self) -> u16 {
+        match self {
+            Self::Connect | Self::ConnectTimeout => 503,
+            Self::ReadTimeout | Self::PoolTimeout | Self::WriteTimeout => 504,
+            Self::Protocol | Self::Network | Self::Request => 502,
+        }
+    }
+
+    /// The phrase reported for this failure.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::Connect => "the provider could not be reached",
+            Self::ConnectTimeout => "the provider could not be reached in time",
+            Self::ReadTimeout => "the provider did not answer in time",
+            Self::PoolTimeout => "no upstream connection could be acquired in time",
+            Self::WriteTimeout => "the request could not be delivered in time",
+            Self::Protocol => "the provider broke the protocol",
+            Self::Network => "the network failed",
+            Self::Request => "the request could not be configured",
+        }
+    }
+}
+
+/// Why a call failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LlmError {
+    /// The provider answered with a non-success status.
+    Provider {
+        /// The status the provider answered with.
+        status: u16,
+        /// What the provider said about it.
+        detail: String,
+    },
+    /// The request never reached the provider.
+    Transport {
+        /// What went wrong.
+        kind: TransportError,
+    },
+    /// The provider answered, but the body was not the shape this crate reads.
+    UnexpectedSchema {
+        /// The status the failure is reported as.
+        status: u16,
+        /// What was missing.
+        detail: String,
+    },
+    /// The provider needs a request shape this call layer does not build.
+    ///
+    /// The `ChatGPT` Subscription (Codex) endpoint answers only to a streamed
+    /// Responses request, which the Python sends through `stream_llm`
+    /// (`src/llm_core.py:2304`). That path is not part of this crate yet, and
+    /// sending it an OpenAI-shaped body would fail in a way that says
+    /// nothing about the real problem.
+    UnsupportedProvider {
+        /// The provider that was asked for.
+        provider: String,
+    },
+}
+
+impl LlmError {
+    /// The HTTP status this failure maps to.
+    ///
+    /// The Python raises an `HTTPException` with these statuses, and the web
+    /// layer maps them one-for-one (`AGENTS.md` §5: status codes are decided
+    /// in `odysseus-web`).
+    #[must_use]
+    pub const fn status(&self) -> u16 {
+        match self {
+            Self::Provider { status, .. } | Self::UnexpectedSchema { status, .. } => *status,
+            Self::Transport { kind } => kind.status(),
+            Self::UnsupportedProvider { .. } => 501,
+        }
+    }
+}
+
+impl fmt::Display for LlmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Provider { status, detail } if detail.is_empty() => {
+                write!(f, "the provider answered HTTP {status}")
+            }
+            Self::Provider { status, detail } => {
+                write!(f, "the provider answered HTTP {status}: {detail}")
+            }
+            Self::Transport { kind } => write!(f, "{}", kind.message()),
+            Self::UnexpectedSchema { detail, .. } => {
+                write!(f, "the provider's answer had an unexpected shape: {detail}")
+            }
+            Self::UnsupportedProvider { provider } => {
+                write!(
+                    f,
+                    "the {provider} provider needs a request shape this crate does not build"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for LlmError {}
+
+/// The delay between two attempts.
+///
+/// Injected so that a test can assert the backoff without waiting for it
+/// (`AGENTS.md` §11: no `sleep`-based synchronisation in a test).
+pub trait Backoff: Send + Sync + fmt::Debug {
+    /// Waits for `delay` before the next attempt.
+    fn wait(&self, delay: Duration);
+}
+
+/// The production backoff: blocks the calling thread.
+///
+/// The transport is blocking too, so the call is already off the async
+/// runtime; blocking here is no worse than blocking in the transport, and it
+/// is what the Python's `await asyncio.sleep(RETRY_DELAY)` amounts to for a
+/// caller that is not on an event loop.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ThreadBackoff;
+
+impl Backoff for ThreadBackoff {
+    fn wait(&self, delay: Duration) {
+        std::thread::sleep(delay);
+    }
+}
+
+/// The transport installed when no transport is configured.
+///
+/// **Every call fails.** This crate has no HTTP client of its own, and a call
+/// that pretended to have reached a provider would be a stub presented as
+/// working (`AGENTS.md` N2). The failure is a reported one — and it is *not*
+/// retried, because a request that could not be configured is not transient.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnavailableTransport;
+
+impl LlmTransport for UnavailableTransport {
+    fn post(
+        &self,
+        _url: &str,
+        _headers: &BTreeMap<String, String>,
+        _body: &RequestBody,
+        _timeout: Duration,
+    ) -> Result<LlmResponse, TransportError> {
+        Err(TransportError::Request)
+    }
+}
+
+/// A request to an LLM provider.
+pub struct LlmRequest {
+    /// The provider wire name, as the Python's `_detect_provider` returns it.
+    ///
+    /// An unknown name is the OpenAI-compatible default.
+    pub provider: ProviderName,
+    /// The endpoint URL.
+    pub url: String,
+    /// The model id.
+    pub model: String,
+    /// The conversation, in Odysseus's canonical OpenAI shape.
+    pub messages: Vec<Value>,
+    /// The sampling temperature.
+    pub temperature: Option<f64>,
+    /// The output cap.
+    pub max_tokens: Option<i64>,
+    /// The provider headers, including the credential.
+    pub headers: BTreeMap<String, String>,
+    /// The per-request timeout.
+    pub timeout: Duration,
+}
+
+impl LlmRequest {
+    /// A request with the given provider, endpoint, model and conversation.
+    ///
+    /// The optional fields keep their neutral values: no temperature, no output
+    /// cap, no headers, and the Python's [`DEFAULT_TIMEOUT`].
+    #[must_use]
+    pub fn new(provider: &str, url: &str, model: &str, messages: Vec<Value>) -> Self {
+        Self {
+            provider: provider.to_owned(),
+            url: url.to_owned(),
+            model: model.to_owned(),
+            messages,
+            temperature: None,
+            max_tokens: None,
+            headers: BTreeMap::new(),
+            timeout: DEFAULT_TIMEOUT,
+        }
+    }
+}
+
+impl fmt::Debug for LlmRequest {
+    /// The headers are redacted: they carry the API key. The URL is shown
+    /// without its query string, because some providers take the key there.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LlmRequest")
+            .field("provider", &self.provider)
+            .field("url", &url_without_query(&self.url))
+            .field("model", &self.model)
+            .field("headers", &"<redacted>")
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Calls a provider, and retries what the Python retries.
+///
+/// Ports `llm_call_async` (`src/llm_core.py:2262`): the messages are
+/// sanitised and consolidated, the provider's request body is built, the
+/// request goes out, and a failure that the Python considers transient is
+/// retried up to [`MAX_RETRIES`] times in total.
+///
+/// The backoff is the blocking [`ThreadBackoff`]. A test that must not wait
+/// uses [`llm_call_with_backoff`] with its own [`Backoff`].
+///
+/// # Errors
+///
+/// Returns the [`LlmError`] the call ended with: the provider's own status
+/// for a non-success answer, the transport failure for a request that never
+/// arrived, or a schema error for an answer this crate cannot read.
+pub fn llm_call(transport: &dyn LlmTransport, request: &LlmRequest) -> Result<String, LlmError> {
+    llm_call_with_backoff(transport, request, &ThreadBackoff)
+}
+
+/// Calls a provider with an injected backoff.
+///
+/// The same call as [`llm_call`], with the delay between two attempts left to
+/// the caller. This is the seam the tests use: a backoff that records the
+/// delay instead of waiting for it.
+///
+/// # Errors
+///
+/// Returns the [`LlmError`] the call ended with.
+pub fn llm_call_with_backoff(
+    transport: &dyn LlmTransport,
+    request: &LlmRequest,
+    backoff: &dyn Backoff,
+) -> Result<String, LlmError> {
+    let prepared = prepare(request)?;
+    let mut attempt = 1u32;
+
+    loop {
+        let outcome = transport.post(
+            &prepared.url,
+            &prepared.headers,
+            &prepared.body,
+            request.timeout,
+        );
+
+        match outcome {
+            Ok(response) if response.is_success() => {
+                return parse_response(&request.provider, &response.body, &request.headers);
+            }
+            Ok(response) => {
+                if is_retriable_status(response.status) && attempt < MAX_RETRIES {
+                    backoff.wait(RETRY_DELAY);
+                    attempt += 1;
+                    continue;
+                }
+                return Err(LlmError::Provider {
+                    status: response.status,
+                    detail: upstream_detail(&response.body, &request.headers),
+                });
+            }
+            Err(kind) => {
+                if kind.is_retriable() && attempt < MAX_RETRIES {
+                    backoff.wait(RETRY_DELAY);
+                    attempt += 1;
+                    continue;
+                }
+                return Err(LlmError::Transport { kind });
+            }
+        }
+    }
+}
+
+/// Whether the Python retries a provider status.
+///
+/// Ports the `r.status_code in (429, 502, 503, 504)` clause of
+/// `llm_call_async` (`src/llm_core.py:2423`).
+///
+/// Everything else is raised immediately. `500` is in neither list: the
+/// Python does not retry a server error that is not one of its four, and a
+/// blanket "retry every failure" would turn one bad request into three.
+#[must_use]
+pub const fn is_retriable_status(status: u16) -> bool {
+    matches!(status, 429 | 502 | 503 | 504)
+}
+
+/// The request that goes on the wire, ready to be sent.
+struct Prepared {
+    url: String,
+    headers: BTreeMap<String, String>,
+    body: RequestBody,
+}
+
+/// Sanitises the conversation, consolidates the system messages, and builds the
+/// provider's request.
+fn prepare(request: &LlmRequest) -> Result<Prepared, LlmError> {
+    let messages = consolidate_system_messages(sanitize_llm_messages(&request.messages));
+
+    match request.provider.as_str() {
+        "anthropic" => {
+            let url = normalize_anthropic_url(&request.url);
+            let headers = build_anthropic_headers(&request.headers);
+            let body = build_anthropic_payload(
+                &request.model,
+                &messages,
+                request.temperature,
+                request.max_tokens,
+                false,
+                &[],
+            );
+            Ok(Prepared {
+                url,
+                headers,
+                body: RequestBody::new(body),
+            })
+        }
+        "ollama" => {
+            let url = normalize_ollama_url(&request.url);
+            let mut headers = BTreeMap::new();
+            headers.insert("Content-Type".to_owned(), "application/json".to_owned());
+            headers.extend(
+                request
+                    .headers
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.clone())),
+            );
+            // `num_ctx` stays unset: the Python reads it from the database
+            // (`get_context_length`), and this crate may not touch one.
+            let body = build_ollama_payload(
+                &request.model,
+                &messages,
+                request.temperature,
+                request.max_tokens,
+                false,
+                &[],
+                None,
+            );
+            Ok(Prepared {
+                url,
+                headers,
+                body: RequestBody::new(body),
+            })
+        }
+        "chatgpt-subscription" => Err(LlmError::UnsupportedProvider {
+            provider: request.provider.clone(),
+        }),
+        _ => {
+            let url = normalize_openai_chat_url(&request.url);
+            let headers = provider_headers(&request.provider, &request.headers);
+            let body = build_openai_payload(
+                &request.provider,
+                &request.model,
+                &messages,
+                request.temperature,
+                request.max_tokens,
+                false,
+                &url,
+            );
+            Ok(Prepared {
+                url,
+                headers,
+                body: RequestBody::new(body),
+            })
+        }
+    }
+}
+
+/// The headers an OpenAI-compatible request carries.
+///
+/// Ports `_provider_headers` (`src/llm_core.py:1097`).
+///
+/// `OpenRouter` asks for two extra headers, and they are added only when the
+/// caller did not set them: `OpenRouter` uses them for its dashboard, and a
+/// request-specific value always wins.
+fn provider_headers(
+    provider: &str,
+    headers: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut built = BTreeMap::new();
+    built.insert("Content-Type".to_owned(), "application/json".to_owned());
+    built.extend(
+        headers
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone())),
+    );
+
+    if provider == "openrouter" {
+        built
+            .entry("HTTP-Referer".to_owned())
+            .or_insert_with(|| "https://github.com/odysseus-dev/odysseus".to_owned());
+        built
+            .entry("X-OpenRouter-Title".to_owned())
+            .or_insert_with(|| "Odysseus".to_owned());
+    }
+
+    built
+}
+
+/// Ensures an Anthropic URL points at `/v1/messages`.
+///
+/// Ports `_normalize_anthropic_url` (`src/llm_core.py:1816`).
+#[must_use]
+pub fn normalize_anthropic_url(url: &str) -> String {
+    let url = url.trim_end_matches('/');
+    if url.ends_with("/v1/messages") {
+        return url.to_owned();
+    }
+    if url.ends_with("/v1") {
+        return format!("{url}/messages");
+    }
+    format!("{url}/v1/messages")
+}
+
+/// Ensures a native Ollama URL points at `/api/chat`.
+///
+/// Ports `_normalize_ollama_url` (`src/llm_core.py:617`).
+#[must_use]
+pub fn normalize_ollama_url(url: &str) -> String {
+    format!("{}/chat", ollama_api_root(url))
+}
+
+/// The native Ollama API root of a URL, such as `https://ollama.com/api`.
+///
+/// Ports `_ollama_api_root` (`src/llm_core.py:596`).
+fn ollama_api_root(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    let Some(parts) = UrlParts::parse(url) else {
+        return url.to_owned();
+    };
+    let origin = origin_of(url).unwrap_or(url);
+
+    // The Python cuts only the last segment: `/api/chat` becomes `/api`, and
+    // `/api/tags` and `/api/generate` become `/api` as well.
+    for suffix in ["/chat", "/tags", "/generate"] {
+        if let Some(root) = parts.path.strip_suffix(suffix)
+            && root.ends_with("/api")
+        {
+            return format!("{origin}{root}");
+        }
+    }
+
+    if parts.path.ends_with("/api") {
+        return format!("{origin}{}", parts.path);
+    }
+    if parts.path.is_empty() {
+        return format!("{origin}/api");
+    }
+    if parts.host == "ollama.com" || parts.host.ends_with(".ollama.com") {
+        return format!("{origin}/api");
+    }
+    format!("{origin}{}", parts.path)
+}
+
+/// The scheme and authority of a URL, such as `https://ollama.com`.
+fn origin_of(url: &str) -> Option<&str> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority_len = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    Some(&url[..scheme.len() + "://".len() + authority_len])
+}
+
+/// Ensures an OpenAI-compatible base URL points at `/chat/completions`.
+///
+/// Ports `_normalize_openai_chat_url` (`src/llm_core.py:623`).
+#[must_use]
+pub fn normalize_openai_chat_url(url: &str) -> String {
+    let mut base = url.trim().trim_end_matches('/').to_owned();
+    if base.is_empty() {
+        return base;
+    }
+    if base.ends_with("/chat/completions") || base.ends_with("/completions") {
+        return base;
+    }
+    if let Some(stripped) = base.strip_suffix("/models") {
+        base = stripped.trim_end_matches('/').to_owned();
+    }
+    format!("{base}/chat/completions")
+}
+
+/// Reads the assistant's answer out of a provider's response body.
+///
+/// Ports the response parsing of `llm_call_async` (`src/llm_core.py:2438`).
+///
+/// # Errors
+///
+/// Returns [`LlmError::Provider`] when the provider put an error in the body
+/// of a successful response, and [`LlmError::UnexpectedSchema`] when the body
+/// is not a shape this crate reads.
+fn parse_response(
+    provider: &str,
+    body: &str,
+    headers: &BTreeMap<String, String>,
+) -> Result<String, LlmError> {
+    let data: Value = serde_json::from_str(body).map_err(|error| LlmError::UnexpectedSchema {
+        status: 502,
+        detail: format!("the answer was not JSON: {error}"),
+    })?;
+
+    if let Some(error) = data.get("error").filter(|error| !is_falsy(error)) {
+        return Err(LlmError::Provider {
+            status: provider_error_status(error, 400),
+            detail: redact_credentials(&provider_error_detail(error), headers),
+        });
+    }
+
+    let text = match provider {
+        "anthropic" => anthropic_text(&data),
+        "ollama" => ollama_text(&data),
+        _ => openai_text(&data)?,
+    };
+
+    Ok(text)
+}
+
+/// The text of an Anthropic Messages API answer.
+///
+/// Ports `_parse_anthropic_response` (`src/llm_core.py:1625`).
+///
+/// The `content` array can hold more than one text block — text split around
+/// a `tool_use` block, or citation-segmented text — so all of them are
+/// concatenated.
+fn anthropic_text(data: &Value) -> String {
+    data.get("content")
+        .and_then(Value::as_array)
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default()
+}
+
+/// The text of a native Ollama answer.
+///
+/// Ports `_parse_ollama_response` (`src/llm_core.py:770`).
+fn ollama_text(data: &Value) -> String {
+    let message = data.get("message").filter(|message| !is_falsy(message));
+    message
+        .and_then(|message| message.get("content"))
+        .filter(|content| !is_falsy(content))
+        .map(python_str)
+        .or_else(|| {
+            data.get("response")
+                .filter(|response| !is_falsy(response))
+                .map(python_str)
+        })
+        .unwrap_or_default()
+}
+
+/// The text of an OpenAI-compatible answer.
+///
+/// Ports the `else` branch of `llm_call_async` (`src/llm_core.py:2449`).
+///
+/// A provider that answers with a structured content array — Mistral's
+/// thinking mode does — is read as a thinking block followed by the text.
+fn openai_text(data: &Value) -> Result<String, LlmError> {
+    let message = data
+        .get("choices")
+        .and_then(|choices| choices.get(0))
+        .and_then(|choice| choice.get("message"))
+        .ok_or_else(|| LlmError::UnexpectedSchema {
+            status: 502,
+            detail: "the answer carried no choices[0].message".to_owned(),
+        })?;
+
+    let content = message.get("content");
+    match content {
+        Some(Value::Array(blocks)) => {
+            let (text, thinking) = mistral_content(blocks);
+            if thinking.is_empty() {
+                Ok(if text.is_empty() {
+                    reasoning_content(message)
+                } else {
+                    text
+                })
+            } else {
+                Ok(format!("{thinking}\n\n{text}"))
+            }
+        }
+        Some(value) if !is_falsy(value) => Ok(python_str(value)),
+        _ => Ok(reasoning_content(message)),
+    }
+}
+
+/// The reasoning a provider echoed back, when there is no answer text.
+///
+/// Ports the `msg.get("reasoning_content")` fallback of `llm_call_async`
+/// (`src/llm_core.py:2461`).
+fn reasoning_content(message: &Value) -> String {
+    message
+        .get("reasoning_content")
+        .filter(|reasoning| !is_falsy(reasoning))
+        .map(python_str)
+        .unwrap_or_default()
+}
+
+/// The text and the thinking of a structured (Mistral-style) content array.
+///
+/// Ports `_normalize_mistral_content` (`src/llm_core.py:1452`).
+fn mistral_content(blocks: &[Value]) -> (String, String) {
+    let mut text_parts = Vec::new();
+    let mut thinking_parts = Vec::new();
+
+    for block in blocks {
+        let Some(block_type) = block.get("type").and_then(Value::as_str) else {
+            continue;
+        };
+        match block_type {
+            "text" => {
+                if let Some(text) = block.get("text").and_then(Value::as_str)
+                    && !text.is_empty()
+                {
+                    text_parts.push(text);
+                }
+            }
+            "thinking" => match block.get("thinking") {
+                Some(Value::Array(inner)) => {
+                    for part in inner {
+                        if let Some(text) = part.get("text").and_then(Value::as_str) {
+                            thinking_parts.push(text);
+                        }
+                    }
+                }
+                Some(Value::String(inner)) => thinking_parts.push(inner.as_str()),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    (text_parts.concat(), thinking_parts.concat())
+}
+
+/// What a provider said about a failure, in one line.
+///
+/// Ports the `detail` half of `_format_upstream_error`
+/// (`src/llm_core.py:1310`).
+///
+/// The Python's sentence also names the provider and the endpoint; those are
+/// the caller's to report, and a message must not carry an internal URL
+/// (`AGENTS.md` §5).
+fn upstream_detail(body: &str, headers: &BTreeMap<String, String>) -> String {
+    let detail = match serde_json::from_str::<Value>(body) {
+        Ok(parsed) => {
+            let error = parsed.get("error").filter(|error| !is_falsy(error));
+            let error = error.unwrap_or(&parsed);
+            match error {
+                Value::String(text) => text.trim().to_owned(),
+                other => other
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.is_empty())
+                    .or_else(|| {
+                        other
+                            .get("detail")
+                            .and_then(Value::as_str)
+                            .filter(|detail| !detail.is_empty())
+                    })
+                    .map_or_else(String::new, |text| text.trim().to_owned()),
+            }
+        }
+        Err(_) => body.trim().chars().take(240).collect(),
+    };
+
+    redact_credentials(&detail, headers)
+}
+
+/// What a provider said about an error it put in a successful response.
+///
+/// Ports the `detail` of the error branch of `llm_call_async`
+/// (`src/llm_core.py:2434`).
+fn provider_error_detail(error: &Value) -> String {
+    if let Some(message) = error
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|message| !message.is_empty())
+    {
+        return message.to_owned();
+    }
+    if let Some(error_type) = error
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|error_type| !error_type.is_empty())
+    {
+        return error_type.to_owned();
+    }
+    python_str(error)
+}
+
+/// The status a provider's in-body error maps to.
+///
+/// Ports `_provider_stream_error_status` (`src/llm_core.py:3443`).
+///
+/// A structured numeric status is authoritative; the text heuristics are only
+/// a fallback for providers that omit one. An unknown application error is a
+/// request failure, not availability evidence, so it keeps the default.
+fn provider_error_status(error: &Value, default: u16) -> u16 {
+    const SYMBOLIC_RATE_LIMIT_STATUSES: &[&str] =
+        &["RATE_LIMITED", "RATE_LIMIT_EXCEEDED", "RESOURCE_EXHAUSTED"];
+
+    let marker = match error {
+        Value::Object(fields) => {
+            let mut saw_explicit_status = false;
+            let mut symbolic_rate_limited = false;
+
+            for key in ["status", "status_code", "http_status", "code"] {
+                let Some(value) = fields.get(key) else {
+                    continue;
+                };
+                if value.is_null() {
+                    continue;
+                }
+                if key != "code" {
+                    saw_explicit_status = true;
+                }
+                if key == "status"
+                    && let Some(status) = value.as_str()
+                    && SYMBOLIC_RATE_LIMIT_STATUSES.contains(&status.trim().to_uppercase().as_str())
+                {
+                    symbolic_rate_limited = true;
+                    continue;
+                }
+                if let Some(status) = normalize_http_status(value) {
+                    return status;
+                }
+            }
+
+            if symbolic_rate_limited {
+                return 429;
+            }
+            if saw_explicit_status {
+                return default;
+            }
+
+            ["type", "code", "message"]
+                .iter()
+                .filter_map(|key| fields.get(*key))
+                .map(python_str)
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        }
+        other => python_str(other).to_lowercase(),
+    };
+
+    classify_error_marker(&marker, default)
+}
+
+/// The status a provider's error text implies.
+///
+/// The marker half of `_provider_stream_error_status` (`src/llm_core.py:3489`).
+fn classify_error_marker(marker: &str, default: u16) -> u16 {
+    const RATE_LIMIT_MARKERS: &[&str] = &["rate_limit", "rate limit", "too many requests"];
+    const NOT_FOUND_MARKERS: &[&str] = &["not_found", "not found", "unknown model"];
+    const BAD_REQUEST_MARKERS: &[&str] = &[
+        "invalid_request",
+        "invalid request",
+        "unsupported",
+        "malformed",
+        "bad request",
+    ];
+    const AUTH_MARKERS: &[&str] = &[
+        "authentication",
+        "unauthorized",
+        "invalid api key",
+        "invalid_api_key",
+    ];
+    const FORBIDDEN_MARKERS: &[&str] = &["permission", "forbidden"];
+    const SERVER_MARKERS: &[&str] = &[
+        "api_error",
+        "server_error",
+        "server error",
+        "internal error",
+        "temporarily unavailable",
+    ];
+
+    if marker.contains("insufficient_quota") || marker.contains("billing") {
+        return 402;
+    }
+    if AUTH_MARKERS.iter().any(|token| marker.contains(token)) {
+        return 401;
+    }
+    if FORBIDDEN_MARKERS.iter().any(|token| marker.contains(token)) {
+        return 403;
+    }
+    if NOT_FOUND_MARKERS.iter().any(|token| marker.contains(token)) {
+        return 404;
+    }
+    if BAD_REQUEST_MARKERS
+        .iter()
+        .any(|token| marker.contains(token))
+    {
+        return 400;
+    }
+    if RATE_LIMIT_MARKERS
+        .iter()
+        .any(|token| marker.contains(token))
+    {
+        return 429;
+    }
+    if marker.contains("overloaded") || marker.contains("over capacity") {
+        return 529;
+    }
+    if marker.contains("timeout") || marker.contains("timed out") {
+        return 504;
+    }
+    if SERVER_MARKERS.iter().any(|token| marker.contains(token)) {
+        return 500;
+    }
+    default
+}
+
+/// A three-digit integral HTTP status, if the value is one.
+///
+/// Ports `_normalize_http_status` (`src/llm_core.py:52`).
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the float is checked to be integral and inside 100..=599 before the conversion"
+)]
+fn normalize_http_status(value: &Value) -> Option<u16> {
+    match value {
+        Value::Number(number) => {
+            let status = number.as_u64().or_else(|| {
+                number.as_f64().and_then(|value| {
+                    if value.fract() == 0.0 && value.is_finite() {
+                        Some(value as u64)
+                    } else {
+                        None
+                    }
+                })
+            })?;
+            u16::try_from(status)
+                .ok()
+                .filter(|status| (100..=599).contains(status))
+        }
+        Value::String(text) => {
+            let text = text.trim();
+            if text.len() != 3 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            let status: u16 = text.parse().ok()?;
+            (100..=599).contains(&status).then_some(status)
+        }
+        _ => None,
+    }
+}
+
+/// Removes the credential from a message that came back from the provider.
+///
+/// A provider's error message can quote the key it rejected, and the Python's
+/// error text carries it straight into the chat (`AGENTS.md` §7: never let
+/// secret material into a message).
+///
+/// Both the whole header value and the token inside a `Bearer` credential are
+/// removed, because a provider quotes the token, not the scheme.
+fn redact_credentials(detail: &str, headers: &BTreeMap<String, String>) -> String {
+    let mut redacted = detail.to_owned();
+    for (name, value) in headers {
+        if !is_credential_header(name) || value.is_empty() {
+            continue;
+        }
+        for secret in credential_values(value) {
+            if redacted.contains(secret) {
+                redacted = redacted.replace(secret, "<redacted>");
+            }
+        }
+    }
+    redacted
+}
+
+/// The secrets a credential header carries.
+fn credential_values(value: &str) -> Vec<&str> {
+    let mut secrets = vec![value];
+    if let Some(token) = strip_bearer(value) {
+        secrets.push(token);
+    }
+    secrets
+}
+
+/// The token of a `Bearer` credential.
+fn strip_bearer(value: &str) -> Option<&str> {
+    let (scheme, token) = value.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then_some(token)
+}
+
+/// Whether a header carries the provider's credential.
+fn is_credential_header(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name == "authorization" || name == "x-api-key"
+}
+
+/// The URL without its query string, for a log line.
+fn url_without_query(url: &str) -> &str {
+    url.split_once('?').map_or(url, |(before, _)| before)
+}

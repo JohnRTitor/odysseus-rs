@@ -326,14 +326,14 @@ pub fn url_host(url: &str) -> Option<String> {
 
 /// The pieces of a URL that the provider and locality checks need.
 #[derive(Debug)]
-struct UrlParts<'a> {
+pub(crate) struct UrlParts<'a> {
     /// The host, lowercased and without its trailing dot.
-    host: String,
+    pub(crate) host: String,
     /// The port, if the URL named a valid one.
-    port: Option<u16>,
+    pub(crate) port: Option<u16>,
     /// The path, without the query or the fragment and without trailing
     /// slashes.
-    path: &'a str,
+    pub(crate) path: &'a str,
 }
 
 impl<'a> UrlParts<'a> {
@@ -342,7 +342,7 @@ impl<'a> UrlParts<'a> {
     /// Returns `None` when the URL has no authority component, when its
     /// authority contains a backslash (see [`url_host`]), and when its
     /// authority is a malformed IPv6 literal.
-    fn parse(url: &'a str) -> Option<Self> {
+    pub(crate) fn parse(url: &'a str) -> Option<Self> {
         let url = url.trim();
         let rest = match url.split_once("://") {
             Some((_, rest)) => rest,

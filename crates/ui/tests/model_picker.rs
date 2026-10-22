@@ -67,6 +67,7 @@ const EXPECTED_SOURCE_FILES: &[&str] = &[
     "lib.rs",
     "loader.js",
     "models.rs",
+    "pwa.rs",
     "prepaint.js",
     "theme.rs",
 ];

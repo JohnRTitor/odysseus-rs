@@ -16,6 +16,7 @@
 //! script is a string constant rather than Rust code. See [`prepaint_script`].
 
 use {
+    crate::pwa::MANIFEST_URL,
     leptos::prelude::*,
     leptos_meta::{Link, Meta, Stylesheet, Title, provide_meta_context},
     leptos_router::{
@@ -81,30 +82,7 @@ pub fn App() -> impl IntoView {
         <!DOCTYPE html>
         <html lang="en">
             <head>
-                <Title text="Odysseus"/>
-                <Meta charset="utf-8"/>
-                <Meta name="viewport" content="width=device-width, initial-scale=1"/>
-                <Meta
-                    name="format-detection"
-                    content="telephone=no, date=no, address=no, email=no"
-                />
-                <Meta name="theme-color" content="#282c34"/>
-                <Link rel="icon" href="/static/favicon.svg"/>
-                // The compiled Tailwind output. cargo-leptos names it after
-                // `output-name` in the workspace metadata, and `crates/web`
-                // serves that directory at `/pkg`. It is a `<Stylesheet>` rather
-                // than a `<Link>` so `leptos_meta` owns its placement and a
-                // per-route override can replace it later.
-                //
-                // Without this the page renders completely unstyled — the shell
-                // is semantic HTML and nothing else. INCOMPLETE.md 2.4 records
-                // that rather than claiming styling that is not built.
-                <Stylesheet id="leptos" href="/pkg/odysseus-ui.css"/>
-                // Emitted inside <head> and before any styled content so the
-                // browser runs it during head parsing. That ordering *is* the
-                // mechanism: a script arriving after the stylesheet has painted
-                // cannot prevent the flash of the wrong theme.
-                <script inner_html=PREPAINT_SCRIPT nonce=nonce_attr.clone()></script>
+                <Head/>
             </head>
             <body>
                 // T0105. Rendered server-side, before the router, because its whole
@@ -145,6 +123,71 @@ pub fn App() -> impl IntoView {
                 </Router>
             </body>
         </html>
+    }
+}
+
+/// The document's `<head>`.
+///
+/// Split out of [`App`] so that the head can be rendered on its own, and
+/// asserted on. The whole document cannot be: `<Router>` needs a browser
+/// location under `hydrate` and a server URL under `ssr`, and neither exists
+/// in a plain host-side render — so a test that wanted to prove "the shell
+/// links the manifest" had no way to look at the shell's markup at all. The
+/// head has no such dependency, and it is where every load-bearing document
+/// tag lives.
+///
+/// The nonce is read from the context rather than passed as a prop: the
+/// security-headers middleware provides it above [`App`], so a child component
+/// sees it exactly as the parent does, and the two cannot drift apart.
+#[expect(
+    clippy::must_use_candidate,
+    reason = "`#[component]` expands the function and does not carry a `#[must_use]` placed before it through"
+)]
+#[component]
+pub fn Head() -> impl IntoView {
+    let nonce = use_context::<Nonce>();
+    let nonce_attr = nonce.map(|n| n.0.clone());
+
+    view! {
+        <Title text="Odysseus"/>
+        <Meta charset="utf-8"/>
+        <Meta name="viewport" content="width=device-width, initial-scale=1"/>
+        <Meta
+            name="format-detection"
+            content="telephone=no, date=no, address=no, email=no"
+        />
+        <Meta name="theme-color" content="#282c34"/>
+        <Link rel="icon" href="/static/favicon.svg"/>
+        // The PWA manifest: what the browser fetches to learn the application's
+        // name, icons and installability.
+        //
+        // A raw element rather than a `leptos_meta` `<Link>`, and the reason is
+        // not stylistic. `leptos_meta`'s tags are collected into a context and
+        // injected into `</head>` by `inject_meta_context`, which only runs
+        // under the `ssr` feature — so under a host-side render they emit
+        // nothing at all, and the manifest link would be invisible to any test
+        // that looked for it. The manifest is what makes the app installable;
+        // it belongs in the document unconditionally, so it is written into the
+        // document unconditionally.
+        //
+        // The URL is the constant in `crate::pwa`, so the link the shell emits
+        // and the path the manifest is served at cannot drift apart.
+        <link rel="manifest" href=MANIFEST_URL/>
+        // The compiled Tailwind output. cargo-leptos names it after
+        // `output-name` in the workspace metadata, and `crates/web`
+        // serves that directory at `/pkg`. It is a `<Stylesheet>` rather
+        // than a `<Link>` so `leptos_meta` owns its placement and a
+        // per-route override can replace it later.
+        //
+        // Without this the page renders completely unstyled — the shell
+        // is semantic HTML and nothing else. INCOMPLETE.md 2.4 records
+        // that rather than claiming styling that is not built.
+        <Stylesheet id="leptos" href="/pkg/odysseus-ui.css"/>
+        // Emitted inside <head> and before any styled content so the
+        // browser runs it during head parsing. That ordering *is* the
+        // mechanism: a script arriving after the stylesheet has painted
+        // cannot prevent the flash of the wrong theme.
+        <script inner_html=PREPAINT_SCRIPT nonce=nonce_attr></script>
     }
 }
 
@@ -262,7 +305,52 @@ mod tests {
     use {
         super::{LOADER_SCRIPT, PREPAINT_SCRIPT},
         crate::theme::THEMES,
+        leptos::prelude::*,
     };
+
+    /// The head, rendered with the nonce the web layer would provide.
+    ///
+    /// The owner is what makes the render possible: `use_context` looks in the
+    /// current reactive owner, and without one the lookup is skipped rather
+    /// than fatal — so the nonce would silently be absent and the test would
+    /// prove nothing.
+    fn render_head_with_nonce(nonce: &str) -> String {
+        let owner = Owner::new();
+        owner.set();
+        provide_context(super::Nonce(nonce.to_owned()));
+        view! { <super::Head/> }.to_html()
+    }
+
+    /// The head's inline script must carry the request's nonce.
+    ///
+    /// The nonce is what `script-src` authorises, and the head reads it from
+    /// the context the web layer provides — which it does for itself, since
+    /// the head is a component of its own. A head that rendered the script
+    /// without it would be refused by the browser: an unstyled, dead page,
+    /// with no error on the server and no status code to show for it.
+    #[test]
+    fn the_head_script_carries_the_request_nonce() {
+        let html = render_head_with_nonce("test-nonce");
+        assert!(
+            html.contains("nonce=\"test-nonce\""),
+            "the head's inline script must carry the nonce; html was: {html}"
+        );
+    }
+
+    /// The pre-paint script must still be *in the head*.
+    ///
+    /// It is the first thing that runs, and it only runs before first paint if
+    /// the browser finds it while parsing the head. A script that arrived
+    /// after the stylesheet had painted would be too late to prevent the flash
+    /// of the wrong theme — which is the whole reason it is inlined.
+    #[test]
+    fn the_prepaint_script_is_in_the_head() {
+        let html = render_head_with_nonce("test-nonce");
+        assert!(
+            html.contains("document.documentElement"),
+            "the head must inline the pre-paint script; html was: {html}"
+        );
+    }
 
     /// T0105. The loader's whole purpose is to cover the gap between the first
     /// byte and hydration, so it has to be in the server's HTML — not something a

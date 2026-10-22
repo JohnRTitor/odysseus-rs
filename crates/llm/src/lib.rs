@@ -7,22 +7,35 @@
 //!
 //! # What lives here today
 //!
-//! The crate holds the **pure request-shaping** half of the provider layer, ported
+//! The crate holds the **request-shaping** half of the provider layer, ported
 //! from Python's `src/llm_core.py`:
 //!
 //! * [`payloads`] — the four provider request bodies (Anthropic, OpenAI-compatible,
 //!   Ollama, `ChatGPT` Responses) plus the model gates that decide whether a
-//!   provider will accept a request at all (`temperature`, `max_tokens`).
+//!   provider will accept a request at all (`temperature`, `max_tokens`,
+//!   `stream_options`, `think`).
 //! * [`cache_affinity`] — the llama.cpp slot-affinity hint and the
 //!   "is this endpoint self-hosted?" decision that keeps those hints away from
 //!   strict cloud APIs.
+//! * [`sanitize`] — the message sanitiser and the system-message consolidation
+//!   every request goes through.
+//! * [`llm_call`] — the call layer: the retry wrapper, and the request that
+//!   goes on the wire.
 //!
-//! Everything here is a pure function of its arguments: no network, no clock, no
-//! database. That is deliberate — the Python versions of these helpers sit behind
-//! `httpx` calls and a SQLAlchemy session, and every one of their behaviours that
-//! is worth keeping is a pure decision that can be asserted exactly.
+//! Everything here is a pure function of its arguments, or a call over an
+//! **injected** transport: no network, no clock, no database. That is
+//! deliberate — the Python versions of these helpers sit behind `httpx` calls
+//! and a SQLAlchemy session, and every one of their behaviours that is
+//! worth keeping is a pure decision that can be asserted exactly.
+//!
+//! The transport is a trait rather than an HTTP client, for the reason
+//! `crates/web/src/routes/mod.rs` gives: this crate's `Cargo.toml` does not
+//! carry an HTTP stack, and a test that reached the network would not be a
+//! test.
 
 #![deny(missing_docs)]
 
 pub mod cache_affinity;
+pub mod llm_call;
 pub mod payloads;
+pub mod sanitize;

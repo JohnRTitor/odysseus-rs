@@ -47,4 +47,27 @@ pub fn hydrate() {
     console_error_panic_hook::set_once();
 
     leptos::mount::hydrate_body(App);
+
+    // The service worker, registered from the browser half of the split build
+    // rather than from an inline `<script>` in the shell.
+    //
+    // Two reasons, and the second is the one that matters. A registration is a
+    // browser concern, so it does not belong in the server-rendered document;
+    // and an inline `<script>` would be a *second* nonce-bearing inline script,
+    // under `script-src 'nonce-…'` — one more thing that has to carry the
+    // per-request nonce correctly, and one more thing whose absence the
+    // browser reports by refusing to run it.
+    //
+    // It runs after the hydration so that a browser which refuses the
+    // registration cannot delay the page becoming interactive. The Python
+    // registers at the very end of the body for the same reason
+    // (`static/index.html:2589`).
+    //
+    // The path is the Python's, and it is load-bearing: a worker registered at
+    // `/static/sw.js` has the scope `/static/`, so it is never consulted for a
+    // navigation to `/` — and therefore never serves a cached copy of the
+    // shell, whose inline scripts carry a per-request CSP nonce that would be
+    // stale by the time it was served. See `crate::pwa` and the header of
+    // `static/sw.js`.
+    crate::pwa::register_service_worker();
 }

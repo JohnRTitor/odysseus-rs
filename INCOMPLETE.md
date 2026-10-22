@@ -135,6 +135,25 @@ markup style attribute is refused by the tightened `style-src 'self'` (T0112), a
 CSP checks attributes in markup parsed via `innerHTML` too, so one slipping in
 would be dropped silently rather than fail.
 
+### 2.4a Session store gaps the web layer is standing in for
+
+The Phase 1 session routes (`crates/web/src/routes/sessions.rs`) are complete, but
+the **store** is missing operations they need, and the web layer currently
+implements them in a clearly-marked `store_gap` module. That module is
+parameterised and documented for a move — but a second copy of a query in the
+transport layer is how the two drift apart, so it is recorded here as work to do,
+not as a finished state.
+
+| Missing from `odysseus-store` | What the web layer does instead | Consequence if it stays |
+|---|---|---|
+| Transcript reader | `store_gap::TranscriptMessage` query | The exporters read messages through a query that lives outside the store that owns the schema |
+| `set_folder`, `set_model_and_endpoint` | `store_gap` update | A `PATCH` that silently ignored them would be a silent failure; they are answered rather than ignored |
+| Enriched list item (`total_tokens`, `has_documents`, `has_images`) | one wider `store_gap` query | The enrichment query scans the whole `sessions` table rather than the Python's three owner-scoped ones, because binding a variable-length id list needs `rusqlite`, which `odysseus-web` does not depend on |
+| Writer for `sessions.headers` | a `PATCH` carrying a per-session `api_key` is refused with 501 | A per-session credential cannot be stored yet |
+| `AppState` has no `SessionStore` field | a store per request | The bounded metadata cache is **cold on every call**, so the LRU does nothing until `AppState` grows a field — which means updating every `AppState { … }` construction site |
+| `AppError` has no `From<SessionError>` | a local conversion helper | `error.rs` is the only place allowed to map an error to a status |
+| `ensure_task_session` (T0208) | not implemented at all | The task scheduler that would call it does not exist yet, so an unused implementation would be exactly the "plausible-looking stub" N2 forbids |
+
 ### 2.5 cargo-leptos / Tailwind build facts
 
 Each of these cost a wrong first attempt, and each fails with a message that names

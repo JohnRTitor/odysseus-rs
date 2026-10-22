@@ -29,6 +29,20 @@
 //! * The `ChatGPT` Responses API wants `input` items with `input_text` /
 //!   `output_text` blocks and the system prompt hoisted into `instructions`.
 //!
+//! # The gates
+//!
+//! A request body is not only the conversation: several fields exist because a
+//! provider rejects the request without them, and several are dropped because
+//! the provider rejects *them*. The gates are:
+//!
+//! | Gate | Rule | Python |
+//! |---|---|---|
+//! | [`anthropic_rejects_temperature`] | no `temperature` for Claude Opus 4.7+ | `_anthropic_rejects_temperature` (`llm_core.py:1404`) |
+//! | [`omit_temperature`] | no `temperature` for the reasoning models and Moonshot's Kimi | `_omit_temperature` (`llm_core.py:1392`) |
+//! | [`uses_max_completion_tokens`] | `max_completion_tokens` instead of `max_tokens` | `_uses_max_completion_tokens` (`llm_core.py:1354`) |
+//! | [`supports_stream_options`] | `stream_options.include_usage`, except at `OpenRouter` and Groq | `llm_core.py:2639` |
+//! | [`supports_thinking`] | `think: false` for a thinking model on Ollama's `/v1` surface | `_supports_thinking` (`llm_core.py:1445`) |
+//!
 //! # Two deliberate differences from the Python
 //!
 //! * **A missing temperature is an absent field, not `null`.** Python's
@@ -43,6 +57,8 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
+
+use crate::cache_affinity::UrlParts;
 
 /// Ollama's fallback context window.
 ///
@@ -178,9 +194,10 @@ pub fn build_anthropic_headers(headers: &BTreeMap<String, String>) -> BTreeMap<S
 
 /// Builds an OpenAI-compatible chat-completions request body.
 ///
-/// Ports the inline payload at `src/llm_core.py:2024`.
+/// Ports the inline payload at `src/llm_core.py:2024` and its streaming
+/// counterpart at `src/llm_core.py:2631`.
 ///
-/// Two provider-specific rules are applied:
+/// Four provider-specific rules are applied:
 ///
 /// * **The temperature is dropped for models that reject it.** The OpenAI
 ///   reasoning models (`o1`, `o3`, `o4`, `gpt-5`) accept only their default
@@ -190,9 +207,23 @@ pub fn build_anthropic_headers(headers: &BTreeMap<String, String>) -> BTreeMap<S
 /// * **The output cap is `max_completion_tokens` for some models.** `o1`, `o3`,
 ///   `o4`, `gpt-4.5` and `gpt-5` reject `max_tokens` outright. See
 ///   [`uses_max_completion_tokens`].
+/// * **A streaming request asks for its usage.** The body carries
+///   `stream_options: {"include_usage": true}`, so the provider sends a final
+///   usage chunk instead of leaving the token counts to be guessed.
+///   `OpenRouter` and Groq are the two exceptions: they answer HTTP 400 for
+///   the field, so it is left out for them. See [`supports_stream_options`].
+/// * **A thinking model on Ollama's OpenAI-compatible surface is told not to
+///   think.** The body carries `think: false`, so the tool call does not
+///   disappear inside a `<think>` block. See [`supports_thinking`] and
+///   [`is_ollama_openai_compat_url`].
 ///
 /// Unlike the Anthropic builder, the temperature is **not** clamped: OpenAI
 /// accepts the wider `0.0 ..= 2.0` range that Odysseus's presets and slider use.
+///
+/// A non-streaming body carries neither `stream` nor `stream_options`: the
+/// Python adds both only in its streaming branch (`src/llm_core.py:2635`),
+/// and a provider that sees `stream_options` without `stream` may answer
+/// HTTP 400.
 #[must_use]
 pub fn build_openai_payload(
     provider: &str,
@@ -200,6 +231,8 @@ pub fn build_openai_payload(
     messages: &[Value],
     temperature: Option<f64>,
     max_tokens: Option<i64>,
+    stream: bool,
+    url: &str,
 ) -> Value {
     let mut payload = Map::new();
     payload.insert("model".to_owned(), Value::String(model.to_owned()));
@@ -220,7 +253,100 @@ pub fn build_openai_payload(
         payload.insert(key.to_owned(), json!(limit));
     }
 
+    if stream {
+        payload.insert("stream".to_owned(), Value::Bool(true));
+        if supports_stream_options(provider) {
+            payload.insert("stream_options".to_owned(), json!({"include_usage": true}));
+        }
+    }
+
+    if is_ollama_openai_compat_url(url) && supports_thinking(model) {
+        payload.insert("think".to_owned(), Value::Bool(false));
+    }
+
     Value::Object(payload)
+}
+
+/// Whether a provider accepts the `stream_options` request field.
+///
+/// Ports the `provider not in {"openrouter", "groq"}` clause of the Python's
+/// streaming branch (`src/llm_core.py:2639`).
+///
+/// The clause is keyed on the *provider*, and the Python's provider is the
+/// host of the endpoint URL (`_detect_provider`, `src/llm_core.py:966`): an
+/// `OpenRouter` endpoint is an `OpenRouter` endpoint whichever path it is
+/// configured under. The caller resolves that host to a provider name and
+/// passes it here.
+///
+/// `OpenRouter` and Groq answer HTTP 400 for `stream_options`, so the field is
+/// left out for them — which costs the usage chunk, not the answer.
+#[must_use]
+pub fn supports_stream_options(provider: &str) -> bool {
+    !matches!(provider, "openrouter" | "groq")
+}
+
+/// Whether a model supports structured thinking output.
+///
+/// Ports `_supports_thinking` (`src/llm_core.py:1445`).
+///
+/// The Python's test is a substring test over the lower-cased model id, and
+/// this is the same list in the same order:
+/// `qwen3`, `qwq`, `deepseek-r1`, `deepseek-reasoner`, `deepseek-v4`,
+/// `minimax`, `m2-reap`, `gemma`, `stepfun`, `step-3`, `step3`, `magistral`,
+/// `mistral-small`, `mistral-medium`.
+#[must_use]
+pub fn supports_thinking(model: &str) -> bool {
+    const THINKING_MODEL_PATTERNS: &[&str] = &[
+        "qwen3",
+        "qwq",
+        "deepseek-r1",
+        "deepseek-reasoner",
+        "deepseek-v4",
+        "minimax",
+        "m2-reap",
+        "gemma",
+        "stepfun",
+        "step-3",
+        "step3",
+        "magistral",
+        "mistral-small",
+        "mistral-medium",
+    ];
+
+    if model.is_empty() {
+        return false;
+    }
+    let model = model.to_lowercase();
+    THINKING_MODEL_PATTERNS
+        .iter()
+        .any(|pattern| model.contains(pattern))
+}
+
+/// Whether a URL is a local Ollama's OpenAI-compatible `/v1` surface.
+///
+/// Ports `_is_ollama_openai_compat_url` (`src/llm_core.py:578`).
+///
+/// The host detection mirrors `_is_ollama_native_url` so the two stay in
+/// lockstep: a localhost Ollama on a non-default port (a custom
+/// `OLLAMA_HOST`, a reverse proxy, a container port remap) is treated the
+/// same way here as it is on the native `/api` path.
+///
+/// Both halves have to hold: the host must be local — `localhost`,
+/// `127.0.0.1`, `0.0.0.0`, `::1`, or Ollama's default port `11434` — and the
+/// path must be the `/v1` surface. Ollama's native `/api` surface is a
+/// different protocol and does not take `think`.
+#[must_use]
+pub fn is_ollama_openai_compat_url(url: &str) -> bool {
+    let Some(parts) = UrlParts::parse(url) else {
+        return false;
+    };
+
+    let local_ollama_host = matches!(
+        parts.host.as_str(),
+        "localhost" | "127.0.0.1" | "0.0.0.0" | "::1"
+    ) || parts.port == Some(11434);
+
+    local_ollama_host && (parts.path == "/v1" || parts.path.starts_with("/v1/"))
 }
 
 /// Builds a native Ollama `/api/chat` request body.
@@ -968,7 +1094,7 @@ fn input_content_as_text(content: Option<&Value>) -> String {
 }
 
 /// A value rendered the way Python's `str()` would render it.
-fn python_str(value: &Value) -> String {
+pub(crate) fn python_str(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Bool(true) => "True".to_owned(),
@@ -983,7 +1109,7 @@ fn python_str(value: &Value) -> String {
 /// Python treats `None`, `False`, zero, the empty string and empty collections
 /// as falsy, and the ported helpers rely on that: `fn.get("arguments") or "{}"`
 /// must not send `null` where the Python sends `{}`.
-fn is_falsy(value: &Value) -> bool {
+pub(crate) fn is_falsy(value: &Value) -> bool {
     match value {
         Value::Null => true,
         Value::Bool(flag) => !*flag,

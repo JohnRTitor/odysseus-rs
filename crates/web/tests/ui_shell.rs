@@ -417,6 +417,70 @@ async fn the_loader_overlay_is_in_the_served_document() {
     );
 }
 
+/// T0106. The PWA manifest must be linked from the served document.
+///
+/// The component-level test in `crates/ui/tests/pwa.rs` proves the markup; this
+/// proves it survives the whole route, which is the only place a `leptos_meta`
+/// tag can vanish — `leptos_meta` collects its tags into a context and injects
+/// them by searching the rendered HTML for `</head>`, and that injection only runs
+/// under the `ssr` feature. A `<Link rel="manifest">` would therefore be emitted
+/// by the component and absent from the document.
+#[tokio::test]
+async fn the_pwa_manifest_is_linked_from_the_served_document() {
+    let (status, body, _) = get_root().await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#"rel="manifest""#) && body.contains("/static/manifest.json"),
+        "the shell must link the PWA manifest; body was: {body}"
+    );
+}
+
+/// T0106. Every file the manifest references must actually exist, or the
+/// manifest is a set of 404s that the browser reports only as a console warning
+/// nobody reads.
+#[tokio::test]
+async fn every_file_the_manifest_references_is_served() {
+    let response = odysseus_web::app::router(&state())
+        .oneshot(from_loopback("/static/manifest.json"))
+        .await
+        .expect("router responds");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("body reads");
+    let manifest = String::from_utf8_lossy(&bytes).into_owned();
+
+    let mut icons = Vec::new();
+    let mut rest = manifest.as_str();
+    while let Some(at) = rest.find("\"src\"") {
+        rest = &rest[at + 5..];
+        let Some(open) = rest.find('"') else { break };
+        rest = &rest[open + 1..];
+        let Some(close) = rest.find('"') else { break };
+        icons.push(rest[..close].to_owned());
+        rest = &rest[close + 1..];
+    }
+    assert!(
+        !icons.is_empty(),
+        "the manifest must reference at least one icon; got: {manifest}"
+    );
+
+    for icon in icons {
+        // The manifest's `src` values are relative to the manifest's own URL, so
+        // `/static/manifest.json` + `icons/icon-192.png` is `/static/icons/icon-192.png`.
+        let url = format!("/static/{icon}");
+        let response = odysseus_web::app::router(&state())
+            .oneshot(from_loopback(&url))
+            .await
+            .expect("router responds");
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "the manifest references {icon}, which is not served at {url}"
+        );
+    }
+}
+
 /// An unknown path must reach the Leptos `NotFound` route rather than axum's
 /// default empty 404 — the shell owns the 404 body, since it owns the document.
 #[tokio::test]
