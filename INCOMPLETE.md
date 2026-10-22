@@ -135,25 +135,42 @@ markup style attribute is refused by the tightened `style-src 'self'` (T0112), a
 CSP checks attributes in markup parsed via `innerHTML` too, so one slipping in
 would be dropped silently rather than fail.
 
-### 2.4a Session store gaps the web layer is standing in for
+### 2.4a Session store gaps — CLOSED, and one that is not
 
-The Phase 1 session routes (`crates/web/src/routes/sessions.rs`) are complete, but
-the **store** is missing operations they need, and the web layer currently
-implements them in a clearly-marked `store_gap` module. That module is
-parameterised and documented for a move — but a second copy of a query in the
-transport layer is how the two drift apart, so it is recorded here as work to do,
-not as a finished state.
+The Phase 1 session routes are complete, and the store now owns every query they
+need. `crates/web/src/routes/sessions.rs` no longer contains a `store_gap` module,
+and **there is no SQL anywhere in `crates/web/src/`** — the store owns the schema,
+and a second copy of a query in the transport layer is how the two drift apart.
 
-| Missing from `odysseus-store` | What the web layer does instead | Consequence if it stays |
-|---|---|---|
-| Transcript reader | `store_gap::TranscriptMessage` query | The exporters read messages through a query that lives outside the store that owns the schema |
-| `set_folder`, `set_model_and_endpoint` | `store_gap` update | A `PATCH` that silently ignored them would be a silent failure; they are answered rather than ignored |
-| Enriched list item (`total_tokens`, `has_documents`, `has_images`) | one wider `store_gap` query | The enrichment query scans the whole `sessions` table rather than the Python's three owner-scoped ones, because binding a variable-length id list needs `rusqlite`, which `odysseus-web` does not depend on |
-| Writer for `sessions.headers` | a `PATCH` carrying a per-session `api_key` is refused with 501 | A per-session credential cannot be stored yet |
-| `AppState` has no `SessionStore` field | a store per request | The bounded metadata cache is **cold on every call**, so the LRU does nothing until `AppState` grows a field — which means updating every `AppState { … }` construction site |
-| `AppError` has no `From<SessionError>` | a local conversion helper | `error.rs` is the only place allowed to map an error to a status |
-| `ensure_task_session` (T0208) | not implemented at all | The task scheduler that would call it does not exist yet, so an unused implementation would be exactly the "plausible-looking stub" N2 forbids |
+What was moved into `odysseus-store`: the transcript reader, `set_folder`,
+`set_model_and_endpoint`, the `sessions.headers` writer, the enriched list item
+(`total_tokens`, `has_documents`, `has_images`), and `ensure_task_session` (T0208).
+`AppState` now carries a `SessionStore`, so the bounded LRU metadata cache T0201
+exists to provide is actually warm across requests instead of being rebuilt on
+every call.
 
+**One gap remains, and it is a real one.** The store writes epoch seconds as a
+SQLite REAL into `sessions.created_at`/`updated_at`/`last_accessed`/`last_message_at`
+and `chat_messages.timestamp`. The Python's SQLAlchemy `DATETIME` result processor
+calls `str.strip()` on the value and raises `AttributeError` on a float — so **a
+database written by the Rust session store is not readable by the Python**. The
+read side is fixed (`SessionMeta::from_row` now goes through the tolerant
+`datetime::column_secs`, which reads TEXT, INTEGER and REAL — the previous
+`row.get::<f64>` could not open a Python-written database at all). The **write**
+side is not: fixing it means `session_actions.rs` (a `MAX()` over four of those
+columns, read as `f64`) and `session_search.rs` (`chat_messages.timestamp`, read as
+`f64`) change too, and SQLite orders TEXT after REAL, so a table holding both
+sorts wrongly. **Next:** make the session and message writers emit the same
+naive-UTC TEXT the Python does, then align the two readers that assume REAL.
+
+The remaining smaller gaps:
+
+| Still missing | Where it will land |
+|---|---|
+| No reader for `sessions.headers` | the store — `odysseus-web` has no `rusqlite` dependency, so it cannot assert the stored credential end to end |
+| `set_folder`/`set_model_and_endpoint`/`set_headers` are owner-scoped while `rename`/`set_archived`/`set_important`/`delete` are not | safe today because the route checks ownership first, but inconsistent; the store should apply one rule |
+| The list's `last_message_at` falls back to `updated_at` then `created_at` when the column is null in the Python (`session_routes.py:312-316`); this port answers `null` | the web route |
+| The provider dispatch in `build_headers` sits in the web layer | the store, next to its own `probe_headers` |
 ### 2.5 cargo-leptos / Tailwind build facts
 
 Each of these cost a wrong first attempt, and each fails with a message that names

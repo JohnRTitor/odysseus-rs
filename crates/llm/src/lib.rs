@@ -21,6 +21,14 @@
 //!   every request goes through.
 //! * [`llm_call`] — the call layer: the retry wrapper, and the request that
 //!   goes on the wire.
+//! * [`slot_gate`] — the local-model priority gate: one local generation pipe,
+//!   with the foreground chat ahead of the scheduled background work.
+//! * [`cooldown`] — the dead-host cooldown: a host that fails to answer stops
+//!   being asked for a while, so one unreachable upstream cannot jam the
+//!   chat.
+//! * [`response_cache`] — the response cache, keyed on the request *and* on
+//!   a hashed credential identity, so one account's reply is never served
+//!   under another's route.
 //!
 //! Everything here is a pure function of its arguments, or a call over an
 //! **injected** transport: no network, no clock, no database. That is
@@ -31,11 +39,16 @@
 //! The transport is a trait rather than an HTTP client, for the reason
 //! `crates/web/src/routes/mod.rs` gives: this crate's `Cargo.toml` does not
 //! carry an HTTP stack, and a test that reached the network would not be a
-//! test.
+//! test. The same seam carries the clock, the backoff, the cooldown and the
+//! cache: a test drives the whole machinery around a call without a network,
+//! without a wall clock and without a sleep.
 
 #![deny(missing_docs)]
 
 pub mod cache_affinity;
+pub mod cooldown;
 pub mod llm_call;
 pub mod payloads;
+pub mod response_cache;
 pub mod sanitize;
+pub mod slot_gate;

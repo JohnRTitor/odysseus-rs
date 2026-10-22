@@ -417,13 +417,41 @@ impl AuthContext {
     }
 }
 
-/// Owner-scoped row filter, mirroring `auth_helpers.py:owner_filter`.
+/// Whether a row belongs to the caller, under the Python's session rule.
 ///
-/// `None` means "every row", which is what single-user mode needs; it is not the
-/// same as `Some("")`.
+/// The Python's `_verify_session_owner` (`routes/session_routes.py:104-130`)
+///
+/// ```python
+/// if row is not None:
+///     if user and row.owner != user:
+///         raise HTTPException(404, f"Session {session_id} not found")
+///     return
+/// ```
+///
+/// Two consequences, and both matter:
+///
+/// * **A shared row is not the caller's.** `row.owner` is `NULL` for a shared
+///   row, and `None != user` — so a signed-in caller is refused a shared
+///   session with a **404**, exactly as it is refused somebody else's. The
+///   earlier version of this function admitted a null owner to everybody,
+///   which contradicted the store's own filter (`owner = :owner`, strict) and
+///   the Python's.
+/// * **An empty caller owns everything.** With no user there is no comparison
+///   at all, which is the Python's single-user mode (`auth_disabled`, the
+///   loopback bypass, an unconfigured first run). The store's owner scope
+///   behaves the same way: an empty owner filters nothing.
+///
+/// The `owner_filter` helper (`src/auth_helpers.py:191-199`) is a *different*
+/// rule — `owner = :user OR owner IS NULL` — and it is used for the documents
+/// and images the session list reaches, not for the session rows themselves.
+/// The store applies that one itself, inside [`SessionStore::list_enriched`];
+/// this function is the strict one, and the two are deliberately not flattened
+/// into a single rule.
+///
+/// [`SessionStore::list_enriched`]: odysseus_store::sessions::SessionStore::list_enriched
 #[must_use]
 pub fn owner_matches(row_owner: Option<&str>, owner: &str) -> bool {
-    owner.is_empty() || row_owner.is_none_or(|o| o == owner)
+    owner.is_empty() || row_owner == Some(owner)
 }
 
 #[cfg(test)]
@@ -710,14 +738,36 @@ mod tests {
         );
     }
 
+    /// The owner rule the session routes apply.
+    ///
+    /// The Python's `_verify_session_owner` (`routes/session_routes.py:104-130`)
+    /// compares the stored owner with the caller's and answers 404 when they
+    /// differ. A **shared** row — one with no owner — differs from every user,
+    /// so it is 404 as well.
+    ///
+    /// The earlier version of this test asserted the opposite for the shared
+    /// row ("shared rows are visible to every owner"), which was the
+    /// `owner_filter` rule (`src/auth_helpers.py:191-199`) applied to the wrong
+    /// thing. It is pinned here in the Python's shape: strict for a signed-in
+    /// caller, and no filter at all in single-user mode.
     #[test]
-    fn owner_filter_is_a_no_op_for_single_user_mode() {
-        assert!(owner_matches(Some("alice"), ""));
-        assert!(owner_matches(None, ""));
+    fn the_owner_rule_is_strict_for_a_signed_in_caller() {
         assert!(owner_matches(Some("alice"), "alice"));
         assert!(!owner_matches(Some("bob"), "alice"));
-        // Shared rows are visible to every owner.
-        assert!(owner_matches(None, "alice"));
+        // A shared row belongs to nobody, so it is not the caller's.
+        assert!(!owner_matches(None, "alice"));
+        // An empty stored owner is the same row the store reads for a null
+        // owner, and it is nobody's too.
+        assert!(!owner_matches(Some(""), "alice"));
+    }
+
+    /// With no user there is no comparison at all, which is the Python's
+    /// single-user mode.
+    #[test]
+    fn the_owner_rule_is_a_no_op_for_single_user_mode() {
+        assert!(owner_matches(Some("alice"), ""));
+        assert!(owner_matches(None, ""));
+        assert!(owner_matches(Some(""), ""));
     }
 }
 

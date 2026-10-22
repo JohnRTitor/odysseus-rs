@@ -46,6 +46,7 @@ fn state_with(request_timeout: Duration) -> AppState {
         api_tokens: std::sync::Arc::new(odysseus_store::api_tokens::ApiTokenStore::new(
             store.clone(),
         )),
+        sessions: odysseus_store::sessions::SessionStore::new(store.clone()),
         auth: std::sync::Arc::new(auth),
         store: std::sync::Arc::new(store),
         internal_tool_token: std::sync::Arc::from("t"),

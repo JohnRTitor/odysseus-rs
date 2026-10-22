@@ -92,6 +92,22 @@ pub enum AppError {
     /// closed rather than degrade to an unauthenticated state.
     #[error(transparent)]
     Auth(#[from] odysseus_store::auth::AuthError),
+
+    /// A session-persistence failure.
+    ///
+    /// The store's session operations fail with
+    /// [`odysseus_store::sessions::SessionError`], which wraps a
+    /// [`odysseus_store::StoreError`]. The conversion lives **here** rather
+    /// than in a route: `AGENTS.md` §4 says HTTP status mapping belongs to
+    /// `odysseus-web`, and a route that mapped the error itself would put the
+    /// same decision in two places — one of which is a transport detail.
+    ///
+    /// The variant is kept rather than flattened into [`AppError::Store`] so
+    /// the chain survives: the `Display` still names the session layer, and a
+    /// future session error that is *not* a database error can be given its
+    /// own status without changing every call site.
+    #[error(transparent)]
+    Session(#[from] odysseus_store::sessions::SessionError),
 }
 
 impl AppError {
@@ -115,7 +131,10 @@ impl AppError {
             // Credential-store failures are 500, never 401: a 401 would tell the
             // client its credentials were wrong, sending it to /login when the
             // real problem is that the server cannot read auth.json.
-            Self::Store(_) | Self::Auth(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            //
+            // A session failure is a database failure, so it is a 500 for the
+            // same reason: the caller's identity is not in question.
+            Self::Store(_) | Self::Auth(_) | Self::Session(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
@@ -134,7 +153,7 @@ impl AppError {
             Self::Unavailable(_) => "Unavailable",
             Self::Timeout => "Timeout",
             Self::Status { .. } => "Error",
-            Self::Store(_) | Self::Auth(_) => "Internal error",
+            Self::Store(_) | Self::Auth(_) | Self::Session(_) => "Internal error",
         }
     }
 }
@@ -268,6 +287,24 @@ mod tests {
         let (status, _) = body_of(AppError::Store(odysseus_store::StoreError::Interrupted)).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_ne!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    /// The store's session failure converts into a transport error, and it is a
+    /// 500.
+    ///
+    /// The conversion used to live in the session route as a local helper, so
+    /// the status a session failure produced was decided in the route module
+    /// rather than in the error module (`AGENTS.md` §4: HTTP status mapping
+    /// belongs to `odysseus-web`, and `error.rs` is where it lives). It is here
+    /// now, and the mapping is pinned.
+    #[tokio::test]
+    async fn a_session_failure_is_a_500() {
+        let failure =
+            odysseus_store::sessions::SessionError::Db(odysseus_store::StoreError::Interrupted);
+        let (status, body) = body_of(AppError::from(failure)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body.message, "Internal error");
+        assert_eq!(body.error, "Internal error");
     }
 
     #[test]

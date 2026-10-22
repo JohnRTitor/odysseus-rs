@@ -14,6 +14,7 @@ use {
         api_tokens::{ApiTokenStore, VerifiedToken},
         auth::{AuthOwners, AuthStore},
         ratelimit,
+        sessions::SessionStore,
     },
     tower_http::services::ServeDir,
 };
@@ -30,6 +31,19 @@ use crate::{
 pub struct AppState {
     /// SQLite persistence.
     pub store: Arc<Store>,
+    /// Session persistence, with its bounded metadata cache.
+    ///
+    /// **One per process, not one per request.** The store's
+    /// [`SessionCache`](odysseus_store::sessions::SessionCache) is the
+    /// hard-capped LRU that replaced the Python's unbounded `sessions` dict
+    /// (T0201). A store built per request starts with a cold cache every
+    /// time, so the cache would cost a lookup and save nothing — the read it
+    /// avoids is exactly the read it forces.
+    ///
+    /// Cloning the state clones this field, and the clone **shares** the
+    /// cache: [`SessionStore`] holds it behind an `Arc`. So the router's
+    /// clone and the state's own copy are one cache.
+    pub sessions: SessionStore,
     /// `auth.json` + `sessions.json`: users, sessions and TOTP state.
     pub auth: Arc<AuthStore>,
     /// `api_tokens`: bearer credentials and the prefix cache.
@@ -93,6 +107,10 @@ impl AppState {
 
         Ok(Self {
             api_tokens: Arc::new(ApiTokenStore::new(store.clone())),
+            // One session store for the process, so its bounded metadata cache
+            // is warm across requests. The clone shares the cache: the store
+            // holds it behind an `Arc`.
+            sessions: SessionStore::new(store.clone()),
             store: Arc::new(store),
             auth: Arc::new(auth),
             internal_tool_token: Arc::from(internal_tool_token()),
@@ -585,7 +603,9 @@ pub fn router_without_auth(state: &AppState) -> Router {
 mod tests {
     use {
         super::{AppState, router},
-        odysseus_store::{Store, api_tokens::ApiTokenStore, auth::AuthStore},
+        odysseus_store::{
+            Store, api_tokens::ApiTokenStore, auth::AuthStore, sessions::SessionStore,
+        },
         std::sync::Arc,
     };
 
@@ -603,6 +623,7 @@ mod tests {
         auth.prepare().expect("prepare auth store");
         let state = AppState {
             api_tokens: Arc::new(ApiTokenStore::new(store.clone())),
+            sessions: SessionStore::new(store.clone()),
             auth: Arc::new(auth),
             store: Arc::new(store),
             internal_tool_token: Arc::from("test-internal-token"),

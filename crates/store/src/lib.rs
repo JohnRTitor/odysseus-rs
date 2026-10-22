@@ -20,6 +20,7 @@ pub mod blocking;
 pub mod chatgpt_subscription;
 pub mod copilot;
 pub mod crypto;
+pub mod datetime;
 pub mod model_endpoints;
 pub mod model_endpoints_capabilities;
 pub mod model_endpoints_discovery_scan;
@@ -67,6 +68,14 @@ pub enum StoreError {
     /// A `sqlite-vec` statement failed.
     #[error("sqlite-vec error: {0}")]
     Vec(String),
+
+    /// A JSON document could not be serialised.
+    ///
+    /// Distinct from [`StoreError::Sqlite`] because the failure is in the
+    /// value, not in the statement: a column that holds JSON must never hold
+    /// a blob the reader cannot parse, so the write is refused instead.
+    #[error("json error: {0}")]
+    Json(#[from] serde_json::Error),
 
     /// Encryption or decryption failed.
     #[error("crypto error: {0}")]

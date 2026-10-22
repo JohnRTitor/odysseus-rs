@@ -234,6 +234,7 @@ mod tests {
             api_tokens: Arc::new(odysseus_store::api_tokens::ApiTokenStore::new(
                 store.clone(),
             )),
+            sessions: odysseus_store::sessions::SessionStore::new(store.clone()),
             auth: Arc::new(auth),
             store: Arc::new(store),
             login_limiter: Arc::new(odysseus_store::ratelimit::RateLimiter::new(

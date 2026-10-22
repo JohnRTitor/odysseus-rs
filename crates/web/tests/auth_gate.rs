@@ -131,6 +131,7 @@ impl Harness {
         }
         let state = AppState {
             api_tokens: Arc::new(ApiTokenStore::new(store.clone())),
+            sessions: odysseus_store::sessions::SessionStore::new(store.clone()),
             auth: Arc::new(auth),
             store: Arc::new(store),
             internal_tool_token: Arc::from("in-process-token"),

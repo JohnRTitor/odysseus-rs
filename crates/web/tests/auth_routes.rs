@@ -91,6 +91,7 @@ impl Harness {
             api_tokens: Arc::new(odysseus_store::api_tokens::ApiTokenStore::new(
                 store.clone(),
             )),
+            sessions: odysseus_store::sessions::SessionStore::new(store.clone()),
             auth: Arc::new(auth),
             store: Arc::new(store),
             internal_tool_token: Arc::from("in-process-token"),

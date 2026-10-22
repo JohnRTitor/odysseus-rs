@@ -6,3 +6,5 @@
 //! Violating this is an architectural defect, not a style preference.
 
 #![deny(missing_docs)]
+
+pub mod events;

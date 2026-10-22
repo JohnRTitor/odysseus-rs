@@ -8,16 +8,28 @@
 //! # The rule every handler here exists to enforce
 //!
 //! **A session belongs to one account, and a caller may only reach their own
-//! sessions plus the shared ones.** A session that belongs to somebody else is
-//! a **404, never a 403**: a 403 would confirm that the row exists, which is a
-//! row-existence oracle (`AGENTS.md` §7). The Python's `_verify_session_owner`
-//! (`session_routes.py:104-130`) draws the same line.
+//! sessions.** A session that belongs to somebody else — or to nobody, which is
+//! what a **shared** row (`owner IS NULL`) is — is a **404, never a 403**: a
+//! 403 would confirm that the row exists, which is a row-existence oracle
+//! (`AGENTS.md` §7). The Python's `_verify_session_owner`
+//! (`session_routes.py:104-130`) draws the same line: it compares the stored
+//! owner with the caller's and answers 404 when they differ, and a null owner
+//! differs from every user.
 //!
-//! The *list* is scoped by the store — [`SessionStore::list`] filters on the
-//! owner, and the route does not second-guess it. A *single* session is
-//! checked against the owner the row carries, with the same rule the store
-//! applies to a shared row: a null owner is visible to everybody
-//! ([`owner_matches`]). Nothing here writes SQL to filter sessions.
+//! The rule lives in the **store**, in SQL, and this module does not
+//! second-guess it: [`SessionStore::list_enriched`],
+//! [`SessionStore::read_transcript`], [`SessionStore::set_folder`],
+//! [`SessionStore::set_model_and_endpoint`] and [`SessionStore::set_headers`]
+//! each filter on the owner themselves. The one place the route checks the
+//! owner itself is the single-session read, because the store's `get` is not
+//! owner-scoped — and it applies the Python's strict rule
+//! ([`owner_matches`]).
+//!
+//! One rule is deliberately *wider*, and the two are not flattened into one:
+//! the document and image flags the list carries are reached through the
+//! Python's `owner_filter` (`src/auth_helpers.py:191-199`), which admits a
+//! shared row as well. The store applies that one itself, inside
+//! [`SessionStore::list_enriched`].
 //!
 //! A bearer `ody_…` token resolves to the account it was minted for, never to
 //! the `"api"` pseudo-user: [`AuthContext::effective_user`] does that, and every
@@ -89,50 +101,29 @@
 //! counterpart reads `await request.json()` — `bulk-delete` and
 //! `inject_messages` — take JSON only, because their payload is a list.
 //!
-//! # What the store does not have yet
+//! # The store owns the schema
 //!
-//! Four operations the routes need are missing from `odysseus-store`:
+//! Every query behind these routes lives in `odysseus-store`: the transcript
+//! reader, the folder and model writers, the enriched list, and the writer for
+//! the per-session `headers` column. This module used to carry a second copy
+//! of four of them, because the store did not have them yet. A second copy of
+//! a query in the transport layer is how the two drift apart, so it is gone:
+//! the store's methods are called directly.
 //!
-//! * a way to read a session's **transcript** — the exporters cannot invent
-//!   one, and an export with no messages would be a lie about the content;
-//! * a way to set a session's **folder** and its **model and endpoint** — a
-//!   `PATCH` that silently ignored them would be a silent failure;
-//! * the **token total** and the **document and image flags** the session list
-//!   carries;
-//! * the `owner IS NULL` ("shared") arm of the owner filter.
+//! The state holds **one** [`SessionStore`], so the bounded metadata cache
+//! (T0201) is warm across requests instead of cold on every call.
 //!
-//! The first three are implemented in [`store_gap`] below, against the store's
-//! own connection helper, so the routes are complete rather than half-ported.
-//! Every statement there is parameterised, and the section is marked for a
-//! move into `odysseus-store` — the store owns the schema, and a second copy of
-//! a query in the transport layer is how the two drift apart.
-//!
-//! The fourth is **not** a gap, and the distinction matters. The Python's
-//! session list route (`routes/session_routes.py`) calls
-//! `session_manager.get_sessions_for_user(user)`, which filters the in-memory
-//! cache with `s.owner == username` — **strictly equal**, so a shared
-//! (null-owner) session does not appear in it. [`SessionStore::list`] filters on
-//! `owner = ?1` alone, which is the same rule.
-//!
-//! The `owner_filter` helper in `src/auth_helpers.py` does include the
-//! `owner IS NULL` arm, but that helper is used for *model endpoints*
-//! (`src/endpoint_resolver.py`, `src/agent_tools/`), not for the session list.
-//! Widening `SessionStore::list` to `owner = ?1 OR owner IS NULL` would therefore
-//! make the Rust list DIVERGE from the Python's — a shared session would appear in
-//! the list where the Python's would not. The two filters are easy to confuse
-//! because they are near-identical in shape, so the difference is recorded here.
-//!
-//! A shared session is still reachable by id, because the per-session check
-//! applies the same rule the store applies to a shared row.
-//!
-//! Two more gaps are outside this port entirely:
+//! Two gaps remain, and both are outside this port:
 //!
 //! * the **model check** on `POST /api/session` needs an HTTP client, and
 //!   `odysseus-web` carries none — so a session can only be created with
 //!   `skip_validation=true`, and the probe answers 503 with the reason;
-//! * the **per-session credential** (`api_key`) has nowhere to live: the store
-//!   has no writer for the `sessions.headers` column, so the route answers 501
-//!   rather than accepting a credential it would drop.
+//! * a **caller-supplied** per-session credential (`api_key`) is refused with
+//!   501: this build does not take a raw secret from a client. A *registered
+//!   endpoint's* stored credential is a different thing — it belongs to the
+//!   caller already — and it is written onto the session, as the Python does
+//!   (`session_routes.py:476-479`, `:560-566`). The header set is built by
+//!   `build_headers` below.
 
 use {
     axum::{
@@ -143,9 +134,15 @@ use {
         routing::{delete, get, patch, post},
     },
     odysseus_store::{
-        Store, StoreError,
-        model_endpoints::{Caller, Discovery, ModelEndpointStore, discover_models},
-        sessions::{NewMessage, NewSession, SessionError, SessionMeta, SessionStore},
+        StoreError,
+        chatgpt_subscription::chatgpt_headers,
+        copilot::{RequestFlags, copilot_headers},
+        model_endpoints::{
+            Caller, Discovery, ModelEndpointStore, Provider, UrlParts, discover_models,
+        },
+        sessions::{
+            NewMessage, NewSession, SessionError, SessionMeta, SessionStore, TranscriptMessage,
+        },
     },
     serde::{Deserialize, Serialize, de::DeserializeOwned},
     std::{collections::BTreeMap, fmt::Write as _, net::SocketAddr, sync::Arc, time::Duration},
@@ -303,17 +300,22 @@ fn context_of(auth: Option<&Extension<AuthContext>>) -> Result<&AuthContext, App
 /// [`AppError::SessionNotFound`] when the session does not exist **or** belongs
 /// to somebody else — the two are the same answer on purpose. A 403 would
 /// confirm the row exists (`AGENTS.md` §7).
+///
+/// The store's `get` is not owner-scoped — it is the one read that answers
+/// "does this row exist" — so the owner is checked here, with the Python's
+/// strict rule: the stored owner must be the caller's. A **shared** row (no
+/// owner) is nobody's, and is a 404 like any other row the caller may not see
+/// (`session_routes.py:120-124`).
 async fn owned_session(
     store: &SessionStore,
     owner: &str,
     session_id: &str,
 ) -> Result<SessionMeta, AppError> {
-    let Some(meta) = store.get(session_id).await.map_err(session_failure)? else {
+    let Some(meta) = store.get(session_id).await? else {
         return Err(no_such_session(session_id));
     };
-    // An empty stored owner means the row is shared: `owner_matches` treats a
-    // null owner as visible to everybody, which is the same rule the Python's
-    // `owner_filter` applies to a shared row (`auth_helpers.py:197-198`).
+    // An empty stored owner means the row is shared: the store reads a null
+    // owner as the empty string, and a shared row belongs to nobody.
     let row_owner = if meta.owner.is_empty() {
         None
     } else {
@@ -331,17 +333,6 @@ async fn owned_session(
 /// the row exists.
 fn no_such_session(session_id: &str) -> AppError {
     AppError::SessionNotFound(format!("Session {session_id} not found"))
-}
-
-/// Maps a store-level session failure onto a transport error.
-///
-/// `AppError` has no `From<SessionError>`, and the error module is not this
-/// module's to change, so the conversion happens here. A session failure is
-/// always a database failure, and a database failure is a 500.
-fn session_failure(error: SessionError) -> AppError {
-    match error {
-        SessionError::Db(store) => AppError::Store(store),
-    }
 }
 
 /// Whether `user` holds the administrator flag.
@@ -423,7 +414,8 @@ pub struct SessionListItem {
 /// Owner-scoped: the store's own filter decides what the caller may see, and
 /// this handler does not second-guess it. The Python's `list_sessions` builds
 /// the same list from the session manager plus four enrichment queries; the
-/// enrichment is one query here (see [`store_gap`]).
+/// enrichment is one statement here, in the store
+/// ([`SessionStore::list_enriched`]).
 ///
 /// # Errors
 ///
@@ -435,17 +427,16 @@ pub async fn list_sessions(
 ) -> Result<Json<Vec<SessionListItem>>, AppError> {
     let context = context_of(auth.as_ref())?;
     let owner = owner_of(context)?;
-    let store = session_store(&state);
+    let store = &state.sessions;
 
-    let sessions = store.list(&owner).await.map_err(session_failure)?;
-    let flags = store_gap::enrich(&state.store, &sessions).await?;
-
-    let items = sessions
-        .iter()
-        .filter(|meta| !meta.archived)
-        .filter(|meta| !is_hidden_name(&meta.name))
-        .map(|meta| {
-            let flag = flags.get(meta.id.as_ref()).copied().unwrap_or_default();
+    let items = store
+        .list_enriched(&owner)
+        .await?
+        .into_iter()
+        .filter(|item| !item.meta.archived)
+        .filter(|item| !is_hidden_name(&item.meta.name))
+        .map(|item| {
+            let meta = &item.meta;
             SessionListItem {
                 id: meta.id.to_string(),
                 name: meta.name.to_string(),
@@ -454,14 +445,14 @@ pub async fn list_sessions(
                 rag: meta.rag,
                 archived: meta.archived,
                 folder: non_empty(&meta.folder),
-                total_tokens: flag.total_tokens,
+                total_tokens: item.total_tokens,
                 is_important: meta.is_important,
                 created_at: Some(iso_utc(meta.created)),
                 updated_at: Some(iso_utc(meta.updated)),
                 last_message_at: (meta.last_message_at > 0.0)
                     .then(|| iso_utc(meta.last_message_at)),
-                has_documents: flag.has_documents,
-                has_images: flag.has_images,
+                has_documents: item.has_documents,
+                has_images: item.has_images,
                 mode: non_empty(&meta.mode),
                 message_count: meta.message_count,
             }
@@ -594,10 +585,10 @@ pub async fn create_session(
         )));
     }
 
-    // A per-session credential cannot be stored: the store has no writer for
-    // the `sessions.headers` column, and the credential would be lost the
-    // moment the process restarted — which is exactly what the Python's
-    // `save_sessions()` no-op already does to it.
+    // A caller-supplied credential is refused: this build does not take a raw
+    // secret from a client and store it against a session. A *registered
+    // endpoint's* own credential is a different thing — it belongs to the
+    // caller already — and it is written onto the session below.
     if !api_key.is_empty() {
         return Ok(not_implemented(
             "per-session endpoint credentials are not stored by this build; \
@@ -615,8 +606,12 @@ pub async fn create_session(
         .trim()
         .to_owned();
     let mut endpoint_url = form.endpoint_url.trim().to_owned();
+    // The credential the session will carry. A raw URL has none.
+    let mut endpoint_credential = None;
     if !endpoint_id.is_empty() {
-        endpoint_url = resolve_endpoint(&state, &owner, &endpoint_id).await?;
+        let endpoint = resolve_endpoint(&state, &owner, &endpoint_id).await?;
+        endpoint_url = endpoint.chat_url;
+        endpoint_credential = Some((endpoint.api_key, endpoint.base_url));
     } else if !endpoint_url.is_empty()
         && !owner.is_empty()
         && !is_admin(&state, context, &owner).await
@@ -652,7 +647,7 @@ pub async fn create_session(
 
     let rag = form.rag.is_some_and(Flag::is_true);
     let session_id = new_uuid()?;
-    let store = session_store(&state);
+    let store = &state.sessions;
     store
         .create(NewSession {
             id: session_id.clone(),
@@ -663,8 +658,18 @@ pub async fn create_session(
             rag,
             now: now(&outbound),
         })
-        .await
-        .map_err(session_failure)?;
+        .await?;
+
+    // The Python stores the endpoint's credential on the session it creates
+    // (`session_routes.py:476-479`). A session with no credential keeps the
+    // empty headers its row was created with.
+    if let Some((api_key, base_url)) = endpoint_credential.as_ref()
+        && let Some(headers) = session_headers(api_key.as_deref(), base_url)
+    {
+        store
+            .set_headers(&session_id, &owner, &headers, now(&outbound))
+            .await?;
+    }
 
     Ok(Json(SessionCreated {
         id: session_id,
@@ -674,6 +679,20 @@ pub async fn create_session(
         archived: false,
     })
     .into_response())
+}
+
+/// A registered model endpoint, resolved for a session.
+#[derive(Debug)]
+struct ResolvedEndpoint {
+    /// The URL a chat request is sent to.
+    chat_url: String,
+    /// The endpoint's configured base.
+    ///
+    /// Not the chat URL: the base is what decides the **provider**, and the
+    /// provider decides the shape of the session's headers.
+    base_url: String,
+    /// The endpoint's stored credential, when it has one.
+    api_key: Option<String>,
 }
 
 /// The base URL of a registered model endpoint.
@@ -690,13 +709,13 @@ async fn resolve_endpoint(
     state: &AppState,
     owner: &str,
     endpoint_id: &str,
-) -> Result<String, AppError> {
+) -> Result<ResolvedEndpoint, AppError> {
     let data_dir = state.store.data_dir()?;
     let key = endpoint_id.to_owned();
     let owner = owner.to_owned();
     let endpoint = odysseus_store::blocking::with_conn(
         (*state.store).clone(),
-        move |conn| -> Result<Option<(String, bool)>, EndpointLookupError> {
+        move |conn| -> Result<Option<(String, Option<String>, bool)>, EndpointLookupError> {
             let key_bytes = odysseus_store::crypto::load_key(data_dir.join(CREDENTIAL_KEY_FILE))
                 .map_err(StoreError::Crypto)?;
             let store = ModelEndpointStore::new(conn, &key_bytes);
@@ -709,7 +728,23 @@ async fn resolve_endpoint(
                 store.get(&Caller::user(owner.as_str()), &key)
             }
             .map_err(|error| EndpointLookupError::Endpoint(error.to_string()))?;
-            Ok(found.map(|endpoint| (endpoint.base_url.to_string(), endpoint.is_enabled)))
+            let Some(endpoint) = found else {
+                return Ok(None);
+            };
+            // The credential is sealed at rest; the session's headers hold it
+            // in the clear, because that is what the Python stores
+            // (`session_routes.py:476-479`). A credential that cannot be
+            // decrypted is a failure, not an absent credential: reporting it
+            // as absent would silently drop the caller's key.
+            let api_key = endpoint
+                .api_key
+                .expose(&key_bytes)
+                .map_err(|error| EndpointLookupError::Endpoint(error.to_string()))?;
+            Ok(Some((
+                endpoint.base_url.to_string(),
+                api_key,
+                endpoint.is_enabled,
+            )))
         },
     )
     .await
@@ -722,11 +757,110 @@ async fn resolve_endpoint(
     })?;
 
     match endpoint {
-        Some((base_url, true)) => chat_url_for(&base_url),
-        Some((_, false)) | None => Err(AppError::BadRequest(String::from(
+        Some((base_url, api_key, true)) => Ok(ResolvedEndpoint {
+            chat_url: chat_url_for(&base_url)?,
+            base_url,
+            api_key,
+        }),
+        Some((_, _, false)) | None => Err(AppError::BadRequest(String::from(
             "Model endpoint no longer exists",
         ))),
     }
+}
+
+/// The headers a session carries for its endpoint.
+///
+/// `None` means **no credential**: the Python leaves the session's headers
+/// empty in that case (`session_routes.py:552-556`).
+///
+/// An empty credential is treated as an absent one, as the Python's `if
+/// api_key:` does.
+fn session_headers(api_key: Option<&str>, base_url: &str) -> Option<serde_json::Value> {
+    let key = api_key.map(str::trim).filter(|key| !key.is_empty())?;
+    Some(build_headers(key, base_url))
+}
+
+/// The empty header set.
+///
+/// What a session carries when its endpoint has no credential.
+fn empty_headers() -> serde_json::Value {
+    serde_json::json!({})
+}
+
+/// The auth headers for an endpoint's credential.
+///
+/// A port of the Python's `build_headers` (`src/endpoint_resolver.py:318-340`).
+/// The **provider decides the shape**, because a bearer token is not what every
+/// provider accepts: Anthropic wants `x-api-key` and a version header, Copilot
+/// and the `ChatGPT` subscription want their own header sets, and everything else
+/// takes `Authorization: Bearer`.
+///
+/// The provider is detected from the endpoint's **base** URL, as the Python
+/// does — not from the chat URL, which carries a path the provider does not
+/// look at.
+fn build_headers(api_key: &str, base_url: &str) -> serde_json::Value {
+    let provider = Provider::detect(base_url);
+    let headers = match provider {
+        Provider::Anthropic => BTreeMap::from([
+            (String::from("x-api-key"), api_key.to_owned()),
+            (
+                String::from("anthropic-version"),
+                String::from("2023-06-01"),
+            ),
+        ]),
+        Provider::Copilot => copilot_headers(
+            Some(api_key),
+            RequestFlags {
+                agent: false,
+                vision: false,
+            },
+        ),
+        Provider::ChatGptSubscription => chatgpt_headers(Some(api_key)),
+        _ => {
+            let mut headers =
+                BTreeMap::from([(String::from("Authorization"), format!("Bearer {api_key}"))]);
+            if provider == Provider::OpenRouter {
+                headers.insert(
+                    String::from("HTTP-Referer"),
+                    String::from("https://github.com/odysseus-dev/odysseus"),
+                );
+                headers.insert(String::from("X-OpenRouter-Title"), String::from("Odysseus"));
+            }
+            if is_kimi_code_url(base_url) {
+                headers.insert(
+                    String::from("User-Agent"),
+                    String::from(KIMI_CODE_USER_AGENT),
+                );
+            }
+            headers
+        }
+    };
+    headers_to_json(headers)
+}
+
+/// A header map as the JSON object the `sessions.headers` column holds.
+fn headers_to_json(headers: BTreeMap<String, String>) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for (name, value) in headers {
+        map.insert(name, serde_json::Value::String(value));
+    }
+    serde_json::Value::Object(map)
+}
+
+/// The `User-Agent` a Kimi Code endpoint requires.
+///
+/// `KIMI_CODE_USER_AGENT` (`src/llm_core.py:807`): the first of the agents the
+/// Python tries, and the one it caches when the endpoint accepts it. Without a
+/// whitelisted agent the API answers 403.
+const KIMI_CODE_USER_AGENT: &str = "claude-code/0.1.0";
+
+/// Whether a URL is a Kimi Code endpoint.
+///
+/// A port of the Python's `_is_kimi_code_url` (`src/llm_core.py:811-817`): the
+/// host must be `kimi.com`, and the path must carry the `/coding` segment.
+fn is_kimi_code_url(url: &str) -> bool {
+    odysseus_store::model_endpoints::host_matches(url, "kimi.com")
+        && UrlParts::parse(url).path.contains("/coding")
 }
 
 /// The chat-completions URL of a registered endpoint's base.
@@ -975,8 +1109,8 @@ pub async fn rename_session(
     let context = context_of(auth.as_ref())?;
     let owner = owner_of(context)?;
     let form = body.0;
-    let store = session_store(&state);
-    owned_session(&store, &owner, &sid).await?;
+    let store = &state.sessions;
+    owned_session(store, &owner, &sid).await?;
 
     let mut result = PatchSessionResult {
         id: sid.clone(),
@@ -984,10 +1118,7 @@ pub async fn rename_session(
     };
 
     if let Some(name) = form.name {
-        store
-            .rename(&sid, &name, now(&outbound))
-            .await
-            .map_err(session_failure)?;
+        store.rename(&sid, &name, now(&outbound)).await?;
         result.name = Some(name);
     }
 
@@ -997,8 +1128,16 @@ pub async fn rename_session(
         } else {
             Some(folder.as_str())
         };
-        store_gap::set_folder(&state.store, &sid, value, now(&outbound)).await?;
-        result.folder = Some(value.map(str::to_owned));
+        // The Python adds the `folder` key to its answer only when the row was
+        // there to be filed (`session_routes.py:513-521`), so a write that
+        // changed nothing leaves the key out.
+        if store
+            .set_folder(&sid, &owner, value, now(&outbound))
+            .await?
+            > 0
+        {
+            result.folder = Some(value.map(str::to_owned));
+        }
     }
 
     // The Python switches the model only when *both* the model and the
@@ -1011,8 +1150,14 @@ pub async fn rename_session(
             .trim()
             .to_owned();
         let mut endpoint_url = endpoint_url.trim().to_owned();
+        // The credential the session will carry after the switch. A raw URL
+        // has none: the Python's `endpoint_api_key` is empty for it, and the
+        // session's headers are cleared (`session_routes.py:552-556`).
+        let mut endpoint_credential = None;
         if !endpoint_id.is_empty() {
-            endpoint_url = resolve_endpoint(&state, &owner, &endpoint_id).await?;
+            let endpoint = resolve_endpoint(&state, &owner, &endpoint_id).await?;
+            endpoint_url = endpoint.chat_url;
+            endpoint_credential = Some((endpoint.api_key, endpoint.base_url));
         } else if !endpoint_url.is_empty()
             && !owner.is_empty()
             && !is_admin(&state, context, &owner).await
@@ -1021,19 +1166,124 @@ pub async fn rename_session(
                 "Choose a registered model endpoint",
             )));
         }
-        store_gap::set_model_and_endpoint(
-            &state.store,
+
+        // The new endpoint's credential, or an empty header set when the new
+        // endpoint has none — which is what the Python writes in that case
+        // (`db_session.headers = session.headers or {}`).
+        let headers = match endpoint_credential.as_ref() {
+            Some((api_key, base_url)) => {
+                session_headers(api_key.as_deref(), base_url).unwrap_or_else(empty_headers)
+            }
+            None => empty_headers(),
+        };
+        switch_model_and_endpoint(
+            store,
             &sid,
+            &owner,
             &model,
             &endpoint_url,
+            &headers,
             now(&outbound),
         )
         .await?;
+
         result.model = Some(model);
         result.endpoint_url = Some(endpoint_url);
     }
 
     Ok(Json(result))
+}
+
+/// The two writes a model switch performs.
+///
+/// A trait so that the **order** of the writes can be asserted without a
+/// database. The Python writes the model, the endpoint and the headers in one
+/// commit (`session_routes.py:557-568`); the store splits that into two
+/// statements, and the first one *clears* the headers. Getting the order
+/// wrong is silent — the session still points at the new endpoint, it simply
+/// has no credential — so the order is stated in the code and pinned by a
+/// test.
+trait SessionSwitch {
+    /// Writes the model and the endpoint, and **clears** the headers.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Db`] when the update fails.
+    fn set_model_and_endpoint(
+        &self,
+        session_id: &str,
+        owner: &str,
+        model: &str,
+        endpoint_url: &str,
+        now: f64,
+    ) -> impl std::future::Future<Output = Result<usize, SessionError>>;
+
+    /// Writes the session's headers.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Db`] when the update fails.
+    fn set_headers(
+        &self,
+        session_id: &str,
+        owner: &str,
+        headers: &serde_json::Value,
+        now: f64,
+    ) -> impl std::future::Future<Output = Result<usize, SessionError>>;
+}
+
+impl SessionSwitch for SessionStore {
+    fn set_model_and_endpoint(
+        &self,
+        session_id: &str,
+        owner: &str,
+        model: &str,
+        endpoint_url: &str,
+        now: f64,
+    ) -> impl std::future::Future<Output = Result<usize, SessionError>> {
+        SessionStore::set_model_and_endpoint(self, session_id, owner, model, endpoint_url, now)
+    }
+
+    fn set_headers(
+        &self,
+        session_id: &str,
+        owner: &str,
+        headers: &serde_json::Value,
+        now: f64,
+    ) -> impl std::future::Future<Output = Result<usize, SessionError>> {
+        SessionStore::set_headers(self, session_id, owner, headers, now)
+    }
+}
+
+/// Points a session at a new model and endpoint, and gives it the new
+/// endpoint's credential.
+///
+/// **The order of the two writes is load-bearing.** The Python writes the
+/// model, the endpoint and the headers in ONE commit
+/// (`session_routes.py:557-568`): `db_session.headers = session.headers or {}`.
+/// The store splits that into two statements, and the first one *clears* the
+/// headers — so the old endpoint's credential cannot outlive the switch. The
+/// second write therefore has to come **after** it: the other way round, the
+/// clear would wipe the credential that was just written, and the session
+/// would be left pointing at a keyed endpoint with no key.
+///
+/// # Errors
+///
+/// [`AppError::Session`] when either write fails.
+async fn switch_model_and_endpoint<W: SessionSwitch>(
+    writer: &W,
+    session_id: &str,
+    owner: &str,
+    model: &str,
+    endpoint_url: &str,
+    headers: &serde_json::Value,
+    now: f64,
+) -> Result<(), AppError> {
+    writer
+        .set_model_and_endpoint(session_id, owner, model, endpoint_url, now)
+        .await?;
+    writer.set_headers(session_id, owner, headers, now).await?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1094,8 +1344,8 @@ async fn delete_owned_session(
     owner: &str,
     session_id: &str,
 ) -> Result<Response, AppError> {
-    let store = session_store(state);
-    let meta = owned_session(&store, owner, session_id).await?;
+    let store = &state.sessions;
+    let meta = owned_session(store, owner, session_id).await?;
 
     // A pinned session is protected: the Python refuses the delete with a
     // machine-readable code the frontend branches on.
@@ -1118,11 +1368,10 @@ async fn delete_owned_session(
         Some(cleanup) => {
             store
                 .delete_with_image_cleanup(session_id, &cleanup)
-                .await
-                .map_err(session_failure)?
+                .await?
                 .0
         }
-        None => store.delete(session_id).await.map_err(session_failure)?,
+        None => store.delete(session_id).await?,
     };
     if deleted == 0 {
         return Err(no_such_session(session_id));
@@ -1174,20 +1423,20 @@ pub async fn bulk_delete_sessions(
 ) -> Result<Json<BulkDeleteResult>, AppError> {
     let context = context_of(auth.as_ref())?;
     let owner = owner_of(context)?;
-    let store = session_store(&state);
+    let store = &state.sessions;
     let mut deleted = 0usize;
 
     for session_id in &body.ids {
         // A session that is not the caller's is simply not deleted. The
         // Python's `except Exception: pass` is reproduced here as an explicit
         // skip rather than a swallowed error (`AGENTS.md` §5).
-        let Ok(meta) = owned_session(&store, &owner, session_id).await else {
+        let Ok(meta) = owned_session(store, &owner, session_id).await else {
             continue;
         };
         if meta.is_important {
             continue;
         }
-        if store.delete(session_id).await.map_err(session_failure)? > 0 {
+        if store.delete(session_id).await? > 0 {
             deleted += 1;
         }
     }
@@ -1233,10 +1482,10 @@ pub async fn delete_all_sessions(
         .is_some_and(|info| info.0.ip().is_loopback());
     state.require_admin(context, bypass, is_loopback).await?;
 
-    let store = session_store(&state);
+    let store = &state.sessions;
     // Every session, not just the caller's: this is the administrator's
     // "delete everything" button, and the Python deletes every row.
-    let sessions = store.list("").await.map_err(session_failure)?;
+    let sessions = store.list("").await?;
     let images = image_cleanup(&state)?;
     let mut count = 0usize;
     let mut images_deleted = 0usize;
@@ -1246,15 +1495,11 @@ pub async fn delete_all_sessions(
             Some(cleanup) => {
                 let (deleted, report) = store
                     .delete_with_image_cleanup(meta.id.as_ref(), cleanup)
-                    .await
-                    .map_err(session_failure)?;
+                    .await?;
                 images_deleted += report.rows_deactivated;
                 deleted
             }
-            None => store
-                .delete(meta.id.as_ref())
-                .await
-                .map_err(session_failure)?,
+            None => store.delete(meta.id.as_ref()).await?,
         };
         count += deleted;
     }
@@ -1295,12 +1540,9 @@ pub async fn archive_session(
 ) -> Result<Json<StatusBody>, AppError> {
     let context = context_of(auth.as_ref())?;
     let owner = owner_of(context)?;
-    let store = session_store(&state);
-    owned_session(&store, &owner, &sid).await?;
-    store
-        .set_archived(&sid, true, now(&outbound))
-        .await
-        .map_err(session_failure)?;
+    let store = &state.sessions;
+    owned_session(store, &owner, &sid).await?;
+    store.set_archived(&sid, true, now(&outbound)).await?;
     Ok(Json(StatusBody { status: "archived" }))
 }
 
@@ -1317,12 +1559,9 @@ pub async fn unarchive_session(
 ) -> Result<Json<StatusBody>, AppError> {
     let context = context_of(auth.as_ref())?;
     let owner = owner_of(context)?;
-    let store = session_store(&state);
-    owned_session(&store, &owner, &sid).await?;
-    store
-        .set_archived(&sid, false, now(&outbound))
-        .await
-        .map_err(session_failure)?;
+    let store = &state.sessions;
+    owned_session(store, &owner, &sid).await?;
+    store.set_archived(&sid, false, now(&outbound)).await?;
     Ok(Json(StatusBody {
         status: "unarchived",
     }))
@@ -1403,8 +1642,8 @@ pub async fn list_archived_sessions(
         return Err(AppError::Forbidden(String::from("Authentication required")));
     }
 
-    let store = session_store(&state);
-    let sessions = store.list(&owner).await.map_err(session_failure)?;
+    let store = &state.sessions;
+    let sessions = store.list(&owner).await?;
     let search = query.search.to_lowercase();
     let model_filter = query.model.to_lowercase();
 
@@ -1500,14 +1739,11 @@ pub async fn mark_session_important(
 ) -> Result<Json<ImportantBody>, AppError> {
     let context = context_of(auth.as_ref())?;
     let owner = owner_of(context)?;
-    let store = session_store(&state);
-    owned_session(&store, &owner, &sid).await?;
+    let store = &state.sessions;
+    owned_session(store, &owner, &sid).await?;
 
     let important = body.0.important.is_none_or(Flag::is_true);
-    store
-        .set_important(&sid, important, now(&outbound))
-        .await
-        .map_err(session_failure)?;
+    store.set_important(&sid, important, now(&outbound)).await?;
     Ok(Json(ImportantBody {
         status: "success",
         is_important: important,
@@ -1567,8 +1803,8 @@ pub async fn inject_messages(
 ) -> Result<Json<InjectMessagesBodyResponse>, AppError> {
     let context = context_of(auth.as_ref())?;
     let owner = owner_of(context)?;
-    let store = session_store(&state);
-    owned_session(&store, &owner, &sid).await?;
+    let store = &state.sessions;
+    owned_session(store, &owner, &sid).await?;
 
     let timestamp = now(&outbound);
     let mut count = 0usize;
@@ -1594,8 +1830,7 @@ pub async fn inject_messages(
                     timestamp,
                 },
             )
-            .await
-            .map_err(session_failure)?;
+            .await?;
         count += 1;
     }
 
@@ -1660,9 +1895,11 @@ pub async fn export_session(
 ) -> Result<Response, AppError> {
     let context = context_of(auth.as_ref())?;
     let owner = owner_of(context)?;
-    let store = session_store(&state);
-    let meta = owned_session(&store, &owner, &sid).await?;
-    let messages = store_gap::read_transcript(&state.store, &sid).await?;
+    let store = &state.sessions;
+    let meta = owned_session(store, &owner, &sid).await?;
+    // The store reads the transcript **owner-scoped**, so a session the caller
+    // may not see yields an empty transcript rather than somebody else's.
+    let messages = store.read_transcript(&sid, &owner).await?;
 
     let timestamp = now(&outbound);
     let stem = safe_export_stem(&meta.name);
@@ -1713,7 +1950,7 @@ pub async fn export_session(
 /// The shape is the Python's (`session_routes.py:860-867`): the name, the
 /// model, when the export was taken, and the messages. A struct rather than a
 /// map, so the keys keep the Python's order.
-fn export_json(meta: &SessionMeta, messages: &[store_gap::TranscriptMessage], now: f64) -> String {
+fn export_json(meta: &SessionMeta, messages: &[TranscriptMessage], now: f64) -> String {
     let body = JsonExport {
         name: meta.name.to_string(),
         model: meta.model.to_string(),
@@ -1721,7 +1958,7 @@ fn export_json(meta: &SessionMeta, messages: &[store_gap::TranscriptMessage], no
         messages: messages
             .iter()
             .map(|message| JsonExportMessage {
-                role: message.role.clone(),
+                role: message.role.to_string(),
                 content: exported_content(&message.content),
             })
             .collect(),
@@ -1785,7 +2022,7 @@ fn content_to_text(raw: &str) -> String {
 }
 
 /// The plain-text export.
-fn export_text(messages: &[store_gap::TranscriptMessage]) -> String {
+fn export_text(messages: &[TranscriptMessage]) -> String {
     let mut lines = Vec::with_capacity(messages.len() * 3);
     for message in messages {
         lines.push(format!("[{}]", message.role.to_uppercase()));
@@ -1799,7 +2036,7 @@ fn export_text(messages: &[store_gap::TranscriptMessage]) -> String {
 ///
 /// The title and every message body are escaped: the content is a transcript
 /// the user wrote, and it lands in a document the browser will render.
-fn export_html(meta: &SessionMeta, messages: &[store_gap::TranscriptMessage]) -> String {
+fn export_html(meta: &SessionMeta, messages: &[TranscriptMessage]) -> String {
     let title = escape_html(&meta.name);
     let mut parts = vec![
         String::from("<!DOCTYPE html><html><head>"),
@@ -1818,11 +2055,12 @@ fn export_html(meta: &SessionMeta, messages: &[store_gap::TranscriptMessage]) ->
         format!("<h1>{title}</h1>"),
     ];
     for message in messages {
-        let class = if message.role == "user" { "user" } else { "ai" };
+        let role: &str = &message.role;
+        let class = if role == "user" { "user" } else { "ai" };
         let content = escape_html(&content_to_text(&message.content)).replace('\n', "<br>");
         parts.push(format!(
             "<div class=\"msg {class}\"><div class=\"role\">{}</div>{content}</div>",
-            escape_html(&message.role)
+            escape_html(role)
         ));
     }
     parts.push(String::from("</body></html>"));
@@ -1830,11 +2068,7 @@ fn export_html(meta: &SessionMeta, messages: &[store_gap::TranscriptMessage]) ->
 }
 
 /// The Markdown export.
-fn export_markdown(
-    meta: &SessionMeta,
-    messages: &[store_gap::TranscriptMessage],
-    now: f64,
-) -> String {
+fn export_markdown(meta: &SessionMeta, messages: &[TranscriptMessage], now: f64) -> String {
     let mut lines = vec![
         format!("# Conversation: {}", meta.name),
         format!("*Exported on: {}*", iso_utc(now)),
@@ -2139,8 +2373,8 @@ pub async fn context_info(
 ) -> Result<Json<ContextInfoBody>, AppError> {
     let context = context_of(auth.as_ref())?;
     let owner = owner_of(context)?;
-    let store = session_store(&state);
-    let meta = owned_session(&store, &owner, &sid).await?;
+    let store = &state.sessions;
+    let meta = owned_session(store, &owner, &sid).await?;
 
     if meta.endpoint_url.is_empty() || meta.model.is_empty() {
         return Ok(Json(ContextInfoBody {
@@ -2269,17 +2503,6 @@ impl<'de> Deserialize<'de> for Flag {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// A session store over the application's database.
-///
-/// **One per request.** `AppState` does not hold a `SessionStore`, so each
-/// request builds one and its bounded metadata cache starts cold. That costs a
-/// read per session rather than a cache hit; it is a store/app change — an
-/// `AppState` field — that would make the cache worth having, and `AppState`
-/// cannot grow a field without every construction site changing.
-fn session_store(state: &AppState) -> SessionStore {
-    SessionStore::new((*state.store).clone())
-}
-
 /// A fresh identifier, in the Python's `uuid4()` shape.
 ///
 /// `str(uuid.uuid4())` (`session_routes.py:460`): sixteen random bytes with the
@@ -2375,201 +2598,156 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
-// ---------------------------------------------------------------------------
-// The store gaps
-// ---------------------------------------------------------------------------
-
-/// The operations the store does not have yet.
-///
-/// Four things the routes need are missing from `odysseus-store`:
-///
-/// * a way to read a session's **transcript** — the exporters cannot invent
-///   one, and an export with no messages would be a lie about the content;
-/// * a way to set a session's **folder** and its **model and endpoint** — a
-///   `PATCH` that silently ignored them would be a silent failure;
-/// * the **token total** and the **document and image flags** the session list
-///   carries;
-/// * the `owner IS NULL` arm of the owner filter, which is *not* worked around
-///   here — see the module documentation.
-///
-/// They are implemented here, against the store's own connection helper, so
-/// the routes are complete rather than half-ported. Every statement is
-/// parameterised, and every one of them is marked for a move into
-/// `odysseus-store`: the store owns the schema, and a second copy of a query in
-/// the transport layer is how the two drift apart.
-mod store_gap {
-    use {
-        super::{SessionMeta, Store, StoreError},
-        std::collections::BTreeMap,
-    };
-
-    /// One stored message, as the exporters need it.
-    #[derive(Debug, Clone)]
-    pub(super) struct TranscriptMessage {
-        /// `user`, `assistant`, `system`, or a tool name.
-        pub role: String,
-        /// The message body.
-        pub content: String,
-    }
-
-    /// The per-session facts the list carries beside the metadata.
-    #[derive(Debug, Clone, Copy, Default)]
-    pub(super) struct SessionFlags {
-        /// Input and output tokens, summed.
-        pub total_tokens: i64,
-        /// Whether the session has an active document with content.
-        pub has_documents: bool,
-        /// Whether the session has a gallery image.
-        pub has_images: bool,
-    }
-
-    /// Reads a session's transcript, oldest first.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError`] when the database cannot be read.
-    pub(super) async fn read_transcript(
-        store: &Store,
-        session_id: &str,
-    ) -> Result<Vec<TranscriptMessage>, StoreError> {
-        let key = session_id.to_owned();
-        odysseus_store::blocking::with_conn(store.clone(), move |conn| {
-            let mut stmt = conn.prepare(
-                "SELECT role, content FROM chat_messages
-                  WHERE session_id = ?1
-                  ORDER BY timestamp, id",
-            )?;
-            let rows = stmt.query_map([&key], |row| {
-                Ok(TranscriptMessage {
-                    role: row.get(0)?,
-                    content: row.get(1)?,
-                })
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row?);
-            }
-            Ok(out)
-        })
-        .await
-    }
-
-    /// Reads the token total and the document and image flags for `sessions`.
-    ///
-    /// The rows are read for **every** session and matched by id afterwards:
-    /// the **owner filter stays in the store**, which is the one place that
-    /// owns it. The web layer must not re-implement that filter, so it asks
-    /// for the flags of the whole table and keeps only the ids the store
-    /// handed it — the response never carries a row the caller may not see.
-    ///
-    /// The cost is one scan of the `sessions` table per list call, with two
-    /// `EXISTS` subqueries per row. The Python spends three owner-scoped
-    /// queries on the same answer; this spends one wider one. An `IN` clause
-    /// over the caller's own ids would be narrower, but binding a
-    /// variable-length parameter list needs `rusqlite`, which `odysseus-web`
-    /// does not depend on — and a duplicate of the store's owner filter is
-    /// exactly the drift this port must not introduce.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError`] when the database cannot be read.
-    pub(super) async fn enrich(
-        store: &Store,
-        sessions: &[SessionMeta],
-    ) -> Result<BTreeMap<String, SessionFlags>, StoreError> {
-        if sessions.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        odysseus_store::blocking::with_conn(store.clone(), move |conn| {
-            let mut stmt = conn.prepare(
-                "SELECT s.id,
-                        COALESCE(s.total_input_tokens, 0) + COALESCE(s.total_output_tokens, 0),
-                        EXISTS(SELECT 1 FROM documents d
-                                WHERE d.session_id = s.id
-                                  AND d.is_active = 1
-                                  AND d.current_content IS NOT NULL
-                                  AND TRIM(d.current_content) != ''),
-                        EXISTS(SELECT 1 FROM gallery_images g WHERE g.session_id = s.id)
-                   FROM sessions s",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    SessionFlags {
-                        total_tokens: row.get::<_, i64>(1)?,
-                        has_documents: row.get::<_, bool>(2)?,
-                        has_images: row.get::<_, bool>(3)?,
-                    },
-                ))
-            })?;
-            let mut out = BTreeMap::new();
-            for row in rows {
-                let (id, flags) = row?;
-                out.insert(id, flags);
-            }
-            Ok(out)
-        })
-        .await
-    }
-
-    /// Sets a session's folder. `None` clears it.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError`] when the database cannot be written.
-    pub(super) async fn set_folder(
-        store: &Store,
-        session_id: &str,
-        folder: Option<&str>,
-        now: f64,
-    ) -> Result<(), StoreError> {
-        let key = session_id.to_owned();
-        let folder = folder.map(str::to_owned);
-        odysseus_store::blocking::with_conn(store.clone(), move |conn| {
-            conn.execute(
-                "UPDATE sessions SET folder = ?2, updated_at = ?3 WHERE id = ?1",
-                (key, folder, now),
-            )?;
-            Ok(())
-        })
-        .await
-    }
-
-    /// Sets a session's model and endpoint.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError`] when the database cannot be written.
-    pub(super) async fn set_model_and_endpoint(
-        store: &Store,
-        session_id: &str,
-        model: &str,
-        endpoint_url: &str,
-        now: f64,
-    ) -> Result<(), StoreError> {
-        let key = session_id.to_owned();
-        let model = model.to_owned();
-        let endpoint_url = endpoint_url.to_owned();
-        odysseus_store::blocking::with_conn(store.clone(), move |conn| {
-            conn.execute(
-                "UPDATE sessions SET model = ?2, endpoint_url = ?3, updated_at = ?4 WHERE id = ?1",
-                (key, model, endpoint_url, now),
-            )?;
-            Ok(())
-        })
-        .await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use {
         super::{
-            Flag, content_to_text, export_stamp, is_hidden_name, iso_utc, public_model,
-            safe_export_stem, sanitize_client_metadata, sanitize_export_filename,
+            Flag, SessionError, SessionSwitch, build_headers, content_to_text, export_stamp,
+            is_hidden_name, iso_utc, public_model, safe_export_stem, sanitize_client_metadata,
+            sanitize_export_filename, session_headers, switch_model_and_endpoint,
         },
         serde::Deserialize,
     };
+
+    /// A writer that records the order of the calls, and does nothing else.
+    ///
+    /// The point is the **order**: the store's `set_model_and_endpoint` clears
+    /// the headers, so the credential write has to follow it.
+    struct RecordingWriter {
+        /// The calls, in the order they were made.
+        calls: std::cell::RefCell<Vec<&'static str>>,
+    }
+
+    impl SessionSwitch for RecordingWriter {
+        fn set_model_and_endpoint(
+            &self,
+            _session_id: &str,
+            _owner: &str,
+            _model: &str,
+            _endpoint_url: &str,
+            _now: f64,
+        ) -> impl std::future::Future<Output = Result<usize, SessionError>> {
+            self.calls.borrow_mut().push("model and endpoint");
+            std::future::ready(Ok(1))
+        }
+
+        fn set_headers(
+            &self,
+            _session_id: &str,
+            _owner: &str,
+            _headers: &serde_json::Value,
+            _now: f64,
+        ) -> impl std::future::Future<Output = Result<usize, SessionError>> {
+            self.calls.borrow_mut().push("headers");
+            std::future::ready(Ok(1))
+        }
+    }
+
+    /// The credential is written **after** the model and the endpoint.
+    ///
+    /// The Python writes the model, the endpoint and the headers in one commit
+    /// (`session_routes.py:557-568`). The store splits that into two
+    /// statements, and the first one clears the headers — so the other order
+    /// would wipe the credential the switch had just written, and the session
+    /// would point at a keyed endpoint with no key. Nothing about that is
+    /// visible from the outside, which is why it is pinned here.
+    #[tokio::test]
+    async fn the_headers_are_written_after_the_model_and_the_endpoint() {
+        let writer = RecordingWriter {
+            calls: std::cell::RefCell::new(Vec::new()),
+        };
+        let outcome = switch_model_and_endpoint(
+            &writer,
+            "s1",
+            "alice",
+            "gpt-4o",
+            "http://localhost:4321/v1",
+            &serde_json::json!({}),
+            1.0,
+        )
+        .await;
+        assert!(outcome.is_ok(), "the switch must succeed");
+        assert_eq!(
+            writer.calls.into_inner(),
+            vec!["model and endpoint", "headers"],
+            "the credential must not be cleared by the switch that wrote it"
+        );
+    }
+
+    /// An endpoint with no credential leaves the session's headers alone.
+    ///
+    /// The Python's `if api_key:` is a falsy test, so an empty key is no key
+    /// (`session_routes.py:552-556`).
+    #[test]
+    fn an_endpoint_without_a_credential_has_no_headers() {
+        assert!(session_headers(None, "http://localhost:1234/v1").is_none());
+        assert!(session_headers(Some(""), "http://localhost:1234/v1").is_none());
+        assert!(session_headers(Some("   "), "http://localhost:1234/v1").is_none());
+    }
+
+    /// An OpenAI-compatible endpoint takes a bearer token.
+    ///
+    /// The Python's `build_headers` (`src/endpoint_resolver.py:318-340`) falls
+    /// through to `Authorization: Bearer` for every provider it does not name
+    /// explicitly.
+    #[test]
+    fn an_openai_compatible_endpoint_takes_a_bearer_token() {
+        let headers = session_headers(Some("sk-secret"), "http://localhost:1234/v1")
+            .expect("a credential means headers");
+        assert_eq!(headers["Authorization"], "Bearer sk-secret");
+        assert_eq!(headers.as_object().expect("an object").len(), 1);
+    }
+
+    /// Anthropic does not take a bearer token.
+    ///
+    /// It wants `x-api-key` and a version header, and the Python returns
+    /// early for it — so no `Authorization` is added.
+    #[test]
+    fn an_anthropic_endpoint_takes_its_own_header() {
+        let headers = session_headers(Some("sk-ant"), "https://api.anthropic.com/v1")
+            .expect("a credential means headers");
+        assert_eq!(headers["x-api-key"], "sk-ant");
+        assert_eq!(headers["anthropic-version"], "2023-06-01");
+        assert!(headers.get("Authorization").is_none(), "{headers}");
+    }
+
+    /// `OpenRouter` carries two extra headers of its own.
+    #[test]
+    fn an_openrouter_endpoint_carries_its_own_headers() {
+        let headers = session_headers(Some("sk-or"), "https://openrouter.ai/api/v1")
+            .expect("a credential means headers");
+        assert_eq!(headers["Authorization"], "Bearer sk-or");
+        assert_eq!(
+            headers["HTTP-Referer"],
+            "https://github.com/odysseus-dev/odysseus"
+        );
+        assert_eq!(headers["X-OpenRouter-Title"], "Odysseus");
+    }
+
+    /// A Kimi Code endpoint needs a whitelisted agent, or it answers 403.
+    #[test]
+    fn a_kimi_code_endpoint_carries_the_agent() {
+        let headers = session_headers(Some("sk-kimi"), "https://api.kimi.com/coding/v1")
+            .expect("a credential means headers");
+        assert_eq!(headers["User-Agent"], "claude-code/0.1.0");
+        assert_eq!(headers["Authorization"], "Bearer sk-kimi");
+    }
+
+    /// A Kimi endpoint that is not a coding one carries no agent.
+    #[test]
+    fn a_kimi_endpoint_that_is_not_a_coding_one_carries_no_agent() {
+        let headers = session_headers(Some("sk-kimi"), "https://api.kimi.com/v1")
+            .expect("a credential means headers");
+        assert!(headers.get("User-Agent").is_none(), "{headers}");
+    }
+
+    /// The credential is never the endpoint's *chat* URL that decides the
+    /// provider — the base does.
+    #[test]
+    fn the_provider_is_detected_from_the_base_url() {
+        let headers = build_headers("sk-ant", "https://api.anthropic.com/v1");
+        assert_eq!(headers["x-api-key"], "sk-ant");
+    }
 
     /// The Python's sanitiser keeps the ASCII word characters, a dot, an
     /// underscore and a dash — and nothing else.

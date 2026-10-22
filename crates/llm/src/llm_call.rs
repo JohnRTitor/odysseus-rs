@@ -38,29 +38,38 @@
 //!   and the Python's loop is `while attempt < max_retries`, so three is the
 //!   number of *attempts*, not three attempts after the first.
 //!
-//! The dead-host cooldown (`DEAD_HOST_COOLDOWN`, `src/llm_core.py:231`) is
-//! **not** part of this port — it is a separate task, and it is entangled with
-//! the retry path in one place only: the Python stops retrying a connect
-//! failure once the host has been marked dead, and reports HTTP 503 instead.
-//! Without the cooldown, a connect failure is retried until the attempts run
-//! out and is then reported as HTTP 503, which is the same status the Python
-//! reports. See [`TransportError::Connect`].
+//! The dead-host cooldown ([`crate::cooldown`]) and the response cache
+//! ([`crate::response_cache`]) are part of this port, and both are injected:
+//! a call that has neither behaves exactly as it did before, and a call that
+//! has both behaves as the Python's `llm_call_async` does.
+//!
+//! With a cooldown, the Python's rule is reproduced exactly: a host that is
+//! already dead fails the call with HTTP 503 before anything is sent, a
+//! connect failure counts against the host, and the **second** consecutive
+//! failure cools the host — at which point the call gives up instead of
+//! making a third attempt. A success clears the host's failure count.
 //!
 //! # The call is synchronous
 //!
 //! The transport is a blocking one, so the whole call blocks: the caller must
 //! run it on a blocking task (`AGENTS.md` §6), not on the async runtime.
 
-use std::{collections::BTreeMap, fmt, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    time::{Duration, Instant},
+};
 
 use serde_json::Value;
 
 use crate::{
     cache_affinity::UrlParts,
+    cooldown::HostCooldown,
     payloads::{
         build_anthropic_headers, build_anthropic_payload, build_ollama_payload,
         build_openai_payload, is_falsy, python_str,
     },
+    response_cache::{CacheKeyParts, ResponseCache, cache_key},
     sanitize::{consolidate_system_messages, sanitize_llm_messages},
 };
 
@@ -328,6 +337,27 @@ pub trait Backoff: Send + Sync + fmt::Debug {
     fn wait(&self, delay: Duration);
 }
 
+/// A monotonic clock.
+///
+/// Injected so that a test can assert a duration without waiting for it, and
+/// so that a wall-clock jump cannot shorten or extend a cooldown. The
+/// Python's cooldown reads `time.time()`, which is a wall clock; the
+/// monotonic clock is the same arithmetic with a better guarantee.
+pub trait Clock: Send + Sync + fmt::Debug {
+    /// The current instant.
+    fn now(&self) -> Instant;
+}
+
+/// The production clock: the system monotonic clock.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
 /// The production backoff: blocks the calling thread.
 ///
 /// The transport is blocking too, so the call is already off the async
@@ -420,6 +450,32 @@ impl fmt::Debug for LlmRequest {
     }
 }
 
+/// The collaborators a call uses besides the transport.
+///
+/// Every one of them is optional and every one of them is injected: the call
+/// layer holds no global state, so a test can drive the retry policy, the
+/// dead-host cooldown and the response cache with no network, no wall clock
+/// and no shared fixture.
+#[derive(Debug, Default)]
+pub struct CallContext<'a> {
+    /// The dead-host cooldown.
+    ///
+    /// The Python consults it before the call, counts a connect failure
+    /// against the host, and clears the host's failure count when the call
+    /// succeeds.
+    pub cooldown: Option<&'a HostCooldown>,
+    /// The response cache.
+    ///
+    /// The Python consults it before the call and writes the answer into it
+    /// afterwards. The key partitions by the caller's credential identity, so
+    /// one account's reply is never served to another.
+    pub cache: Option<&'a ResponseCache>,
+    /// The delay between two attempts.
+    ///
+    /// The default is the blocking [`ThreadBackoff`].
+    pub backoff: Option<&'a dyn Backoff>,
+}
+
 /// Calls a provider, and retries what the Python retries.
 ///
 /// Ports `llm_call_async` (`src/llm_core.py:2262`): the messages are
@@ -428,7 +484,8 @@ impl fmt::Debug for LlmRequest {
 /// retried up to [`MAX_RETRIES`] times in total.
 ///
 /// The backoff is the blocking [`ThreadBackoff`]. A test that must not wait
-/// uses [`llm_call_with_backoff`] with its own [`Backoff`].
+/// uses [`llm_call_with_backoff`] with its own [`Backoff`], and a caller that
+/// has a cooldown or a cache uses [`llm_call_with`].
 ///
 /// # Errors
 ///
@@ -453,7 +510,77 @@ pub fn llm_call_with_backoff(
     request: &LlmRequest,
     backoff: &dyn Backoff,
 ) -> Result<String, LlmError> {
-    let prepared = prepare(request)?;
+    llm_call_with(
+        transport,
+        request,
+        &CallContext {
+            backoff: Some(backoff),
+            ..CallContext::default()
+        },
+    )
+}
+
+/// Calls a provider with the machinery around the call.
+///
+/// The same call as [`llm_call`], with the dead-host cooldown and the
+/// response cache left to the caller. Both are optional, and a context
+/// without either behaves exactly like [`llm_call`].
+///
+/// The order of the steps is the Python's (`src/llm_core.py:2294`):
+///
+/// 1. the conversation is sanitised and consolidated,
+/// 2. the cache is consulted — a hit is returned without a request going
+///    out,
+/// 3. the provider's request is built and the endpoint normalised,
+/// 4. a host that is dead fails the call with HTTP 503 before anything is
+///    sent,
+/// 5. the call goes out, and a transient failure is retried,
+/// 6. a success clears the host's failure count, and the answer is written
+///    into the cache.
+///
+/// # Errors
+///
+/// Returns the [`LlmError`] the call ended with.
+pub fn llm_call_with(
+    transport: &dyn LlmTransport,
+    request: &LlmRequest,
+    context: &CallContext<'_>,
+) -> Result<String, LlmError> {
+    let messages = consolidate_system_messages(sanitize_llm_messages(&request.messages));
+
+    let key = context.cache.map(|_| {
+        cache_key(&CacheKeyParts {
+            url: &request.url,
+            model: &request.model,
+            messages: &messages,
+            temperature: request.temperature,
+            max_tokens: request.max_tokens,
+            headers: &request.headers,
+        })
+    });
+
+    if let (Some(cache), Some(key)) = (context.cache, key)
+        && let Some(cached) = cache.get(&key)
+    {
+        // The Python's `if cached_response:` — an empty reply is a miss, not
+        // a hit.
+        if !cached.text().is_empty() {
+            return Ok(cached.text().to_owned());
+        }
+    }
+
+    let prepared = prepare(request, &messages)?;
+
+    if let Some(cooldown) = context.cooldown
+        && cooldown.is_host_dead(&prepared.url)
+    {
+        // The Python raises HTTP 503 here, before the request goes out.
+        return Err(LlmError::Transport {
+            kind: TransportError::Connect,
+        });
+    }
+
+    let backoff = context.backoff.unwrap_or(&ThreadBackoff);
     let mut attempt = 1u32;
 
     loop {
@@ -466,7 +593,24 @@ pub fn llm_call_with_backoff(
 
         match outcome {
             Ok(response) if response.is_success() => {
-                return parse_response(&request.provider, &response.body, &request.headers);
+                if let Some(cooldown) = context.cooldown {
+                    cooldown.clear_host_dead(&prepared.url);
+                }
+                let parsed = parse_response(
+                    &request.provider,
+                    &response.body,
+                    &request.headers,
+                    &request.model,
+                )?;
+                // A provider can quote the key it was given back at the
+                // caller. The answer the user sees must not carry it, and
+                // the copy that goes into the cache must not either — a
+                // cached reply is replayed to whoever asks for it next.
+                let text = redact_credentials(&parsed.text, &request.headers);
+                if let (Some(cache), Some(key)) = (context.cache, key) {
+                    cache.set(&key, &text, parsed.model.as_deref());
+                }
+                return Ok(text);
             }
             Ok(response) => {
                 if is_retriable_status(response.status) && attempt < MAX_RETRIES {
@@ -480,6 +624,20 @@ pub fn llm_call_with_backoff(
                 });
             }
             Err(kind) => {
+                if is_connect_failure(kind) {
+                    // The Python counts a connect failure against the host,
+                    // and gives up as soon as the host is cooled — which is
+                    // the second consecutive failure.
+                    let cooled = context
+                        .cooldown
+                        .is_some_and(|cooldown| cooldown.mark_host_dead(&prepared.url));
+                    if cooled || attempt >= MAX_RETRIES {
+                        return Err(LlmError::Transport { kind });
+                    }
+                    backoff.wait(RETRY_DELAY);
+                    attempt += 1;
+                    continue;
+                }
                 if kind.is_retriable() && attempt < MAX_RETRIES {
                     backoff.wait(RETRY_DELAY);
                     attempt += 1;
@@ -489,6 +647,19 @@ pub fn llm_call_with_backoff(
             }
         }
     }
+}
+
+/// Whether a transport failure is a failure to reach the host at all.
+///
+/// Ports the `except (httpx.ConnectError, httpx.ConnectTimeout)` clause of
+/// `llm_call_async` (`src/llm_core.py:2479`) — the two failures that mark a
+/// host dead.
+#[must_use]
+pub const fn is_connect_failure(kind: TransportError) -> bool {
+    matches!(
+        kind,
+        TransportError::Connect | TransportError::ConnectTimeout
+    )
 }
 
 /// Whether the Python retries a provider status.
@@ -511,18 +682,19 @@ struct Prepared {
     body: RequestBody,
 }
 
-/// Sanitises the conversation, consolidates the system messages, and builds the
-/// provider's request.
-fn prepare(request: &LlmRequest) -> Result<Prepared, LlmError> {
-    let messages = consolidate_system_messages(sanitize_llm_messages(&request.messages));
-
+/// Builds the provider's request from a sanitised, consolidated conversation.
+///
+/// The conversation is prepared by the caller, because the cache key is
+/// computed from it before the request is built — the Python does the same
+/// (`src/llm_core.py:2294`).
+fn prepare(request: &LlmRequest, messages: &[Value]) -> Result<Prepared, LlmError> {
     match request.provider.as_str() {
         "anthropic" => {
             let url = normalize_anthropic_url(&request.url);
             let headers = build_anthropic_headers(&request.headers);
             let body = build_anthropic_payload(
                 &request.model,
-                &messages,
+                messages,
                 request.temperature,
                 request.max_tokens,
                 false,
@@ -548,7 +720,7 @@ fn prepare(request: &LlmRequest) -> Result<Prepared, LlmError> {
             // (`get_context_length`), and this crate may not touch one.
             let body = build_ollama_payload(
                 &request.model,
-                &messages,
+                messages,
                 request.temperature,
                 request.max_tokens,
                 false,
@@ -570,7 +742,7 @@ fn prepare(request: &LlmRequest) -> Result<Prepared, LlmError> {
             let body = build_openai_payload(
                 &request.provider,
                 &request.model,
-                &messages,
+                messages,
                 request.temperature,
                 request.max_tokens,
                 false,
@@ -696,9 +868,19 @@ pub fn normalize_openai_chat_url(url: &str) -> String {
     format!("{base}/chat/completions")
 }
 
+/// A provider's answer, read out of its response body.
+struct ParsedResponse {
+    /// The assistant's text.
+    text: String,
+    /// The model the provider reported, if it reported one.
+    model: Option<String>,
+}
+
 /// Reads the assistant's answer out of a provider's response body.
 ///
-/// Ports the response parsing of `llm_call_async` (`src/llm_core.py:2438`).
+/// Ports the response parsing of `llm_call_async` (`src/llm_core.py:2438`),
+/// including the provider-reported model the Python pairs with the reply in
+/// its cache (`actual_model`, `src/llm_core.py:2440`).
 ///
 /// # Errors
 ///
@@ -709,7 +891,8 @@ fn parse_response(
     provider: &str,
     body: &str,
     headers: &BTreeMap<String, String>,
-) -> Result<String, LlmError> {
+    requested_model: &str,
+) -> Result<ParsedResponse, LlmError> {
     let data: Value = serde_json::from_str(body).map_err(|error| LlmError::UnexpectedSchema {
         status: 502,
         detail: format!("the answer was not JSON: {error}"),
@@ -728,7 +911,24 @@ fn parse_response(
         _ => openai_text(&data)?,
     };
 
-    Ok(text)
+    Ok(ParsedResponse {
+        text,
+        model: Some(reported_model(&data, requested_model)),
+    })
+}
+
+/// The model the provider reported, or the one that was asked for.
+///
+/// Ports the `actual_model` half of `llm_call_async`
+/// (`src/llm_core.py:2440`): the provider's own model id when it sends one,
+/// and the requested model otherwise.
+fn reported_model(data: &Value, requested_model: &str) -> String {
+    data.get("model")
+        .filter(|model| !is_falsy(model))
+        .map(python_str)
+        .map(|model| model.trim().to_owned())
+        .filter(|model| !model.is_empty())
+        .unwrap_or_else(|| requested_model.to_owned())
 }
 
 /// The text of an Anthropic Messages API answer.
@@ -1070,12 +1270,17 @@ fn normalize_http_status(value: &Value) -> Option<u16> {
 
 /// Removes the credential from a message that came back from the provider.
 ///
-/// A provider's error message can quote the key it rejected, and the Python's
-/// error text carries it straight into the chat (`AGENTS.md` §7: never let
-/// secret material into a message).
+/// A provider can quote the key it was given — in an error message, or in an
+/// answer — and the Python's error text carries it straight into the chat
+/// (`AGENTS.md` §7: never let secret material into a message).
 ///
 /// Both the whole header value and the token inside a `Bearer` credential are
 /// removed, because a provider quotes the token, not the scheme.
+///
+/// This runs on the answer as well as on the error detail: a cached reply is
+/// replayed to whoever asks for it next, so a key that survived into it would
+/// outlive the request that produced it. The Python does not do this — it
+/// stores the provider's answer verbatim — so it is a deliberate difference.
 fn redact_credentials(detail: &str, headers: &BTreeMap<String, String>) -> String {
     let mut redacted = detail.to_owned();
     for (name, value) in headers {

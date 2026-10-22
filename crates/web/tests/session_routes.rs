@@ -99,6 +99,20 @@ impl Harness {
     /// Asynchronous because it mints real bearer tokens, and minting one runs
     /// bcrypt at cost 12 — the same path production takes.
     async fn new() -> Self {
+        Self::build(false).await
+    }
+
+    /// Builds the fixture with the loopback bypass on.
+    ///
+    /// The bypass is the Python's single-user mode: a loopback caller is let
+    /// through with **no** identity, so the routes see an empty owner and
+    /// apply no owner filter at all (`auth_helpers.py:195-196`).
+    async fn single_user() -> Self {
+        Self::build(true).await
+    }
+
+    /// Builds the fixture.
+    async fn build(localhost_bypass: bool) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path();
         let store = Store::open(path.join("app.db"));
@@ -133,10 +147,11 @@ impl Harness {
 
         let state = AppState {
             api_tokens: Arc::new(tokens),
+            sessions: odysseus_store::sessions::SessionStore::new(store.clone()),
             auth: Arc::new(auth),
             store: Arc::new(store),
             internal_tool_token: Arc::from("t"),
-            localhost_bypass: false,
+            localhost_bypass,
             login_limiter: Arc::new(odysseus_store::ratelimit::RateLimiter::new(
                 odysseus_web::routes::auth::LOGIN_MAX_REQUESTS,
                 Duration::from_secs(odysseus_web::routes::auth::LOGIN_WINDOW_SECONDS),
@@ -161,6 +176,20 @@ impl Harness {
 
     /// Creates a session owned by `owner`.
     async fn session(&self, owner: &str, name: &str, model: &str) -> String {
+        self.session_with_owner(owner, name, model).await
+    }
+
+    /// Creates a session with **no owner** — a shared session.
+    ///
+    /// The Python's shared row has a `NULL` owner; the store writes an empty
+    /// one and reads both as the empty string, and the owner rule cannot tell
+    /// them apart: a row with no owner belongs to nobody either way.
+    async fn shared_session(&self, name: &str) -> String {
+        self.session_with_owner("", name, "gpt-4").await
+    }
+
+    /// Creates a session with the given owner.
+    async fn session_with_owner(&self, owner: &str, name: &str, model: &str) -> String {
         let count = self
             .created
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -234,6 +263,24 @@ impl Harness {
             .await
             .expect("the router answers")
     }
+}
+
+/// A request from a loopback peer, with **no** credential.
+///
+/// The connection info is not decoration: without it the auth gate has no peer
+/// address, cannot apply the loopback bypass, and the request never reaches
+/// the route. With it, the gate lets the request through with no identity —
+/// the Python's single-user mode, where there is no owner to filter by and
+/// every row is the caller's.
+fn loopback_request(method: &str, uri: &str) -> Request<Body> {
+    let mut request = build(method, uri, None);
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            40_000,
+        ))));
+    request
 }
 
 /// Builds a request with one optional header.
@@ -471,6 +518,206 @@ async fn an_unauthenticated_caller_is_refused() {
 
     let response = harness.send(build("GET", "/api/sessions", None)).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+// ---------------------------------------------------------------------------
+// The shared row
+// ---------------------------------------------------------------------------
+
+/// A **shared** session — one with no owner — is not the caller's.
+///
+/// The Python's `_verify_session_owner` (`routes/session_routes.py:104-130`)
+/// reads the stored owner and answers 404 when it differs from the caller's:
+///
+/// ```python
+/// if user and row.owner != user:
+///     raise HTTPException(404, f"Session {session_id} not found")
+/// ```
+///
+/// A null owner differs from every user, so a shared session is a 404 like any
+/// other row the caller may not see. The store applies the same strict rule
+/// (`owner = :owner`), and the route has to as well: it used to admit a shared
+/// row, and the store then answered with an **empty transcript** — so a shared
+/// session was a session that existed, was listed as reachable, and carried
+/// nothing.
+#[tokio::test]
+async fn a_shared_session_is_not_found_for_a_signed_in_caller() {
+    let harness = Harness::new().await;
+    let sid = harness.shared_session("Shared chat").await;
+    harness.message(&sid, "user", "a secret").await;
+
+    for (method, uri) in [
+        ("GET", format!("/api/session/{sid}/export")),
+        ("PATCH", format!("/api/session/{sid}")),
+        ("DELETE", format!("/api/session/{sid}")),
+        ("POST", format!("/api/session/{sid}/archive")),
+    ] {
+        let mut request = harness.request("alice", method, &uri);
+        match method {
+            "PATCH" => with_form(&mut request, "name=stolen"),
+            "POST" => with_form(&mut request, "important=true"),
+            _ => {}
+        }
+        let response = harness.send(request).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{method} {uri} must be a 404 for a shared session"
+        );
+        assert_ne!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "{method} {uri} must not be a 403: that confirms the row exists"
+        );
+    }
+}
+
+/// A shared session is not in the caller's list either.
+///
+/// The Python's list route filters on `owner == user` outright
+/// (`core/session_manager.py:700-707`), so a session with no owner is not in
+/// it. The store's `list_enriched` applies the same rule to the session rows
+/// — while the *documents and images* it reaches are filtered with the wider
+/// `owner_filter`, which does admit a shared row.
+#[tokio::test]
+async fn a_shared_session_is_not_in_the_list() {
+    let harness = Harness::new().await;
+    harness.shared_session("Shared chat").await;
+    harness.session("alice", "alice session", "gpt-4").await;
+
+    let response = harness
+        .send(harness.request("alice", "GET", "/api/sessions"))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = json_of(response).await;
+    let names = body
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|item| item["name"].as_str().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+
+    assert!(
+        names.contains(&String::from("alice session")),
+        "the caller's own session must be listed: {names:?}"
+    );
+    assert!(
+        !names.contains(&String::from("Shared chat")),
+        "a shared session must not be listed: {names:?}"
+    );
+}
+
+/// With **no** user there is no comparison at all, and every row is reachable.
+///
+/// The Python's `_verify_session_owner` compares only `if user`, so a
+/// single-user install (auth disabled, the loopback bypass, an unconfigured
+/// first run) reaches every session — including a shared one. The store's
+/// owner scope behaves the same way: an empty owner filters nothing.
+#[tokio::test]
+async fn a_shared_session_is_reachable_when_there_is_no_user() {
+    let harness = Harness::single_user().await;
+    let sid = harness.shared_session("Shared chat").await;
+    harness.message(&sid, "user", "a secret").await;
+
+    let response = harness
+        .send(loopback_request(
+            "GET",
+            &format!("/api/session/{sid}/export?fmt=txt"),
+        ))
+        .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "with no user there is no owner filter"
+    );
+    let body = body_of(response).await;
+    assert!(
+        body.contains("a secret"),
+        "the transcript must be the session's own: {body}"
+    );
+}
+
+/// The state holds **one** session store, so its cache is warm across requests.
+///
+/// The store's metadata cache is the bounded LRU that replaced the Python's
+/// unbounded `sessions` dict (T0201). While the routes built a store per
+/// request, the cache was cold every time — the read it avoided was exactly
+/// the read it forced. The state now holds the store, and the router's clone
+/// of the state shares it.
+#[tokio::test]
+async fn the_session_cache_is_warm_after_a_request() {
+    let harness = Harness::new().await;
+    let sid = harness.session("alice", "alice session", "gpt-4").await;
+    assert_eq!(
+        harness.state.sessions.cache().len(),
+        0,
+        "the cache starts cold"
+    );
+
+    let response = harness
+        .send(harness.request(
+            "alice",
+            "GET",
+            &format!("/api/session/{sid}/export?fmt=txt"),
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    assert_eq!(
+        harness.state.sessions.cache().len(),
+        1,
+        "the request must have warmed the state's own cache: a store built per \
+         request would leave it empty"
+    );
+}
+
+/// The list carries the Python's keys.
+///
+/// The list is now one statement in the store ([`SessionStore::list_enriched`])
+/// rather than a metadata list plus a widening enrichment query, so the shape
+/// of the answer is pinned here: the frontend reads these keys.
+#[tokio::test]
+async fn the_list_carries_the_pythons_keys() {
+    let harness = Harness::new().await;
+    harness.session("alice", "alice session", "gpt-4").await;
+
+    let response = harness
+        .send(harness.request("alice", "GET", "/api/sessions"))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = json_of(response).await;
+    let item = body
+        .as_array()
+        .expect("a list")
+        .first()
+        .expect("one session")
+        .as_object()
+        .expect("an object");
+    for key in [
+        "id",
+        "name",
+        "model",
+        "endpoint_url",
+        "rag",
+        "archived",
+        "folder",
+        "total_tokens",
+        "is_important",
+        "created_at",
+        "updated_at",
+        "last_message_at",
+        "has_documents",
+        "has_images",
+        "mode",
+        "message_count",
+    ] {
+        assert!(
+            item.contains_key(key),
+            "the list must carry `{key}`: {body}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -51,6 +51,22 @@
 //! re-introduce the drift that made T0202 necessary. Transcripts are read from
 //! SQLite on demand; this module caches *metadata only*, which is what
 //! `load_sessions` was already changed to do (`session_manager.py:86-89`).
+//!
+//! # The owner filter lives here, not in the caller
+//!
+//! Every operation below that reaches a session takes an owner, and applies the
+//! filter **in SQL**. A caller that asks for "alice's session" gets alice's
+//! session or nothing; it never gets a row it must remember to discard. The
+//! filter is the same rule [`SessionStore::list`] applies — a strict
+//! `owner = ?1` — and the same rule the Python applies in
+//! `_verify_session_owner` (`routes/session_routes.py:120-124`), where a row
+//! that is not the caller's is a **404**, a shared row included.
+//!
+//! The one place the rule differs is the enrichment the session list carries:
+//! the Python filters the **documents and images** it reaches with
+//! `owner_filter` (`src/auth_helpers.py:191-199`), which also admits a shared
+//! row. That difference is reproduced and documented on
+//! [`SessionStore::list_enriched`].
 
 use std::{
     collections::BTreeMap,
@@ -58,12 +74,12 @@ use std::{
 };
 
 use {
-    rusqlite::{Connection, OptionalExtension, Row, params},
+    rusqlite::{Connection, OptionalExtension, Row, ToSql, params},
     thiserror::Error,
 };
 
 use crate::{
-    Store, StoreError, blocking,
+    Store, StoreError, blocking, datetime,
     session_image_cleanup::{CleanupReport, ImageCleanup},
 };
 
@@ -165,13 +181,29 @@ impl SessionMeta {
             // `getattr(db_session, "message_count", 0) or 0` (session_manager.py:154),
             // so a row written before the column existed still behaves.
             message_count: row.get::<_, Option<i64>>("message_count")?.unwrap_or(0),
-            created: row.get::<_, Option<f64>>("created_at")?.unwrap_or(0.0),
-            updated: row.get::<_, Option<f64>>("updated_at")?.unwrap_or(0.0),
-            last_accessed: row.get::<_, Option<f64>>("last_accessed")?.unwrap_or(0.0),
-            last_message_at: row.get::<_, Option<f64>>("last_message_at")?.unwrap_or(0.0),
+            created: epoch(row, "created_at")?,
+            updated: epoch(row, "updated_at")?,
+            last_accessed: epoch(row, "last_accessed")?,
+            last_message_at: epoch(row, "last_message_at")?,
             id: text(row, "id")?,
         })
     }
+}
+
+/// Reads a timestamp column into the epoch seconds the metadata carries.
+///
+/// A timestamp column may hold the **text** the Python wrote — SQLAlchemy's
+/// `YYYY-MM-DD HH:MM:SS.ffffff` — or a **number** this crate wrote. A plain
+/// `row.get::<f64>` reads the number and fails on the text with
+/// `InvalidColumnType`, which would make every read of a Python-written
+/// database an error. [`crate::datetime::column_secs`] reads both.
+///
+/// The value is zero when the column is `NULL` or holds something that is not
+/// a timestamp, which is what the Python's `getattr(..., None)` amounts to for
+/// a column it treats as absent.
+fn epoch(row: &Row<'_>, name: &str) -> rusqlite::Result<f64> {
+    let value = row.get_ref(name)?;
+    Ok(datetime::column_secs(&value).unwrap_or(0.0))
 }
 
 /// The fields needed to create a session.
@@ -250,6 +282,134 @@ impl NewMessage {
     pub fn with_metadata(mut self, metadata: impl Into<String>) -> Self {
         self.metadata = Some(metadata.into());
         self
+    }
+}
+
+/// One stored message, as the exporters need it.
+///
+/// The Python's export reads `session.history` and writes `[{"role": …,
+/// "content": …}]` (`routes/session_routes.py:864`), so the role and the body
+/// are the whole of it. The metadata the transcript also carries — the row id,
+/// the timestamp — is not part of any export format, so it is not part of this.
+///
+/// The strings are [`Box<str>`] for the reason [`SessionMeta`]'s are: the
+/// value is read once and held (AGENTS.md §12.1 rule 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptMessage {
+    /// `user`, `assistant`, `system`, or a tool name.
+    pub role: Box<str>,
+    /// The message body.
+    pub content: Box<str>,
+}
+
+/// One session, as the list carries it.
+///
+/// The Python's list route builds this from the session manager plus four
+/// enrichment queries (`routes/session_routes.py:289-341`): the metadata, the
+/// token total, and the document and image flags. Here the flags are read in
+/// the same statement as the metadata, so a row the caller may not see is
+/// never read at all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionListItem {
+    /// The session's own metadata.
+    pub meta: SessionMeta,
+    /// Input and output tokens, summed.
+    pub total_tokens: i64,
+    /// Whether the session has an active document with content.
+    pub has_documents: bool,
+    /// Whether the session has a gallery image.
+    pub has_images: bool,
+}
+
+/// The owner filter of a statement, and the value it binds.
+///
+/// The filter is applied **in the store**: a caller that names an owner gets
+/// that owner's rows and nothing else, so an out-of-scope row is unreachable
+/// rather than merely filtered out afterwards.
+///
+/// Two shapes exist, and the difference is the Python's:
+///
+/// * [`OwnerScope::only`] is `owner = :owner` — the rule
+///   [`SessionStore::list`] uses, and the rule `_verify_session_owner`
+///   applies to a single session (`routes/session_routes.py:120-124`), where
+///   a row that is not the caller's is a 404 and a **shared** row is not the
+///   caller's either.
+/// * [`OwnerScope::or_shared`] is `owner = :owner OR owner IS NULL` — the rule
+///   the Python's `owner_filter` applies to the documents and images the
+///   session list reaches (`src/auth_helpers.py:191-199`).
+///
+/// An empty owner means every owner in both shapes: the same rule the Python
+/// applies when there is no user (`auth_helpers.py:195-196`), and the same
+/// rule [`SessionStore::list`] uses.
+struct OwnerScope {
+    /// The predicate, empty when every owner is visible.
+    predicate: String,
+    /// The value to bind; `None` when there is no predicate.
+    value: Option<String>,
+}
+
+impl OwnerScope {
+    /// The strict scope: `owner = :owner`.
+    ///
+    /// `column` is a fixed literal from this module, never a caller's string.
+    fn only(owner: &str, column: &str) -> Self {
+        if owner.is_empty() {
+            Self {
+                predicate: String::new(),
+                value: None,
+            }
+        } else {
+            Self {
+                predicate: format!("{column} = :owner"),
+                value: Some(owner.to_owned()),
+            }
+        }
+    }
+
+    /// The shared-inclusive scope: `owner = :owner OR owner IS NULL`.
+    fn or_shared(owner: &str, column: &str) -> Self {
+        if owner.is_empty() {
+            Self {
+                predicate: String::new(),
+                value: None,
+            }
+        } else {
+            Self {
+                predicate: format!("({column} = :owner OR {column} IS NULL)"),
+                value: Some(owner.to_owned()),
+            }
+        }
+    }
+
+    /// The predicate as a `WHERE` clause, or nothing when there is none.
+    fn where_clause(&self) -> String {
+        if self.value.is_some() {
+            format!("WHERE {}", self.predicate)
+        } else {
+            String::new()
+        }
+    }
+
+    /// The predicate as an `AND` clause, or nothing when there is none.
+    fn and_clause(&self) -> String {
+        if self.value.is_some() {
+            format!("AND {}", self.predicate)
+        } else {
+            String::new()
+        }
+    }
+
+    /// The named parameters this scope needs, beside the statement's own.
+    ///
+    /// Conditional, because SQLite rejects a bound name the statement never
+    /// mentions — so `:owner` is supplied only when the predicate references
+    /// it.
+    fn bind<'a>(&'a self, extra: Vec<(&'a str, &'a dyn ToSql)>) -> Vec<(&'a str, &'a dyn ToSql)> {
+        let mut params = extra;
+        if let Some(owner) = &self.value {
+            params.push((":owner", owner as &dyn ToSql));
+        }
+        params
     }
 }
 
@@ -735,6 +895,375 @@ impl SessionStore {
         .await?;
         self.cache.remove(&target);
         Ok(())
+    }
+
+    /// Creates a task session if it does not exist, or returns the existing one.
+    ///
+    /// The Python's `ensure_task_session` (`core/session_manager.py:712-721`)
+    /// checks its in-memory cache first and **does not overwrite** an existing
+    /// session. The difference from [`SessionStore::create`] is the whole point:
+    /// a task scheduler must not clobber a session the user has since renamed,
+    /// refiled or pointed at a different model.
+    ///
+    /// Here the check is against the **database**, because the database is the
+    /// only source of truth. The Python's version would raise an integrity error
+    /// on a session that exists on disk but not in its cache — which, after a
+    /// restart, is every session.
+    ///
+    /// The Python also sets `task.session_id` on the caller's task object. That
+    /// is a caller-side effect and has no place in a store, so the caller does
+    /// it.
+    ///
+    /// The row is created exactly as [`SessionStore::create`] creates it: the
+    /// same columns, the same defaults, the same `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::Db`] if the row cannot be read or written.
+    pub async fn ensure_task_session(&self, new: NewSession) -> Result<SessionMeta> {
+        let NewSession {
+            id,
+            name,
+            endpoint_url,
+            model,
+            owner,
+            rag,
+            now,
+        } = new;
+        let target = id.clone();
+        let key = id.clone();
+        let meta = self
+            .in_transaction(move |conn| {
+                let tx = conn.transaction()?;
+                // `ON CONFLICT DO NOTHING` rather than a read-then-write: two
+                // schedulers racing on the same id must not both insert, and
+                // the loser must get the winner's row rather than an integrity
+                // error. The existing row is not touched — not its name, not
+                // its model, not its owner.
+                tx.execute(
+                    "INSERT INTO sessions
+                        (id, name, endpoint_url, model, owner, rag, archived, is_important,
+                         message_count, headers, mode, folder, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, 0, '{}', '', '', ?7, ?7)
+                     ON CONFLICT(id) DO NOTHING",
+                    params![key, name, endpoint_url, model, owner, rag, now],
+                )?;
+                let meta = tx.query_row(
+                    "SELECT * FROM sessions WHERE id = ?1",
+                    [&key],
+                    SessionMeta::from_row,
+                )?;
+                tx.commit()?;
+                Ok(meta)
+            })
+            .await?;
+        // The row may be new, and the cached copy of an existing row may be
+        // stale; either way the next read goes to the database.
+        self.cache.remove(&target);
+        Ok(meta)
+    }
+
+    // -- owner-scoped operations -------------------------------------------
+
+    /// Lists the sessions an owner may see, with the facts the list carries.
+    ///
+    /// The Python's list route builds the same thing from the session manager
+    /// plus four enrichment queries (`routes/session_routes.py:289-341`). Here
+    /// the metadata and the three extra facts come from **one** statement, so a
+    /// row the caller may not see is never read.
+    ///
+    /// The facts are:
+    ///
+    /// * `total_tokens` — `total_input_tokens + total_output_tokens`, both
+    ///   treated as zero when `NULL` (`routes/session_routes.py:302`);
+    /// * `has_documents` — an **active** document with **content** attached to
+    ///   the session (`routes/session_routes.py:318-323`);
+    /// * `has_images` — a gallery image attached to the session
+    ///   (`routes/session_routes.py:324-330`).
+    ///
+    /// # The document and image flags are owner-scoped, and shared-inclusive
+    ///
+    /// The Python reaches the documents and the images through `owner_filter`
+    /// (`routes/session_routes.py:317-330`), which is
+    /// `owner = :user OR owner IS NULL` (`src/auth_helpers.py:197-198`). A
+    /// document belonging to somebody else therefore does **not** make a
+    /// session look as though it has documents, while a shared document does.
+    ///
+    /// The web layer's version of this query did not apply that filter, and
+    /// said so: it asked the store for "the flags of the whole table" and kept
+    /// the ids the store handed it. That is safe for the *sessions*, because
+    /// the session filter still applies, but it lets another owner's document
+    /// decide whether a session shows a "has documents" badge. The Python's
+    /// rule is the one implemented here.
+    ///
+    /// The **session** filter itself is the strict one — `owner = :owner` —
+    /// the same rule [`SessionStore::list`] applies and the same rule the
+    /// Python's `get_sessions_for_user` applies (`session_manager.py:701-707`).
+    /// A shared session is therefore not in the list, which is what the Python
+    /// does.
+    ///
+    /// An empty owner means every owner, exactly as in [`SessionStore::list`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::Db`] if the query fails.
+    pub async fn list_enriched(&self, owner: &str) -> Result<Vec<SessionListItem>> {
+        let owner = owner.to_owned();
+        blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
+            let sessions = OwnerScope::only(&owner, "s.owner");
+            let documents = OwnerScope::or_shared(&owner, "d.owner");
+            let images = OwnerScope::or_shared(&owner, "g.owner");
+            let statement = format!(
+                "SELECT s.*,
+                        COALESCE(s.total_input_tokens, 0) + COALESCE(s.total_output_tokens, 0)
+                            AS total_tokens,
+                        EXISTS(SELECT 1 FROM documents d
+                                WHERE d.session_id = s.id
+                                  AND d.is_active = 1
+                                  AND d.current_content IS NOT NULL
+                                  AND TRIM(d.current_content) != ''
+                                  {}) AS has_documents,
+                        EXISTS(SELECT 1 FROM gallery_images g
+                                WHERE g.session_id = s.id
+                                  {}) AS has_images
+                   FROM sessions s
+                  {}
+                  ORDER BY s.last_accessed DESC",
+                documents.and_clause(),
+                images.and_clause(),
+                sessions.where_clause(),
+            );
+            let mut stmt = conn.prepare(&statement)?;
+            // The three scopes share one `:owner`: the same value, named once.
+            // The session scope owns the binding, because it is the one that
+            // decides whether the statement mentions the parameter at all —
+            // and SQLite rejects a bound name the statement never mentions.
+            let params = sessions.bind(Vec::new());
+            let rows = stmt.query_map(params.as_slice(), |row| {
+                Ok(SessionListItem {
+                    meta: SessionMeta::from_row(row)?,
+                    total_tokens: row.get("total_tokens")?,
+                    has_documents: row.get("has_documents")?,
+                    has_images: row.get("has_images")?,
+                })
+            })?;
+            let mut items = Vec::new();
+            for row in rows {
+                items.push(row?);
+            }
+            Ok(items)
+        })
+        .await
+    }
+
+    /// Reads a session's transcript, oldest first.
+    ///
+    /// The messages of one session, in the order the Python's export writes
+    /// them: by timestamp, with the row id as the tie-break
+    /// (`core/session_manager.py:173-176`). The id is the tie-break the store
+    /// already uses elsewhere (`session_manager.py:331-334` and
+    /// [`SessionStore::truncate`]), because two messages can share a
+    /// millisecond.
+    ///
+    /// The **owner filter is applied in the store**, by joining through the
+    /// `sessions` row: a caller that does not own the session gets an empty
+    /// transcript, not somebody else's.
+    ///
+    /// # A caveat about the ordering
+    ///
+    /// SQLite orders a `TEXT` value **after** a `REAL` one, so a table whose
+    /// `chat_messages.timestamp` column holds both — the Python's text and this
+    /// crate's numbers — does not sort chronologically across the two. The
+    /// ordering is right for a table written by one writer and wrong for a
+    /// table written by both. The fix is to write one format, which is the
+    /// change [`crate::datetime`] documents and which reaches
+    /// `session_search.rs` and `session_actions.rs` as well.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::Db`] if the query fails.
+    pub async fn read_transcript(
+        &self,
+        session_id: &str,
+        owner: &str,
+    ) -> Result<Vec<TranscriptMessage>> {
+        let key = session_id.to_owned();
+        let owner = owner.to_owned();
+        blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
+            let scope = OwnerScope::only(&owner, "s.owner");
+            let statement = format!(
+                "SELECT m.role, m.content
+                   FROM chat_messages m
+                   JOIN sessions s ON s.id = m.session_id
+                  WHERE m.session_id = :id {}
+                  ORDER BY m.timestamp, m.id",
+                scope.and_clause()
+            );
+            let mut stmt = conn.prepare(&statement)?;
+            let params = scope.bind(vec![(":id", &key as &dyn ToSql)]);
+            let rows = stmt.query_map(params.as_slice(), |row| {
+                Ok(TranscriptMessage {
+                    role: row.get::<_, String>(0)?.into_boxed_str(),
+                    content: row.get::<_, String>(1)?.into_boxed_str(),
+                })
+            })?;
+            let mut messages = Vec::new();
+            for row in rows {
+                messages.push(row?);
+            }
+            Ok(messages)
+        })
+        .await
+    }
+
+    /// Sets a session's folder. `None` clears it.
+    ///
+    /// The Python's `PATCH /api/session/{sid}` writes
+    /// `db_session.folder = folder if folder else None` and bumps
+    /// `updated_at` (`routes/session_routes.py:520-527`).
+    ///
+    /// Returns the number of rows changed, so a caller can tell a write that
+    /// happened from one that did not — the session may be gone, or may belong
+    /// to somebody else. Zero is not an error: an unreachable row is a row the
+    /// caller may not see.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::Db`] if the update fails.
+    pub async fn set_folder(
+        &self,
+        session_id: &str,
+        owner: &str,
+        folder: Option<&str>,
+        now: f64,
+    ) -> Result<usize> {
+        let target = session_id.to_owned();
+        let key = target.clone();
+        let owner = owner.to_owned();
+        let folder = folder.map(str::to_owned);
+        let changed = blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
+            let scope = OwnerScope::only(&owner, "owner");
+            let statement = format!(
+                "UPDATE sessions SET folder = :folder, updated_at = :now
+                  WHERE id = :id {}",
+                scope.and_clause()
+            );
+            let params = scope.bind(vec![
+                (":id", &key as &dyn ToSql),
+                (":folder", &folder as &dyn ToSql),
+                (":now", &now as &dyn ToSql),
+            ]);
+            let changed = conn.execute(&statement, params.as_slice())?;
+            Ok(changed)
+        })
+        .await?;
+        self.cache.remove(&target);
+        Ok(changed)
+    }
+
+    /// Sets a session's model and endpoint.
+    ///
+    /// The Python's `PATCH /api/session/{sid}` writes the model, the endpoint
+    /// **and the headers** in one commit (`routes/session_routes.py:555-568`):
+    /// the headers become the new endpoint's credentials, or `{}` when the new
+    /// endpoint has none. Clearing them is not a detail — the old endpoint's
+    /// credential must not be sent to the new endpoint — so it is reproduced
+    /// here, and a caller that has a new credential to store writes it
+    /// **afterwards**, with [`SessionStore::set_headers`].
+    ///
+    /// Returns the number of rows changed, as [`SessionStore::set_folder`]
+    /// does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::Db`] if the update fails.
+    pub async fn set_model_and_endpoint(
+        &self,
+        session_id: &str,
+        owner: &str,
+        model: &str,
+        endpoint_url: &str,
+        now: f64,
+    ) -> Result<usize> {
+        let target = session_id.to_owned();
+        let key = target.clone();
+        let owner = owner.to_owned();
+        let model = model.to_owned();
+        let endpoint_url = endpoint_url.to_owned();
+        let changed = blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
+            let scope = OwnerScope::only(&owner, "owner");
+            let statement = format!(
+                "UPDATE sessions
+                    SET model = :model,
+                        endpoint_url = :endpoint_url,
+                        headers = '{{}}',
+                        updated_at = :now
+                  WHERE id = :id {}",
+                scope.and_clause()
+            );
+            let params = scope.bind(vec![
+                (":id", &key as &dyn ToSql),
+                (":model", &model as &dyn ToSql),
+                (":endpoint_url", &endpoint_url as &dyn ToSql),
+                (":now", &now as &dyn ToSql),
+            ]);
+            let changed = conn.execute(&statement, params.as_slice())?;
+            Ok(changed)
+        })
+        .await?;
+        self.cache.remove(&target);
+        Ok(changed)
+    }
+
+    /// Replaces a session's stored headers.
+    ///
+    /// The `sessions.headers` column is where a per-session endpoint
+    /// credential lives: the Python writes `build_headers(api_key, base_url)`
+    /// into it when a session is created against a keyed endpoint
+    /// (`routes/session_routes.py:476-479`) and into it again when the
+    /// session is pointed at a different endpoint
+    /// (`routes/session_routes.py:560-566`). `build_headers` returns a flat
+    /// `dict[str, str]` (`src/endpoint_resolver.py:318-340`), and that is the
+    /// shape this column holds.
+    ///
+    /// The value is a JSON document, and the store serialises it: a caller
+    /// cannot store a blob the reader would fail to parse. A `Value` is
+    /// serialised as it stands, so the caller decides what a header is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::Db`] if the headers cannot be serialised or the
+    /// update fails.
+    pub async fn set_headers(
+        &self,
+        session_id: &str,
+        owner: &str,
+        headers: &serde_json::Value,
+        now: f64,
+    ) -> Result<usize> {
+        let target = session_id.to_owned();
+        let key = target.clone();
+        let owner = owner.to_owned();
+        let json = serde_json::to_string(headers)
+            .map_err(|error| SessionError::Db(StoreError::Json(error)))?;
+        let changed = blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
+            let scope = OwnerScope::only(&owner, "owner");
+            let statement = format!(
+                "UPDATE sessions SET headers = :headers, updated_at = :now
+                  WHERE id = :id {}",
+                scope.and_clause()
+            );
+            let params = scope.bind(vec![
+                (":id", &key as &dyn ToSql),
+                (":headers", &json as &dyn ToSql),
+                (":now", &now as &dyn ToSql),
+            ]);
+            let changed = conn.execute(&statement, params.as_slice())?;
+            Ok(changed)
+        })
+        .await?;
+        self.cache.remove(&target);
+        Ok(changed)
     }
 }
 

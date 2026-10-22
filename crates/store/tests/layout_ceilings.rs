@@ -13,7 +13,10 @@
 
 use std::mem::size_of;
 
-use odysseus_store::auth::{Privileges, User};
+use odysseus_store::{
+    auth::{Privileges, User},
+    sessions::{SessionListItem, TranscriptMessage},
+};
 
 /// Ceilings, in bytes. Measured on rustc 1.98.1, x86_64-unknown-linux-gnu; the run
 /// itself is committed in `docs/baseline/`. A ceiling sits ~15 % above its
@@ -23,6 +26,12 @@ const USER_CEILING: usize = 224;
 const PRIVILEGES_CEILING: usize = 56;
 const USER_MEASURED: usize = 192;
 const PRIVILEGES_MEASURED: usize = 48;
+/// The session list item and the transcript message are new stored types, and
+/// §12.1 rule 7 asks for a ceiling on each.
+const SESSION_LIST_ITEM_CEILING: usize = 208;
+const SESSION_LIST_ITEM_MEASURED: usize = 176;
+const TRANSCRIPT_MESSAGE_CEILING: usize = 40;
+const TRANSCRIPT_MESSAGE_MEASURED: usize = 32;
 
 #[test]
 fn user_fits_the_per_session_ceiling() {
@@ -74,5 +83,45 @@ fn the_string_header_is_what_the_ceilings_are_buying() {
     assert!(
         size_of::<Box<str>>() < size_of::<String>(),
         "Box<str> must stay cheaper"
+    );
+}
+
+/// A session list item is held once per session in the list.
+///
+/// It carries the metadata plus the three facts the list adds, so it is
+/// multiplied by the number of sessions a user has open. The strings are
+/// `Box<str>` for the reason `SessionMeta`'s are (§12.1 rule 1): the value is
+/// stored, and a `String` header's capacity field means nothing once it is.
+#[test]
+fn a_session_list_item_fits_the_per_session_ceiling() {
+    let actual = size_of::<SessionListItem>();
+    assert!(
+        actual <= SESSION_LIST_ITEM_CEILING,
+        "SessionListItem grew to {actual} bytes (ceiling {SESSION_LIST_ITEM_CEILING}). It is \
+         held once per session in the list, so the fix is §12.1 -- Box<str> for the \
+         immutable fields -- not a bigger allowance."
+    );
+    assert_eq!(
+        actual, SESSION_LIST_ITEM_MEASURED,
+        "layout changed; update the baseline in docs/baseline/"
+    );
+}
+
+/// A transcript message is held once per message of a session.
+///
+/// The transcript is the largest thing the store hands out, so its per-message
+/// footprint is the one that decides how much a long session costs to export.
+#[test]
+fn a_transcript_message_fits_the_per_message_ceiling() {
+    let actual = size_of::<TranscriptMessage>();
+    assert!(
+        actual <= TRANSCRIPT_MESSAGE_CEILING,
+        "TranscriptMessage grew to {actual} bytes (ceiling {TRANSCRIPT_MESSAGE_CEILING}). It is \
+         held once per message of a session, so it is multiplied by the length of the \
+         transcript."
+    );
+    assert_eq!(
+        actual, TRANSCRIPT_MESSAGE_MEASURED,
+        "layout changed; update the baseline in docs/baseline/"
     );
 }

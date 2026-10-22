@@ -399,9 +399,13 @@ mistaken for a finished one.
 | `odysseus-server` (app) | `odysseus-domain`, `odysseus-store`, `odysseus-web` |
 | `odysseus-cli` (app) | `odysseus-domain` |
 
-Six of the ten library crates declare no internal dependencies at all, because
-they are still empty scaffolds. A green §9.2 therefore means "nothing has been
-built yet", not "the architecture is satisfied".
+Six of the ten library crates declare no internal dependencies at all. That is no
+longer the same thing as "empty" — `odysseus-domain`, `odysseus-llm` and
+`odysseus-ui` now hold real code and still declare no *internal* dependency,
+because the boundary is drawn on what a crate may import, not on how much it
+contains. A green §9.2 therefore means "the architecture is satisfied", but it
+does not on its own mean a crate is finished; `INCOMPLETE.md` is the
+authoritative record of feature status.
 
 This table is checked against the manifests by
 `crates/web/tests/dependency_rules.rs`, so it cannot silently go stale.

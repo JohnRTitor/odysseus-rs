@@ -10,3 +10,11 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# The SSE event vocabulary has to be byte-identical to the Python's
+# `json.dumps` output, and that needs `serde` for the data model and
+# `serde_json` for the formatter the bytes are rendered with. Neither crate
+# does IO, so the "no IO" boundary of `AGENTS.md` §8 still holds.
+serde = { workspace = true }
+serde_json = { workspace = true }
