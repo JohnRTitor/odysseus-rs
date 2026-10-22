@@ -11,6 +11,7 @@
 use std::time::Duration;
 
 use {
+    fernet::Fernet,
     odysseus_store::{
         oauth_device_flow::{
             Clock, DeviceFlow, DeviceFlowError, DeviceFlowProvider, DeviceFlowStore, PollFailure,
@@ -20,10 +21,16 @@ use {
         pool,
         schema::migrate,
     },
-    rusqlite::Connection,
+    rusqlite::{Connection, params},
 };
 
-/// A migrated database in a temp dir.
+/// A migrated database in a temp dir, with the install's key beside it.
+///
+/// The store seals the `payload` column with the install's Fernet key and
+/// resolves it from the database's own directory — the `data/.app_key`
+/// convention `odysseus-web` uses (`DATA_MIGRATION.md` §6). Writing the key
+/// beside the database here is what makes the fixture an install rather than a
+/// bare SQLite file.
 struct Fixture {
     _dir: tempfile::TempDir,
     conn: Connection,
@@ -32,10 +39,35 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join(".app_key"),
+            format!("{}\n", Fernet::generate_key()),
+        )
+        .expect("write key");
         let conn = Connection::open(dir.path().join("app.db")).expect("open");
         pool::configure(&conn).expect("configure");
         migrate(&conn).expect("migrate");
         Self { _dir: dir, conn }
+    }
+
+    /// The `payload` column of a stored row, exactly as it sits on disk.
+    fn stored_payload(&self, poll_id: &str) -> String {
+        self.conn
+            .query_row(
+                "SELECT payload FROM pending_device_flows WHERE id = ?1",
+                params![poll_id],
+                |row| row.get(0),
+            )
+            .expect("reads the stored payload")
+    }
+
+    /// How many rows the table holds, expired ones included.
+    fn row_count(&self) -> i64 {
+        self.conn
+            .query_row("SELECT count(*) FROM pending_device_flows", [], |row| {
+                row.get(0)
+            })
+            .expect("counts")
     }
 }
 
@@ -207,6 +239,155 @@ fn each_start_gets_a_distinct_poll_id() {
     assert_eq!(store.live_len().expect("counts"), 2);
 }
 
+/// The handle that gates a live credential is 128 bits, not 32.
+///
+/// Whoever holds the `poll_id` can drive the flow to completion and obtain the
+/// provider's access token, and there is no rate limiter on the poll route, so
+/// the handle has to be unguessable on its own. 32 bits — the width of the
+/// endpoint module's `short_id()` — is brute-forceable inside the 900 s flow
+/// lifetime. Python mints `uuid.uuid4().hex` (122 bits); this mints 128.
+#[test]
+fn the_poll_id_carries_at_least_128_bits() {
+    let f = Fixture::new();
+    let clock = TestClock::at(0);
+    let store = DeviceFlowStore::new(&f.conn, &clock);
+    let a = store
+        .add(
+            DeviceFlowProvider::CopilotPublic,
+            &copilot_payload(),
+            None,
+            None,
+        )
+        .expect("added");
+    let b = store
+        .add(
+            DeviceFlowProvider::CopilotPublic,
+            &copilot_payload(),
+            None,
+            None,
+        )
+        .expect("added");
+
+    for id in [&a.poll_id, &b.poll_id] {
+        assert!(
+            id.len() >= 32,
+            "the handle must be at least 128 bits of hex, got {} chars: {id}",
+            id.len()
+        );
+        assert!(
+            id.bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()),
+            "the handle must be lowercase hex: {id}"
+        );
+    }
+    assert_ne!(a.poll_id, b.poll_id, "two handles must not collide");
+}
+
+/// The stored payload is sealed: a stolen database file must not hand over a
+/// live credential.
+///
+/// Every other credential in this database is protected — `model_endpoints.api_key`
+/// is Fernet-encrypted, `api_tokens` stores only a bcrypt hash — and a row of
+/// plain `device_code`s would have been the one place a copied `app.db` gave
+/// away a live provider token.
+#[test]
+fn the_stored_payload_is_encrypted() {
+    let f = Fixture::new();
+    let clock = TestClock::at(0);
+    let store = DeviceFlowStore::new(&f.conn, &clock);
+    let start = store
+        .add(
+            DeviceFlowProvider::CopilotPublic,
+            &copilot_payload(),
+            None,
+            None,
+        )
+        .expect("added");
+
+    let stored = f.stored_payload(&start.poll_id);
+    assert!(
+        !stored.contains("DEVICE_CODE_SECRET"),
+        "the device code must not be readable in the column: {stored}"
+    );
+    assert!(
+        stored.starts_with("enc:"),
+        "the column must carry the encrypted marker: {stored}"
+    );
+
+    // It still round-trips: sealing is not a one-way trip for the store itself.
+    let recovered = store.get(&start.poll_id).expect("reads").expect("live");
+    assert_eq!(recovered.credential.expose(), "DEVICE_CODE_SECRET");
+}
+
+/// A caller that already holds the key can hand it in, and the payload is then
+/// sealed with *that* key.
+#[test]
+fn an_explicit_key_seals_the_payload_with_that_key() {
+    let f = Fixture::new();
+    let clock = TestClock::at(0);
+    // 32 url-safe base64 bytes, which is what a real `.app_key` holds.
+    let key = Fernet::new("ABEiM0RVZneImaq7zN3u_wECAwQFBgcICQoLDA0ODxA=").expect("fixture key");
+    let store = DeviceFlowStore::with_key(&f.conn, &clock, &key);
+    let start = store
+        .add(
+            DeviceFlowProvider::CopilotPublic,
+            &copilot_payload(),
+            None,
+            None,
+        )
+        .expect("added");
+
+    let stored = f.stored_payload(&start.poll_id);
+    assert!(
+        !stored.contains("DEVICE_CODE_SECRET"),
+        "the device code must not be readable in the column: {stored}"
+    );
+    let plaintext = odysseus_store::crypto::maybe_decrypt(&key, &stored).expect("decrypts");
+    assert!(
+        plaintext.contains("DEVICE_CODE_SECRET"),
+        "the key the caller handed in must be the one that sealed it"
+    );
+
+    // And with no other key.
+    let other = Fernet::new("WFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWDI=").expect("second key");
+    assert!(
+        odysseus_store::crypto::maybe_decrypt(&other, &stored).is_err(),
+        "a different key must not open the payload"
+    );
+}
+
+/// A store that cannot reach a key writes nothing at all.
+///
+/// Failing closed matters: the alternative — storing the `device_code` in the
+/// clear because the key was missing — turns "the install is misconfigured" into
+/// "a credential is on disk".
+#[test]
+fn a_store_without_a_key_fails_closed() {
+    // An in-memory database has no directory, and so no `.app_key` beside it.
+    let conn = Connection::open_in_memory().expect("open");
+    pool::configure(&conn).expect("configure");
+    migrate(&conn).expect("migrate");
+    let clock = TestClock::at(0);
+    let store = DeviceFlowStore::new(&conn, &clock);
+
+    let outcome = store.add(
+        DeviceFlowProvider::CopilotPublic,
+        &copilot_payload(),
+        None,
+        None,
+    );
+    assert!(
+        matches!(outcome, Err(DeviceFlowError::KeyUnavailable(_))),
+        "a store with no key must refuse the write, got {outcome:?}"
+    );
+    let count: i64 = conn
+        .query_row("SELECT count(*) FROM pending_device_flows", [], |row| {
+            row.get(0)
+        })
+        .expect("counts");
+    assert_eq!(count, 0, "nothing may be written without a key");
+}
+
 /// An expired flow is pruned, so its `device_code` does not sit on disk.
 #[test]
 fn an_expired_flow_is_pruned_rather_than_kept() {
@@ -239,13 +420,36 @@ fn an_expired_flow_is_pruned_rather_than_kept() {
         1,
         "the expired row must be deleted, not merely hidden"
     );
-    let remaining: i64 = f
-        .conn
-        .query_row("SELECT count(*) FROM pending_device_flows", [], |r| {
-            r.get(0)
-        })
-        .expect("counts");
-    assert_eq!(remaining, 1, "and it is gone from the table itself");
+    assert_eq!(f.row_count(), 1, "and it is gone from the table itself");
+}
+
+/// An expired row is removed when it is *read*, not only when a new flow starts.
+///
+/// Pruning only on write left a stale `device_code` on disk for the whole life
+/// of an idle install: nothing else adds a flow, so nothing else ever pruned.
+/// Python prunes in `get_payload` as well as in `add`.
+#[test]
+fn an_expired_row_is_removed_when_it_is_read() {
+    let f = Fixture::new();
+    let clock = TestClock::at(0);
+    let store = DeviceFlowStore::new(&f.conn, &clock);
+    let start = store
+        .add(
+            DeviceFlowProvider::CopilotPublic,
+            &copilot_payload(),
+            None,
+            Some(10),
+        )
+        .expect("added");
+    assert_eq!(f.row_count(), 1, "the row is there while the flow is live");
+
+    clock.advance(Duration::from_secs(11));
+    assert!(store.get(&start.poll_id).expect("reads").is_none());
+    assert_eq!(
+        f.row_count(),
+        0,
+        "reading an expired flow must delete it, not merely hide it"
+    );
 }
 
 // ── throttling ─────────────────────────────────────────────────────────────
@@ -575,6 +779,50 @@ fn a_provisioning_failure_keeps_the_flow_alive() {
         store.live_len().expect("counts"),
         1,
         "the user can retry rather than re-authorising"
+    );
+}
+
+/// A provisioning failure is distinguishable from a corrupt payload.
+///
+/// Every provisioning error used to become `CorruptPayload`, so a write failure
+/// was logged as "the stored device-flow payload is malformed" and the route's
+/// "the endpoint could not be provisioned" branch could never be reached.
+#[test]
+fn a_provisioning_failure_is_not_reported_as_a_corrupt_payload() {
+    let f = Fixture::new();
+    let clock = TestClock::at(0);
+    let store = DeviceFlowStore::new(&f.conn, &clock);
+    let start = store
+        .add(
+            DeviceFlowProvider::CopilotPublic,
+            &copilot_payload(),
+            None,
+            None,
+        )
+        .expect("added");
+    let flow = DeviceFlow::new(&store);
+
+    let result = flow.poll(
+        &start.poll_id,
+        |_| {
+            Ok::<_, ProviderCallError>(PollOutcome::Authorized {
+                credential: OAuthSecret::new("TOKEN"),
+                refresh_credential: None,
+                base_url: "https://api.githubcopilot.com".into(),
+            })
+        },
+        |_| Err::<Box<str>, _>(ProvisionError),
+    );
+    assert!(
+        matches!(result, Err(DeviceFlowError::Provision)),
+        "a provisioning failure must be its own error, got {result:?}"
+    );
+
+    // The two are genuinely different errors, not the same one renamed.
+    assert_ne!(
+        DeviceFlowError::Provision,
+        DeviceFlowError::CorruptPayload,
+        "a provisioning failure and a malformed row are different conditions"
     );
 }
 

@@ -56,7 +56,7 @@ use crate::{
     AppState,
     error::AppError,
     identity::AuthContext,
-    routes::{HttpTransport, Outbound},
+    routes::{HttpTransport, Outbound, RouteClock},
 };
 
 /// The name of the credential key file, from `DATA_MIGRATION.md` §6.
@@ -65,6 +65,22 @@ use crate::{
 /// takes the key it seals with — so a read of an endpoint row needs the key
 /// file even though the read itself never decrypts anything.
 const CREDENTIAL_KEY_FILE: &str = ".app_key";
+
+/// The scope a bearer token must carry to read the capability inventory.
+///
+/// **Why `chat`:** the inventory describes what the owner's *chat* models can
+/// do — model ids, families, vision, tool use, reasoning, context length — and
+/// `chat` is the scope every token profile that talks to a model carries
+/// (`TokenProfile::Chat`, and the default for an unscoped token). There is no
+/// `models:read` scope to ask for, and inventing one would be a store change.
+///
+/// **Why the route is scope-gated at all:** a delegated credential must not
+/// gain authority it was not granted (`AGENTS.md` §7). The data here is
+/// metadata only — no `api_key` is ever read — and the token's owner could
+/// read the same rows themselves, so the impact of leaving it ungated was
+/// limited. It is gated anyway, because "the owner could read it" is an
+/// argument about the *owner*, not about the credential in the request.
+const CAPABILITY_SCOPE: &str = "chat";
 
 /// Mount the model-endpoint routes.
 ///
@@ -78,32 +94,42 @@ pub fn routes() -> Router<AppState> {
 ///
 /// # Errors
 ///
-/// 401 when the request carries no authenticated identity, 404 when the
-/// endpoint does not exist **or** is not the caller's (the two are the same
-/// answer on purpose), 503 when the credential key or the probe is unavailable,
-/// and 500 for a database failure.
+/// 401 when the request carries no authenticated identity, 403 when a bearer
+/// token does not carry [`CAPABILITY_SCOPE`], 404 when the endpoint does not
+/// exist **or** is not the caller's (the two are the same answer on purpose),
+/// 503 when the credential key or the probe is unavailable, and 500 for a
+/// database failure.
 pub async fn capabilities(
     State(state): State<AppState>,
     auth: Option<Extension<AuthContext>>,
     Extension(outbound): Extension<Outbound>,
     Path(id): Path<String>,
 ) -> Result<Json<CapabilitiesBody>, AppError> {
+    let context = auth.as_ref().ok_or(AppError::Unauthenticated)?;
+
+    // A delegated credential is held to the scope this surface needs. A browser
+    // session passes through untouched.
+    context.require_api_token_scope_named(CAPABILITY_SCOPE)?;
+
     // The owner comes from the *effective* user: a bearer token resolves to the
     // account it was minted for, never to the `"api"` pseudo-user
     // (`AGENTS.md` §7).
-    let owner = auth
-        .as_ref()
-        .and_then(|extension| extension.0.effective_user())
+    let owner = context
+        .effective_user()
         .ok_or(AppError::Unauthenticated)?
         .to_owned();
 
     let data_dir = state.store.data_dir()?;
-    let transport = Arc::clone(&outbound.transport);
-    let clock = Arc::clone(&outbound.clock);
 
-    let body = odysseus_store::blocking::with_conn(
+    // --- 1. Read the endpoint row, in one short database operation. ---
+    //
+    // The connection is opened and closed inside the blocking closure, and
+    // **nothing** is held across the provider probe below: a SQLite connection
+    // and a blocking-pool thread are not free, and a network round trip can
+    // take seconds.
+    let endpoint = odysseus_store::blocking::with_conn(
         (*state.store).clone(),
-        move |conn| -> Result<CapabilitiesBody, CapabilitiesError> {
+        move |conn| -> Result<EndpointRow, CapabilitiesError> {
             let key = crypto::load_key(data_dir.join(CREDENTIAL_KEY_FILE))
                 .map_err(|_| CapabilitiesError::Key)?;
             let store = ModelEndpointStore::new(conn, &key);
@@ -118,38 +144,94 @@ pub async fn capabilities(
                 .map_err(CapabilitiesError::from)?
                 .ok_or(CapabilitiesError::Missing)?;
 
-            let adapter = LmStudioAdapter {
-                transport: transport.as_ref(),
-                failure: std::cell::RefCell::new(None),
-            };
-            let now = FixedClock(clock.now_secs());
-            let probe = LmStudioProbe::new(&adapter, &now);
-
-            let models = probe
-                .capabilities(&endpoint.base_url)
-                .iter()
-                .map(|capability| record_for(&probe, &endpoint.base_url, capability))
-                .collect();
-
-            // The probe answers "unknown" for a server it could not reach, which
-            // is indistinguishable from a server that reported no models. The
-            // adapter remembers the transport failure so the route can say so
-            // rather than reporting an empty capability list as if it were an
-            // answer.
-            if adapter.failure.borrow().is_some() {
-                return Err(CapabilitiesError::Transport);
-            }
-
-            Ok(CapabilitiesBody {
-                endpoint_id: endpoint.id.to_string(),
-                models,
+            // Only the two fields the answer needs are carried out of the
+            // closure. The row also holds the endpoint's sealed credential,
+            // which this route has no business keeping.
+            Ok(EndpointRow {
+                id: endpoint.id,
+                base_url: endpoint.base_url,
             })
         },
     )
     .await
     .map_err(to_app_error)?;
 
-    Ok(Json(body))
+    // --- 2. Probe the model server, with no database connection held. ---
+    //
+    // The probe is a blocking HTTP call, so it runs on the blocking pool — but
+    // on a task of its own, with no connection attached.
+    //
+    // **The probe's cache does not survive the request.** `LmStudioProbe` owns
+    // its 60 s TTL cache and borrows the transport, so it can only live as
+    // long as the transport it was given — and the transport is injected per
+    // request (`Outbound`), because a route test must never touch the network
+    // (`AGENTS.md` §11). A process-level cache therefore needs a process-level
+    // transport, which is a change to how `AppState` is built: the field would
+    // have to own the transport, and every `AppState` construction site would
+    // have to supply it. That is deliberately not done here, because it is a
+    // design change beyond this route — until then, each request re-probes.
+    let transport = Arc::clone(&outbound.transport);
+    let clock = Arc::clone(&outbound.clock);
+    let base_url = endpoint.base_url.clone();
+    let models = match odysseus_store::blocking::spawn_blocking(move || {
+        probe_models(transport.as_ref(), clock.as_ref(), &base_url)
+    })
+    .await
+    {
+        Ok(result) => result.map_err(to_app_error)?,
+        Err(error) => {
+            tracing::error!(error = %error, "capability probe task failed");
+            return Err(to_app_error(CapabilitiesError::Probe));
+        }
+    };
+
+    Ok(Json(CapabilitiesBody {
+        endpoint_id: endpoint.id.to_string(),
+        models,
+    }))
+}
+
+/// The two fields of an endpoint row the capability answer needs.
+#[derive(Debug)]
+struct EndpointRow {
+    /// The endpoint's id.
+    id: Box<str>,
+    /// The URL the model server is reached at.
+    base_url: Box<str>,
+}
+
+/// Probes a model server and shapes the capability records.
+///
+/// # Errors
+///
+/// [`CapabilitiesError::Transport`] when the server could not be reached. The
+/// probe answers "unknown" for a server it could not reach, which is
+/// indistinguishable from a server that reported no models, so the adapter
+/// remembers the transport failure and this reports it rather than returning an
+/// empty capability list as if it were an answer.
+fn probe_models(
+    transport: &dyn HttpTransport,
+    clock: &dyn RouteClock,
+    base_url: &str,
+) -> Result<Vec<ModelCapabilities>, CapabilitiesError> {
+    let adapter = LmStudioAdapter {
+        transport,
+        failure: std::cell::RefCell::new(None),
+    };
+    let now = FixedClock(clock.now_secs());
+    let probe = LmStudioProbe::new(&adapter, &now);
+
+    let models = probe
+        .capabilities(base_url)
+        .iter()
+        .map(|capability| record_for(&probe, base_url, capability))
+        .collect();
+
+    if adapter.failure.borrow().is_some() {
+        return Err(CapabilitiesError::Transport);
+    }
+
+    Ok(models)
 }
 
 /// The body of `GET /api/model-endpoints/{id}/capabilities`.
@@ -279,6 +361,9 @@ enum CapabilitiesError {
     /// The model server could not be reached.
     #[error("the capability probe is unavailable")]
     Transport,
+    /// The probe task itself failed.
+    #[error("the capability probe task failed")]
+    Probe,
 }
 
 /// Maps a capability failure onto an HTTP status.
@@ -305,6 +390,13 @@ fn to_app_error(error: CapabilitiesError) -> AppError {
         }
         CapabilitiesError::Transport => {
             AppError::Unavailable(String::from("the capability probe is unavailable"))
+        }
+        CapabilitiesError::Probe => {
+            tracing::error!("the capability probe task failed");
+            AppError::Status {
+                status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                message: String::from("Internal error"),
+            }
         }
     }
 }

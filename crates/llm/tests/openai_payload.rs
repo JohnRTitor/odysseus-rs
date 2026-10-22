@@ -8,7 +8,9 @@
 
 use serde_json::{Value, json};
 
-use odysseus_llm::payloads::{build_openai_payload, omit_temperature, uses_max_completion_tokens};
+use odysseus_llm::payloads::{
+    build_openai_payload, omit_temperature, restricts_temperature, uses_max_completion_tokens,
+};
 
 /// The canonical conversation every OpenAI case starts from.
 fn conversation() -> Vec<Value> {
@@ -120,6 +122,69 @@ fn the_moonshot_gate_is_provider_specific() {
     assert!(!omit_temperature("openai", "kimi-k2.5"));
     assert!(!omit_temperature("moonshot", "kimi-k1.5"));
     assert!(!omit_temperature("moonshot", "kimi-k2.4"));
+}
+
+/// The Moonshot gate stops at the version boundary.
+///
+/// The Python's pattern is `^kimi-k2\.(?:5|6)(?:$|[-_:])`: the version has to
+/// end there or be followed by a separator, so `kimi-k2.50` is a different
+/// model and keeps its temperature. `tests/test_llm_core_temperature_moonshot.py`
+/// pins that.
+#[test]
+fn the_moonshot_gate_stops_at_the_version_boundary() {
+    assert!(!omit_temperature("moonshot", "kimi-k2.50"));
+    assert!(!omit_temperature("moonshot", "kimi-k2.55"));
+
+    let payload = build_openai_payload(
+        "moonshot",
+        "kimi-k2.50",
+        &conversation(),
+        Some(0.7),
+        Some(100),
+    );
+    assert_eq!(payload["temperature"], json!(0.7), "{payload}");
+}
+
+/// The K2.6 spellings the Python pins, including the provider-prefixed one.
+#[test]
+fn every_moonshot_k2_6_spelling_restricts_the_temperature() {
+    for model in ["kimi-k2.6", "kimi-k2.6-preview", "moonshot/kimi-k2.6"] {
+        assert!(omit_temperature("moonshot", model), "{model}");
+        let payload =
+            build_openai_payload("moonshot", model, &conversation(), Some(0.7), Some(100));
+        assert!(payload.get("temperature").is_none(), "{model}: {payload}");
+    }
+}
+
+/// A provider-prefixed reasoning model still restricts the temperature.
+///
+/// The Python matches a model id that carries a provider prefix by looking for
+/// "/<prefix>" anywhere in the id, and
+/// `tests/test_llm_core_temperature_reasoning.py` pins `openrouter/openai/o3-mini`
+/// and `OpenAI/GPT-5`. Without the clause, those ids would start sending a
+/// temperature the provider answers with HTTP 400.
+#[test]
+fn a_provider_prefixed_reasoning_model_still_restricts_the_temperature() {
+    for model in ["openrouter/openai/o3-mini", "OpenAI/GPT-5"] {
+        assert!(restricts_temperature(model), "{model}");
+        let payload =
+            build_openai_payload("openrouter", model, &conversation(), Some(0.0), Some(100));
+        assert!(payload.get("temperature").is_none(), "{model}: {payload}");
+    }
+}
+
+/// `gpt-4.5` is the one model the Python pins as temperature-*allowed*.
+///
+/// It is not a reasoning model, so it takes a temperature normally;
+/// `tests/test_llm_core_temperature_reasoning.py` lists `gpt-4.5-preview` among
+/// the models that keep it.
+#[test]
+fn gpt_4_5_keeps_its_temperature() {
+    for model in ["gpt-4.5", "gpt-4.5-preview"] {
+        assert!(!restricts_temperature(model), "{model}");
+        let payload = build_openai_payload("openai", model, &conversation(), Some(0.3), Some(100));
+        assert_eq!(payload["temperature"], json!(0.3), "{model}: {payload}");
+    }
 }
 
 #[test]

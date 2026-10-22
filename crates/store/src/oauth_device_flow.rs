@@ -29,18 +29,57 @@
 //! asserting [`BrowserDeviceStart`] has exactly the intended field set — a field named
 //! `device_code` appearing there is a compile-adjacent failure rather than a silent
 //! leak.
+//!
+//! # The credential is sealed at rest, and the handle is unguessable
+//!
+//! Two properties of this module exist because the `device_code` is a *bearer*
+//! credential for the user's provider account:
+//!
+//! * **The `payload` column is Fernet-sealed.** Every other credential in this
+//!   database is protected — `model_endpoints.api_key` is encrypted, `api_tokens`
+//!   stores only a bcrypt hash — and a row of plain `device_code`s sitting in
+//!   `pending_device_flows` would be the one place a stolen database file hands
+//!   over a live credential. The install's key is the same `data/.app_key` the
+//!   web layer loads (`DATA_MIGRATION.md` §6), so there is no second key store.
+//!   A store that cannot reach a key **fails closed**: it writes nothing rather
+//!   than writing the credential in the clear.
+//! * **The `poll_id` is 128 bits.** Whoever holds the handle can drive the flow to
+//!   completion and obtain the provider's access token, so it is minted from
+//!   [`getrandom`] rather than from the 32-bit [`crate::model_endpoints::short_id`]
+//!   that a legacy `settings.json` id uses. 32 bits is brute-forceable inside the
+//!   900 s flow lifetime, and there is no rate limiter on the poll route.
 
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use {
+    fernet::Fernet,
+    rusqlite::{Connection, OptionalExtension, params},
+};
 
-use crate::oauth_secret::OAuthSecret;
+use crate::{crypto, oauth_secret::OAuthSecret};
 
 /// The default poll interval when a provider does not state one.
 pub const DEFAULT_INTERVAL_SECONDS: u32 = 5;
 
 /// The default flow lifetime when a provider does not state one.
 pub const DEFAULT_EXPIRES_IN_SECONDS: u32 = 900;
+
+/// The credential key file, beside the database.
+///
+/// `DATA_MIGRATION.md` §6: `data/.app_key` holds the install's Fernet key, and
+/// `odysseus-web` loads it from the data directory — the directory the database
+/// lives in. This store resolves the same file from the database's own path, so
+/// there is one key and one convention rather than two.
+pub const CREDENTIAL_KEY_FILE: &str = ".app_key";
+
+/// The number of random bytes in a `poll_id`.
+///
+/// 16 bytes is 128 bits: Python mints `uuid.uuid4().hex` (122 bits) for the same
+/// handle, and the handle gates access to a live bearer credential.
+const POLL_ID_BYTES: usize = 16;
 
 /// The providers this store holds flows for.
 ///
@@ -117,6 +156,37 @@ pub enum DeviceFlowError {
     /// The provider did not return what the flow needs to proceed.
     #[error("provider did not return a device code")]
     NoDeviceCode,
+
+    /// The install's credential key could not be loaded.
+    ///
+    /// The `payload` column is sealed, so a store with no key cannot write a row
+    /// without putting the `device_code` on disk in the clear. Failing closed is
+    /// the point: an install that cannot find `data/.app_key` has a bigger problem
+    /// than a device flow, and hiding the credential behind a plaintext fallback
+    /// would turn that problem into a silent leak.
+    #[error("device-flow credential key unavailable: {0}")]
+    KeyUnavailable(String),
+
+    /// The payload could not be sealed or unsealed.
+    #[error("device-flow payload encryption failed: {0}")]
+    Crypto(String),
+
+    /// The authorised credential could not be provisioned into an endpoint.
+    ///
+    /// Distinct from [`DeviceFlowError::CorruptPayload`]: a corrupt payload is a
+    /// broken row, while this is a failure to write the endpoint the grant should
+    /// have produced. Mapping one onto the other made a provisioning failure
+    /// report itself as "the stored device-flow payload is malformed", and left
+    /// the route's "the endpoint could not be provisioned" branch unreachable.
+    #[error("device-flow endpoint provisioning failed")]
+    Provision,
+
+    /// The OS random source was unavailable, so no handle could be minted.
+    ///
+    /// A predictable `poll_id` is a guessable credential, so this fails closed
+    /// rather than substituting a timestamp or a counter.
+    #[error("no entropy for a device-flow handle")]
+    NoEntropy,
 }
 
 /// A source of time, injected so no test reads the wall clock.
@@ -569,6 +639,15 @@ impl BrowserPollResult {
 pub struct DeviceFlowStore<'c> {
     conn: &'c Connection,
     clock: &'c dyn Clock,
+    key: KeySource<'c>,
+}
+
+/// Where the store gets the Fernet key that seals the `payload` column.
+enum KeySource<'c> {
+    /// A key the caller already holds.
+    Provided(&'c Fernet),
+    /// The install's key file, resolved from the database's own directory.
+    Install,
 }
 
 impl std::fmt::Debug for DeviceFlowStore<'_> {
@@ -579,20 +658,97 @@ impl std::fmt::Debug for DeviceFlowStore<'_> {
 
 impl<'c> DeviceFlowStore<'c> {
     /// A store over `conn`, reading time from `clock`.
+    ///
+    /// The `payload` column is sealed with the install's Fernet key, resolved
+    /// from the database's own directory — the same `data/.app_key` the web layer
+    /// loads (`DATA_MIGRATION.md` §6), because the database *is* in the data
+    /// directory. A database with no directory (an in-memory one) has no key
+    /// beside it, and every write then fails closed rather than putting a
+    /// `device_code` on disk in the clear.
+    ///
+    /// Use [`Self::with_key`] to hand in a key the caller already holds.
     #[must_use]
     pub fn new(conn: &'c Connection, clock: &'c dyn Clock) -> Self {
-        Self { conn, clock }
+        Self {
+            conn,
+            clock,
+            key: KeySource::Install,
+        }
+    }
+
+    /// A store that seals the payload with a key the caller already holds.
+    ///
+    /// The same key the install would resolve from `data/.app_key`, passed in
+    /// rather than looked up — for a caller that already loaded it, and for a
+    /// test that wants a key it controls.
+    #[must_use]
+    pub fn with_key(conn: &'c Connection, clock: &'c dyn Clock, key: &'c Fernet) -> Self {
+        Self {
+            conn,
+            clock,
+            key: KeySource::Provided(key),
+        }
     }
 
     fn now(&self) -> u64 {
         self.clock.now_secs()
     }
 
+    /// Runs `f` with the key that seals the `payload` column.
+    ///
+    /// The install's key is read from disk on each call rather than cached: a
+    /// store is built per request over a short-lived connection, and caching a
+    /// key would mean holding it for the life of the store.
+    fn use_key<R>(&self, f: impl FnOnce(&Fernet) -> R) -> Result<R, DeviceFlowError> {
+        match self.key {
+            KeySource::Provided(key) => Ok(f(key)),
+            KeySource::Install => {
+                let key = self.load_install_key()?;
+                Ok(f(&key))
+            }
+        }
+    }
+
+    /// The install's key file: `<the database's directory>/.app_key`.
+    ///
+    /// `None` when the database has no directory — an in-memory or temporary
+    /// database — because there is then nowhere for the key to live.
+    fn install_key_path(&self) -> Option<PathBuf> {
+        let database = self.conn.path()?;
+        // `rusqlite` reports `Some("")` for an in-memory or temporary database.
+        if database.is_empty() {
+            return None;
+        }
+        let database = Path::new(database);
+        let directory = database
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        Some(directory.join(CREDENTIAL_KEY_FILE))
+    }
+
+    /// Loads the install's Fernet key.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceFlowError::KeyUnavailable`] when there is no key file beside the
+    /// database, or when it does not hold a Fernet key.
+    fn load_install_key(&self) -> Result<Fernet, DeviceFlowError> {
+        let path = self.install_key_path().ok_or_else(|| {
+            DeviceFlowError::KeyUnavailable(String::from(
+                "the database has no directory, so there is no .app_key beside it",
+            ))
+        })?;
+        crypto::load_key(&path).map_err(|error| DeviceFlowError::KeyUnavailable(error.to_string()))
+    }
+
     /// Removes flows whose expiry has passed.
     ///
-    /// Called at the top of every mutating operation, matching Python's
-    /// `prune_expired` placement. A flow that is never pruned would keep a
-    /// `device_code` on disk indefinitely.
+    /// Called at the top of every mutating operation *and* of every read, matching
+    /// Python's `prune_expired` placement (`add` and `get_payload` both prune). A
+    /// flow that is never pruned would keep a `device_code` on disk indefinitely: on
+    /// an idle install nothing else ever adds a flow, so pruning only on write
+    /// would leave the stale row there until the next device-flow start.
     fn prune(&self) -> Result<(), DeviceFlowError> {
         let now = self.now();
         self.conn.execute(
@@ -608,10 +764,15 @@ impl<'c> DeviceFlowStore<'c> {
     /// `expires_in` are floored at 1 so a provider reporting `0` cannot create a flow
     /// that is instantly expired or never throttled.
     ///
+    /// The payload is sealed before it is written: the column holds the provider's
+    /// credential, and a stolen database file must not hand over a live token.
+    ///
     /// # Errors
     ///
     /// [`DeviceFlowError::NoDeviceCode`] when `payload` carries an empty credential,
-    /// and [`DeviceFlowError::Sqlite`] on a database failure.
+    /// [`DeviceFlowError::KeyUnavailable`] when the install's key cannot be loaded,
+    /// [`DeviceFlowError::NoEntropy`] when no handle can be minted, and
+    /// [`DeviceFlowError::Sqlite`] on a database failure.
     pub fn add(
         &self,
         provider: DeviceFlowProvider,
@@ -627,12 +788,12 @@ impl<'c> DeviceFlowStore<'c> {
         let interval = interval.unwrap_or(DEFAULT_INTERVAL_SECONDS).max(1);
         let expires_in = expires_in.unwrap_or(DEFAULT_EXPIRES_IN_SECONDS).max(1);
         let now = self.now();
-        // Reuse the endpoint module's id generator rather than adding a second one:
-        // two id schemes in one crate is the T0306 duplication trap. Its error
-        // type is `EndpointError`, so the only variant reachable here is the
-        // entropy failure, which surfaces as a store error.
-        let poll_id =
-            crate::model_endpoints::short_id().map_err(|_| DeviceFlowError::NoDeviceCode)?;
+        // The handle is minted here rather than reused from the endpoint module:
+        // `short_id()` is 32 bits, which is fine for a legacy `settings.json` id
+        // and far too small for a handle that gates access to a live credential.
+        let poll_id = new_poll_id()?;
+
+        let sealed = self.use_key(|key| crypto::encrypt(key, &payload.encode()))?;
 
         self.conn.execute(
             "INSERT INTO pending_device_flows
@@ -643,7 +804,7 @@ impl<'c> DeviceFlowStore<'c> {
                 poll_id,
                 provider.as_str(),
                 payload.owner.as_deref(),
-                payload.encode(),
+                sealed,
                 i64::from(interval),
                 to_db_secs(now + u64::from(expires_in)),
                 // Python seeds next_poll_at to 0 so the first poll is never throttled.
@@ -664,10 +825,17 @@ impl<'c> DeviceFlowStore<'c> {
 
     /// Reads a live flow, or `None` if it is unknown or expired.
     ///
+    /// Expired rows are pruned on the way through, matching Python's
+    /// `get_payload` — an idle install would otherwise keep an expired
+    /// `device_code` on disk until the next flow was started.
+    ///
     /// # Errors
     ///
-    /// Propagates the underlying database failure.
+    /// [`DeviceFlowError::KeyUnavailable`] when the install's key cannot be loaded,
+    /// [`DeviceFlowError::Crypto`] when the stored payload cannot be unsealed, and
+    /// [`DeviceFlowError::CorruptPayload`] when it does not decode.
     pub fn get(&self, poll_id: &str) -> Result<Option<PendingDeviceFlow>, DeviceFlowError> {
+        self.prune()?;
         let now = self.now();
         let row: Option<(String, String)> = self
             .conn
@@ -678,8 +846,15 @@ impl<'c> DeviceFlowStore<'c> {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        row.map(|(_, payload)| PendingDeviceFlow::decode(&payload))
-            .transpose()
+        let Some((_provider, stored)) = row else {
+            return Ok(None);
+        };
+        // `maybe_decrypt` passes a legacy plaintext row through unchanged, so a
+        // payload written before this column was sealed still reads.
+        let decrypted = self
+            .use_key(|key| crypto::maybe_decrypt(key, &stored))?
+            .map_err(|error| DeviceFlowError::Crypto(error.to_string()))?;
+        PendingDeviceFlow::decode(&decrypted).map(Some)
     }
 
     /// The provider a flow belongs to.
@@ -960,8 +1135,45 @@ pub struct ProvisionError;
 
 impl From<ProvisionError> for DeviceFlowError {
     fn from(_: ProvisionError) -> Self {
-        DeviceFlowError::CorruptPayload
+        // A provisioning failure is not a corrupt payload: the row was fine, the
+        // endpoint could not be written. Mapping it onto `CorruptPayload` made a
+        // write failure report itself as "the stored device-flow payload is
+        // malformed" and left the route's "the endpoint could not be provisioned"
+        // branch unreachable.
+        DeviceFlowError::Provision
     }
+}
+
+/// Mints a fresh `poll_id`.
+///
+/// The handle is the only thing standing between a stranger and a live bearer
+/// credential: whoever holds it can drive the flow to completion and obtain the
+/// provider's access token. 16 random bytes is 128 bits, which is the same order
+/// as the `uuid.uuid4().hex` the Python mints (122 bits) and far more than the 32
+/// bits of [`crate::model_endpoints::short_id`]. There is no rate limiter on the
+/// poll route, so the handle has to be unguessable on its own: 2^32 is
+/// brute-forceable inside the 900 s flow lifetime.
+///
+/// # Errors
+///
+/// [`DeviceFlowError::NoEntropy`] when the OS random source is unavailable.
+/// Failing closed matters here: a predictable handle is a credential anyone can
+/// guess.
+fn new_poll_id() -> Result<String, DeviceFlowError> {
+    let mut bytes = [0u8; POLL_ID_BYTES];
+    getrandom::fill(&mut bytes).map_err(|_| DeviceFlowError::NoEntropy)?;
+    Ok(hex_lower(&bytes))
+}
+
+/// Lowercase hex, matching `secrets.token_hex`.
+fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut acc, b| {
+            let _ = write!(acc, "{b:02x}");
+            acc
+        })
 }
 
 #[cfg(test)]

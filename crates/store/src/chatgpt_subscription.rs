@@ -247,7 +247,11 @@ pub fn parse_token_pair(body: &Value) -> Result<TokenPair, ChatGptError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceAuthStart {
     /// The secret `device_auth_id`. Never sent to a browser.
-    pub device_auth_id: String,
+    ///
+    /// An [`OAuthSecret`] rather than a `String`: this is a bearer credential for
+    /// the user's provider account, and the type derives `Debug`, so a bare
+    /// `String` would print it in full the moment anything logged the response.
+    pub device_auth_id: OAuthSecret,
     /// The code the user types.
     pub user_code: String,
     /// Where the user enters it.
@@ -276,7 +280,7 @@ pub fn parse_device_auth_start(body: &Value) -> Result<DeviceAuthStart, ChatGptE
             .ok_or(ChatGptError::MalformedResponse)
     };
     Ok(DeviceAuthStart {
-        device_auth_id: required("device_auth_id")?,
+        device_auth_id: OAuthSecret::new(required("device_auth_id")?),
         user_code: required("user_code")?,
         verification_uri: body
             .get("verification_uri")
@@ -779,6 +783,25 @@ mod tests {
         );
         assert_eq!(start.interval, 5);
         assert_eq!(start.expires_in, 900);
+    }
+
+    /// The `device_auth_id` is a bearer credential, and the type derives `Debug`.
+    ///
+    /// A bare `String` field would print it in full the moment anything logged
+    /// the parsed response, so the field is an `OAuthSecret`: the redaction is
+    /// structural rather than a matter of remembering not to log it.
+    #[test]
+    fn the_device_auth_id_is_redacted_in_debug() {
+        let start = parse_device_auth_start(&serde_json::json!({
+            "device_auth_id": "DEVICE_AUTH_SECRET", "user_code": "U"
+        }))
+        .expect("valid");
+        assert_eq!(start.device_auth_id.expose(), "DEVICE_AUTH_SECRET");
+        let rendered = format!("{start:?}");
+        assert!(
+            !rendered.contains("DEVICE_AUTH_SECRET"),
+            "the device_auth_id must not be printable: {rendered}"
+        );
     }
 
     #[test]

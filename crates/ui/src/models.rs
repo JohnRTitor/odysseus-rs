@@ -26,7 +26,14 @@
 //! rendered disabled (see [`ModelPicker`]), and when it is enabled it will read
 //! and write through these two functions and this one key.
 
-use {leptos::prelude::*, serde_json::Value, std::fmt};
+use {
+    leptos::prelude::*,
+    serde_json::Value,
+    std::{
+        collections::{HashMap, HashSet},
+        fmt,
+    },
+};
 
 /// The browser-storage key the favourites live under.
 ///
@@ -42,6 +49,11 @@ use {leptos::prelude::*, serde_json::Value, std::fmt};
 /// itself is pinned by a test, because a rename here is exactly as silent as a
 /// rename there — the favourites would still load, just from a different key,
 /// and the user's would appear to have vanished.
+///
+/// That test is a **crate-wide scan** in `crates/ui/tests/model_picker.rs`: it
+/// reads every file under `src/` — not a hand-written list of them, so the
+/// models list cannot arrive with a second copy of the key — and asserts that
+/// the literal appears in the code of exactly one file, exactly once in it.
 ///
 /// The value is the Python's, unchanged, so a browser that has been using
 /// Odysseus keeps its favourites across the port.
@@ -66,8 +78,12 @@ pub const MODEL_PICKER_DISABLED_REASON: &str =
 ///
 /// A newtype rather than a bare `String` so that a model id cannot be confused
 /// with a display name, or with the endpoint the model came from.
+///
+/// The id is a `Box<str>` rather than a `String` (`AGENTS.md` §12.1, rule 1):
+/// an id is never mutated, and a `String` carries a capacity field that means
+/// nothing once the id is stored — 24 bytes against the 16 a `Box<str>` costs.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ModelId(String);
+pub struct ModelId(Box<str>);
 
 impl ModelId {
     /// The id, as a string slice.
@@ -79,13 +95,13 @@ impl ModelId {
 
 impl From<String> for ModelId {
     fn from(value: String) -> Self {
-        Self(value)
+        Self(value.into_boxed_str())
     }
 }
 
 impl From<&str> for ModelId {
     fn from(value: &str) -> Self {
-        Self(value.to_owned())
+        Self(value.into())
     }
 }
 
@@ -101,16 +117,21 @@ impl fmt::Display for ModelId {
 /// offline flag, a model type — but none of that is needed to decide *which
 /// models are favourites*, and the models list does not exist in the Rust port
 /// yet, so a row is kept to what the picker renders.
+///
+/// Both fields are `Box<str>` rather than `String` (`AGENTS.md` §12.1, rule 1):
+/// neither is ever mutated, and the capacity field a `String` carries means
+/// nothing once the row is stored. Together they take the row from 48 bytes to
+/// 32.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelEntry {
     id: ModelId,
-    display: String,
+    display: Box<str>,
 }
 
 impl ModelEntry {
     /// A model with the given id and display name.
     #[must_use]
-    pub fn new(id: impl Into<ModelId>, display: impl Into<String>) -> Self {
+    pub fn new(id: impl Into<ModelId>, display: impl Into<Box<str>>) -> Self {
         Self {
             id: id.into(),
             display: display.into(),
@@ -246,12 +267,48 @@ impl Favourites {
     /// that was removed does not render as an empty row and is not counted.
     ///
     /// The order is the favourites' own order, not the list's.
+    ///
+    /// The resolution costs **O(models + favourites)**, not
+    /// O(models × favourites): the list is indexed by id once and each
+    /// favourite is then a single lookup. With 500 models and 50 favourites
+    /// that is the difference between 25,000 string comparisons and 550 — and
+    /// the models list is exactly the case where the list is long.
     #[must_use]
     pub fn models<'a>(&self, models: &'a [ModelEntry]) -> Vec<&'a ModelEntry> {
-        self.ids
-            .iter()
-            .filter_map(|id| models.iter().find(|model| &model.id == id))
-            .collect()
+        let index = ModelIndex::new(models);
+        self.ids.iter().filter_map(|id| index.get(id)).collect()
+    }
+}
+
+/// A models list, indexed by id.
+///
+/// Built once and then queried, because the picker asks two questions about
+/// the same list — "which model is this favourite?" and "is this model a
+/// favourite?" — and answering either with a linear scan of the other side is
+/// O(favourites × models) string comparisons. The map answers both in one
+/// step, so a render costs O(models + favourites).
+#[derive(Debug)]
+struct ModelIndex<'a> {
+    by_id: HashMap<&'a ModelId, &'a ModelEntry>,
+}
+
+impl<'a> ModelIndex<'a> {
+    /// Index a models list by id.
+    ///
+    /// The **first** model with an id wins, as `models.find(…)` did: the
+    /// Python resolves a favourite to the first model carrying that id, and a
+    /// map built by insertion would keep the last one instead.
+    fn new(models: &'a [ModelEntry]) -> Self {
+        let mut by_id = HashMap::with_capacity(models.len());
+        for model in models {
+            by_id.entry(&model.id).or_insert(model);
+        }
+        Self { by_id }
+    }
+
+    /// The model with this id, if the list offers it.
+    fn get(&self, id: &ModelId) -> Option<&'a ModelEntry> {
+        self.by_id.get(id).copied()
     }
 }
 
@@ -313,21 +370,29 @@ pub fn ModelPicker(
     /// The models the user has favourited.
     favourites: Favourites,
 ) -> impl IntoView {
-    // The favourite rows are resolved against the list first, and copied out,
+    // The models are indexed once, and everything that asks about a model
+    // asks the index. Resolving each favourite with a linear scan of the
+    // list would be O(favourites × models) string comparisons per render,
+    // and the models list is exactly where the list is long.
+    let index = ModelIndex::new(&models);
+
+    // The favourite rows are resolved against the index first, and copied out,
     // so that the list itself can be consumed by the row loop below.
     //
     // A favourite for a model that is no longer offered is dropped here, which
     // is what the Python does — and it is why the count below counts only
     // favourites that can actually be shown.
-    let favourite_rows: Vec<(String, String)> = favourites
-        .models(&models)
-        .into_iter()
+    let favourite_ids = favourites.into_ids();
+    let favourite_rows: Vec<(String, String)> = favourite_ids
+        .iter()
+        .filter_map(|id| index.get(id))
         .map(|model| (model.id().as_str().to_owned(), model.display().to_owned()))
         .collect();
 
-    // The set is then taken apart: the rows below only need to know *which*
-    // models are favourites.
-    let favourite_ids = favourites.into_ids();
+    // The ids are needed as a *set* as well: the row loop below asks, for each
+    // model, whether it is a favourite, and scanning the favourites per model
+    // is the same quadratic problem the index above solves for the other half.
+    let favourite_set: HashSet<&ModelId> = favourite_ids.iter().collect();
 
     view! {
         <section
@@ -385,7 +450,7 @@ pub fn ModelPicker(
                         let display = model.display().to_owned();
                         // The Python's dot carries the state twice: `active` for
                         // the eye, and `aria-pressed` for the screen reader.
-                        let (label, pressed) = if favourite_ids.contains(model.id()) {
+                        let (label, pressed) = if favourite_set.contains(model.id()) {
                             ("Remove from favorites", "true")
                         } else {
                             ("Add to favorites", "false")
@@ -421,12 +486,9 @@ pub fn ModelPicker(
 
 #[cfg(test)]
 mod tests {
-    use {
-        super::{
-            FAVOURITES_STORAGE_KEY, Favourites, ModelEntry, ModelId, favourites_from_json,
-            favourites_to_json,
-        },
-        include_str,
+    use super::{
+        FAVOURITES_STORAGE_KEY, Favourites, ModelEntry, ModelId, favourites_from_json,
+        favourites_to_json,
     };
 
     fn model(id: &str) -> ModelEntry {
@@ -441,6 +503,10 @@ mod tests {
     /// footprint is bounded like every other one (`AGENTS.md` §11). It is a
     /// `Vec` of ids — three words on 64-bit — and the ids themselves are
     /// heap-allocated, so the set does not grow with the number of favourites.
+    ///
+    /// The ids and the display names are `Box<str>` (`AGENTS.md` §12.1, rule
+    /// 1), which is what keeps a row at 32 bytes: as `String` each of them
+    /// would carry a capacity field that means nothing once the row is stored.
     #[test]
     fn the_favourites_set_has_a_bounded_footprint() {
         assert!(
@@ -449,7 +515,12 @@ mod tests {
             size_of::<Favourites>()
         );
         assert!(
-            size_of::<ModelEntry>() <= 64,
+            size_of::<ModelId>() <= 16,
+            "ModelId grew to {} bytes",
+            size_of::<ModelId>()
+        );
+        assert!(
+            size_of::<ModelEntry>() <= 32,
             "ModelEntry grew to {} bytes",
             size_of::<ModelEntry>()
         );
@@ -460,41 +531,17 @@ mod tests {
     /// A rename is invisible: the picker and the models list would each keep
     /// their own favourites, the user's would be gone from one of them, and
     /// nothing would report an error. So the literal is pinned here.
+    ///
+    /// That this is the *only* definition is asserted by the crate-wide scan
+    /// in `crates/ui/tests/model_picker.rs`, which reads every file under
+    /// `src/` rather than a hand-written list of them: it has to cover the
+    /// files that do not exist yet — the models list, for one — and a
+    /// `#[cfg(test)]` module cannot reach the disk for them. What that scan
+    /// asserts is that the literal appears in the code of exactly one file in
+    /// the crate, and exactly once in it.
     #[test]
     fn the_favourites_key_is_the_one_the_python_uses() {
         assert_eq!(FAVOURITES_STORAGE_KEY, "odysseus-model-favorites");
-    }
-
-    /// The whole point of the constant: **one** definition.
-    ///
-    /// The literal may appear in the definition and in the test above, which
-    /// pins it. It may appear nowhere else — not in the picker, not in the
-    /// models list, not in a doc comment that would become a second copy to
-    /// keep in step.
-    #[test]
-    fn the_key_is_defined_exactly_once_in_the_crate() {
-        const LITERAL: &str = "odysseus-model-favorites";
-        let sources = [
-            ("models.rs", include_str!("models.rs")),
-            ("app.rs", include_str!("app.rs")),
-            ("lib.rs", include_str!("lib.rs")),
-            ("theme.rs", include_str!("theme.rs")),
-            ("hydrate.rs", include_str!("hydrate.rs")),
-        ];
-
-        for (name, source) in sources {
-            // The test module pins the literal, so only the code above it is
-            // scanned for the definition.
-            let code = source
-                .split_once("#[cfg(test)]")
-                .map_or(source, |(code, _tests)| code);
-            let occurrences = code.matches(LITERAL).count();
-            let expected = usize::from(name == "models.rs");
-            assert_eq!(
-                occurrences, expected,
-                "{name} must hold the key literal {expected} time(s), found {occurrences}"
-            );
-        }
     }
 
     /// The set arithmetic is the part that has to be right, and it is checked
@@ -574,6 +621,59 @@ mod tests {
         // The set itself still holds it — it is the *list* that dropped it, so
         // the favourite comes back if the model is offered again.
         assert!(favourites.contains(&id("retired-model")));
+    }
+
+    /// A favourite resolves to the **first** model carrying that id.
+    ///
+    /// The Python resolves it with `models.find(m => m.mid === fid)`, which is
+    /// the first match; the same model id can be offered by two endpoints, and
+    /// the two views then disagree about which one a favourite row shows. The
+    /// index has to agree with the Python, which means keeping the first
+    /// entry rather than the last.
+    #[test]
+    fn a_favourite_resolves_to_the_first_model_with_that_id() {
+        let models = [
+            ModelEntry::new("gpt-4o", "first/gpt-4o"),
+            ModelEntry::new("gpt-4o", "second/gpt-4o"),
+        ];
+        let favourites = Favourites::from_ids([id("gpt-4o")]);
+
+        let resolved = favourites.models(&models);
+        assert_eq!(resolved.len(), 1, "the favourite resolves once");
+        assert_eq!(
+            resolved[0].display(),
+            "first/gpt-4o",
+            "the first model with the id wins, as the Python's `find` does"
+        );
+    }
+
+    /// The resolution holds at the scale the models list will reach.
+    ///
+    /// 500 models and 50 favourites is the case the lookup map exists for:
+    /// resolving each favourite with a linear scan of the list is 25,000
+    /// string comparisons per render, against 550 for a map. The assertions
+    /// are that *every* favourite resolves, in favourited order, and that a
+    /// favourite for a model that is not offered is still dropped — the two
+    /// things a broken map would break.
+    #[test]
+    fn the_favourites_resolve_at_the_scale_of_a_real_models_list() {
+        let models: Vec<ModelEntry> = (0..500)
+            .map(|n| ModelEntry::new(format!("model-{n}"), format!("Provider/model-{n}")))
+            .collect();
+        let favourites = Favourites::from_ids(
+            (0..50)
+                .map(|n| ModelId::from(format!("model-{n}")))
+                .chain([ModelId::from("retired-model")]),
+        );
+
+        let resolved = favourites.models(&models);
+        assert_eq!(
+            resolved.len(),
+            50,
+            "every offered favourite resolves, and the retired one does not"
+        );
+        assert_eq!(resolved[0].id().as_str(), "model-0");
+        assert_eq!(resolved[49].id().as_str(), "model-49");
     }
 
     /// The stored format is the Python's: a JSON array of model ids.

@@ -60,7 +60,9 @@ impl BypassConfig {
     pub fn from_env(is_configured: bool) -> Self {
         Self {
             auth_disabled: auth_disabled_from(std::env::var("AUTH_ENABLED").ok().as_deref()),
-            localhost_bypass: flag_is_true("LOCALHOST_BYPASS"),
+            localhost_bypass: localhost_bypass_from(
+                std::env::var("LOCALHOST_BYPASS").ok().as_deref(),
+            ),
             is_configured,
         }
     }
@@ -82,11 +84,22 @@ pub fn auth_disabled_from(value: Option<&str>) -> bool {
 
 /// Whether a boolean environment switch is set to the literal `true`.
 ///
-/// Anything else — unset, `1`, `yes`, `false` — is false. The Python's
-/// `LOCALHOST_BYPASS` is read the same way, and the default must be *off*:
-/// this switch skips authentication for loopback callers.
-fn flag_is_true(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|v| v.trim().eq_ignore_ascii_case("true"))
+/// Anything else — unset, `1`, `yes`, `false` — is false.
+///
+/// **Not trimmed**, and that is the point. The Python reads the switch as
+/// `os.getenv("LOCALHOST_BYPASS", "false").lower() == "true"`
+/// (`auth_helpers.py:153`, `app.py:259`) — no `.strip()`, unlike `AUTH_ENABLED`,
+/// whose Python read *does* strip (`owner_identity.py:19`). Trimming here would
+/// read `" true "` as `true` where the reference implementation reads it as
+/// `false`, and the divergence is in the dangerous direction: this switch skips
+/// authentication for loopback callers.
+///
+/// Split out from [`BypassConfig::from_env`] so the decision is a pure function
+/// of its input and can be tested without mutating the process environment —
+/// which is what keeps these tests independent of each other's execution order.
+#[must_use]
+pub fn localhost_bypass_from(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.eq_ignore_ascii_case("true"))
 }
 
 /// Who the request is, as decided by the auth gate.
@@ -235,7 +248,7 @@ impl AuthContext {
         Err(AppError::Unauthenticated)
     }
 
-    /// Require `scope` when the request is authenticated by an API token.
+    /// Require a scope when the request is authenticated by an API token.
     ///
     /// Browser sessions pass through untouched.
     ///
@@ -244,10 +257,33 @@ impl AuthContext {
     /// [`AppError::Forbidden`] when the token lacks `scope`, or when it has no
     /// owner to attribute the action to.
     pub fn require_api_token_scope(&self, scope: &Scope) -> Result<&str, AppError> {
+        self.require_api_token_scope_named(scope.as_str())
+    }
+
+    /// Require a scope, named rather than typed.
+    ///
+    /// The store's [`Scope`] has no infallible constructor — it can only be built
+    /// by parsing a name — so a route that needs a scope would otherwise have to
+    /// unwrap a parse that cannot fail. Naming the scope keeps the route free of
+    /// a panic path and of a duplicated list of scope names.
+    ///
+    /// The semantics are exactly [`Self::require_api_token_scope`]: browser
+    /// sessions pass through, a token must carry the scope, and a token with no
+    /// owner is refused rather than attributed to nobody.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::Forbidden`] when the token lacks `scope`, or when it has no
+    /// owner to attribute the action to.
+    pub fn require_api_token_scope_named(&self, scope: &str) -> Result<&str, AppError> {
         if !self.is_api_token() {
             return Ok(self.current_user().unwrap_or(""));
         }
-        if !self.api_token_scopes.contains(scope) {
+        if !self
+            .api_token_scopes
+            .iter()
+            .any(|granted| granted.as_str() == scope)
+        {
             return Err(AppError::Forbidden(format!(
                 "API token missing required scope: {scope}"
             )));
@@ -255,6 +291,37 @@ impl AuthContext {
         self.api_token_owner
             .as_deref()
             .ok_or_else(|| AppError::Forbidden(String::from("API token has no owner")))
+    }
+
+    /// The account an administrator gate would act on.
+    ///
+    /// A delegated credential is refused **before** the owner is consulted, so
+    /// handing a token to a third party never hands them the shell
+    /// (`AGENTS.md` §7). The user is then resolved through the documented
+    /// bypasses, exactly as [`Self::require_user`] does.
+    ///
+    /// The administrator flag itself is *not* consulted here: reading it means
+    /// reading `auth.json`, which is blocking file IO, and the caller decides how
+    /// to do that. [`crate::AppState::require_admin`] does it on the blocking
+    /// pool; [`Self::require_admin`] does it inline, for a caller that is
+    /// already off the runtime.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::Forbidden`] for a bearer token — including one whose owner
+    /// is an administrator — and [`AppError::Unauthenticated`] when no
+    /// documented bypass applies.
+    pub fn admin_candidate(
+        &self,
+        bypass: BypassConfig,
+        is_loopback: bool,
+    ) -> Result<&str, AppError> {
+        if self.is_delegated() {
+            return Err(AppError::Forbidden(String::from(
+                "API tokens may not act with administrator authority",
+            )));
+        }
+        self.require_user(bypass, is_loopback)
     }
 
     /// Require `privilege` for the resolved user.
@@ -319,6 +386,12 @@ impl AuthContext {
     /// handing a token to a third party never hands them the shell
     /// (`AGENTS.md` §7).
     ///
+    /// **Blocking.** `AuthStore::is_admin` reads and parses `auth.json`, and
+    /// `AuthStore` has no cache, so this is a fresh read per call. A request
+    /// handler must not call it on the async runtime — use
+    /// [`crate::AppState::require_admin`], which does the same lookup on the
+    /// blocking pool.
+    ///
     /// # Errors
     ///
     /// [`AppError::Forbidden`] for a non-admin, including any bearer token.
@@ -328,12 +401,7 @@ impl AuthContext {
         bypass: BypassConfig,
         is_loopback: bool,
     ) -> Result<&str, AppError> {
-        if self.is_delegated() {
-            return Err(AppError::Forbidden(String::from(
-                "API tokens may not act with administrator authority",
-            )));
-        }
-        let user = self.require_user(bypass, is_loopback)?;
+        let user = self.admin_candidate(bypass, is_loopback)?;
         if user.is_empty() {
             return Ok(user);
         }
@@ -385,6 +453,32 @@ mod tests {
         assert!(
             auth_disabled_from(Some("  false  ")),
             "the Python trims before comparing"
+        );
+    }
+
+    /// `LOCALHOST_BYPASS` is read **without** trimming, unlike `AUTH_ENABLED`.
+    ///
+    /// The Python is `os.getenv("LOCALHOST_BYPASS", "false").lower() == "true"`
+    /// (`auth_helpers.py:153`) — no `.strip()`, where the `AUTH_ENABLED` read
+    /// does strip (`owner_identity.py:19`). A trim here would enable the
+    /// loopback authentication bypass in a case the reference implementation
+    /// would not, which is the dangerous direction for this particular switch.
+    #[test]
+    fn the_localhost_bypass_is_not_trimmed() {
+        assert!(!localhost_bypass_from(None), "unset must mean off");
+        assert!(localhost_bypass_from(Some("true")));
+        assert!(localhost_bypass_from(Some("TRUE")));
+        assert!(localhost_bypass_from(Some("True")));
+        assert!(!localhost_bypass_from(Some("false")));
+        assert!(!localhost_bypass_from(Some("1")));
+        assert!(!localhost_bypass_from(Some("yes")));
+        assert!(
+            !localhost_bypass_from(Some(" true ")),
+            "the Python does not trim LOCALHOST_BYPASS, so a padded value is not 'true'"
+        );
+        assert!(
+            !localhost_bypass_from(Some("\ttrue\n")),
+            "nor is a value with other whitespace"
         );
     }
 
@@ -503,6 +597,50 @@ mod tests {
     }
 
     #[test]
+    fn a_named_scope_gate_agrees_with_the_typed_one() {
+        // The named form exists so a route need not build a `Scope`; it must not
+        // be a second, laxer implementation of the same rule.
+        let ctx = AuthContext::bearer("tid", "alice", Box::new([scope("chat")]));
+        assert_eq!(
+            ctx.require_api_token_scope_named("chat")
+                .expect("chat scope"),
+            "alice"
+        );
+        let err = ctx
+            .require_api_token_scope_named("memory:write")
+            .expect_err("a token without the scope must be refused");
+        assert!(matches!(err, AppError::Forbidden(_)), "{err:?}");
+
+        // A browser session passes through untouched, exactly as the typed gate.
+        let session = AuthContext::cookie_session("alice");
+        assert_eq!(
+            session
+                .require_api_token_scope_named("chat")
+                .expect("session"),
+            "alice"
+        );
+    }
+
+    #[test]
+    fn the_admin_candidate_refuses_a_delegated_credential_before_the_owner() {
+        // The owner here *is* an administrator, and the candidate is still
+        // refused: the refusal happens before the owner is consulted, which is
+        // the whole point of the ordering.
+        let ctx = AuthContext::bearer("tid", "alice", Box::new([scope("chat")]));
+        let err = ctx
+            .admin_candidate(STRICT, false)
+            .expect_err("a delegated credential must never reach the admin gate");
+        assert!(matches!(err, AppError::Forbidden(_)), "{err:?}");
+
+        // A cookie session names its user.
+        let session = AuthContext::cookie_session("alice");
+        assert_eq!(
+            session.admin_candidate(STRICT, false).expect("admin"),
+            "alice"
+        );
+    }
+
+    #[test]
     fn a_scope_gate_refuses_a_token_that_has_no_owner() {
         let mut ctx = AuthContext::bearer("tid", "alice", Box::new([scope("chat")]));
         ctx.api_token_owner = None;
@@ -540,9 +678,11 @@ mod tests {
 
     #[test]
     fn a_delegated_credential_is_refused_by_the_admin_gate() {
+        // The `TempDir` is kept, not detached: `keep()` would leave an
+        // `auth.json` and a `sessions.json` in `/tmp` for every test run,
+        // forever.
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.keep();
-        let auth = AuthStore::new(&path);
+        let auth = AuthStore::new(dir.path());
         auth.prepare().expect("prepare");
         auth.create_user("alice", "correct horse", true)
             .expect("create admin");

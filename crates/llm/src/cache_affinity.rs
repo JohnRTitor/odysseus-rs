@@ -15,7 +15,26 @@
 //! strict cloud provider rejects unknown top-level request fields: `api.openai.com`
 //! answers HTTP 400, and Mistral answers HTTP 422 `extra_forbidden` (issue #3793).
 //!
-//! # Why the decision is injected
+//! # The two gates
+//!
+//! The Python's `_is_self_hosted_openai_compatible` (`src/llm_core.py:1004`)
+//! asks two questions, **in this order**:
+//!
+//! 1. **Is the endpoint on the OpenAI-compatible path at all?** The provider
+//!    detection must fall through to the OpenAI default, and the host must not
+//!    be `openai.com`. A host that belongs to a known cloud provider — the
+//!    ones the Python's `_detect_provider` names — is not, whatever its
+//!    configured kind says.
+//! 2. **Only then, is the endpoint local?** The endpoint's configured kind
+//!    answers it: `local` is self-hosted, `api`/`proxy` is not, and `auto`
+//!    resolves the host.
+//!
+//! The order is the whole point. A Cerebras endpoint misconfigured as `local`
+//! still gets no llama.cpp extras (issue #4640): the extras are an HTTP 422
+//! `extra_forbidden` on every strict cloud API, and a misconfigured kind must
+//! not be able to talk the gate into sending them.
+//!
+//! # Why the kind is injected
 //!
 //! The Python helper asks the database whether the endpoint's configured kind
 //! is `local`. That is a query, and this crate may not touch a database
@@ -39,16 +58,40 @@ use std::net::IpAddr;
 
 use serde_json::Value;
 
+/// The provider domains the Python's `_detect_provider` names explicitly.
+///
+/// Every one of them is a cloud API that rejects the llama.cpp extras, and
+/// the Python's gate excludes them before the endpoint's kind is consulted.
+/// The list is the `_detect_provider` branches minus the three that need more
+/// than a hostname — Ollama's native API, the `ChatGPT` Subscription base and
+/// the Copilot base — which have their own predicates below.
+const KNOWN_PROVIDER_DOMAINS: &[&str] = &[
+    "anthropic.com",
+    "openrouter.ai",
+    "groq.com",
+    "nvidia.com",
+    "moonshot.ai",
+    "moonshot.cn",
+    "cerebras.ai",
+    "mistral.ai",
+];
+
 /// Whether an endpoint is a self-hosted OpenAI-compatible server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelfHosted {
     /// Resolve from the URL: a local host is self-hosted, every other host is not.
+    ///
+    /// The provider gate still applies: an endpoint on a known cloud provider
+    /// is never self-hosted, however local its host looks.
     Auto,
     /// The endpoint's configured kind is `local`, so it is self-hosted.
     ///
     /// This is the escape hatch for a self-hosted llama.cpp reached through a
     /// tunnel or a public hostname: the caller knows the endpoint is local even
     /// though the URL does not look like it.
+    ///
+    /// It does not override the provider gate. A cloud provider's host is
+    /// never self-hosted, however its kind is configured (issue #4640).
     Local,
     /// The endpoint is a cloud API and never wants the extras.
     Cloud,
@@ -66,9 +109,11 @@ pub enum SelfHosted {
 /// * the payload does not already carry the fields — `setdefault` semantics, so
 ///   a caller that set them explicitly keeps its own values.
 ///
-/// The caller owns the provider classification. This function is for endpoints
-/// that speak the OpenAI-compatible schema; the Python's equivalent is reached
-/// only from that branch, behind its `_detect_provider(url) != "openai"` gate.
+/// "Self-hosted" is the Python's two-gate answer: the endpoint must be on the
+/// OpenAI-compatible path — the provider detection must fall through to the
+/// OpenAI default, and the host must not be `openai.com` — and only then is
+/// the endpoint's kind consulted. A Cerebras endpoint configured as `local`
+/// therefore gets no extras, which is the behaviour issue #4640 is about.
 ///
 /// Returns whether the payload now carries the affinity fields, which is what
 /// the caller wants to log or assert on.
@@ -105,15 +150,112 @@ pub fn apply_local_cache_affinity(
 
 /// Whether `url` names a self-hosted endpoint under `self_hosted`.
 ///
-/// [`SelfHosted::Local`] and [`SelfHosted::Cloud`] are the caller's answer and
-/// are taken as given. [`SelfHosted::Auto`] resolves the host and asks
-/// [`is_local_host`].
+/// Ports `_is_self_hosted_openai_compatible` (`src/llm_core.py:1004`).
+///
+/// The Python's gate runs the provider check *before* the endpoint's kind is
+/// consulted, and so does this one: a known cloud provider is never
+/// self-hosted, whatever kind the caller injected.
 fn is_self_hosted(url: &str, self_hosted: SelfHosted) -> bool {
+    // A URL whose authority cannot be read safely is not self-hosted: the
+    // request would go somewhere this function cannot reason about.
+    let Some(parts) = UrlParts::parse(url) else {
+        return false;
+    };
+
+    if !is_openai_compatible_endpoint(&parts) {
+        return false;
+    }
+
     match self_hosted {
         SelfHosted::Local => true,
         SelfHosted::Cloud => false,
-        SelfHosted::Auto => url_host(url).is_some_and(|host| is_local_host(&host)),
+        SelfHosted::Auto => is_local_host(&parts.host),
     }
+}
+
+/// Whether the endpoint is on the OpenAI-compatible path.
+///
+/// Ports the provider half of `_is_self_hosted_openai_compatible`
+/// (`src/llm_core.py:1021`): the endpoint must be one that `_detect_provider`
+/// (`src/llm_core.py:966`) leaves as the OpenAI-compatible default, and its
+/// host must not be `openai.com`.
+///
+/// `_detect_provider` names a dozen providers explicitly, and every one of
+/// them is excluded here, so the order of its branches does not matter.
+fn is_openai_compatible_endpoint(parts: &UrlParts<'_>) -> bool {
+    if host_matches(parts, "openai.com") {
+        return false;
+    }
+    if KNOWN_PROVIDER_DOMAINS
+        .iter()
+        .any(|domain| host_matches(parts, domain))
+    {
+        return false;
+    }
+    if is_native_ollama_endpoint(parts) {
+        return false;
+    }
+    if is_chatgpt_subscription_endpoint(parts) {
+        return false;
+    }
+    if is_copilot_endpoint(parts) {
+        return false;
+    }
+    true
+}
+
+/// Whether the host is `domain` or a subdomain of it.
+///
+/// Ports `_host_match` (`src/llm_core.py:775`). A host that merely ends with
+/// the domain's text is not a match: `notopenai.com` is not OpenAI.
+fn host_matches(parts: &UrlParts<'_>, domain: &str) -> bool {
+    let host = parts.host.as_str();
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+/// Whether the URL is a native Ollama API URL.
+///
+/// Ports `_is_ollama_native_url` (`src/llm_core.py:561`).
+///
+/// Ollama Cloud and a local Ollama on its native `/api` surface are Ollama
+/// endpoints, not OpenAI-compatible ones. A local Ollama's OpenAI-compatible
+/// `/v1` surface *is* OpenAI-compatible, and that is the surface the
+/// llama.cpp extras belong to.
+fn is_native_ollama_endpoint(parts: &UrlParts<'_>) -> bool {
+    if host_matches(parts, "ollama.com") {
+        return true;
+    }
+    // The OpenAI-compatible surface of a local Ollama is not the native one.
+    if parts.path.starts_with("/v1") {
+        return false;
+    }
+    let local_ollama_host = matches!(
+        parts.host.as_str(),
+        "localhost" | "127.0.0.1" | "0.0.0.0" | "::1"
+    ) || parts.port == Some(11434);
+    local_ollama_host
+        && (parts.path.is_empty() || parts.path == "/api" || parts.path.starts_with("/api/"))
+}
+
+/// Whether the URL is a `ChatGPT` Subscription (Codex) base URL.
+///
+/// Ports `is_chatgpt_subscription_base` (`src/chatgpt_subscription.py:64`).
+fn is_chatgpt_subscription_endpoint(parts: &UrlParts<'_>) -> bool {
+    parts.host == "chatgpt.com"
+        && (parts.path == "/backend-api/codex" || parts.path.starts_with("/backend-api/codex/"))
+}
+
+/// Whether the URL is a Copilot API base URL.
+///
+/// Ports `is_copilot_base` (`src/copilot.py:89`).
+fn is_copilot_endpoint(parts: &UrlParts<'_>) -> bool {
+    let host = parts.host.as_str();
+    host == "githubcopilot.com"
+        || host.ends_with(".githubcopilot.com")
+        || host.starts_with("copilot-api.")
 }
 
 /// Whether a host is loopback, LAN, or a Tailscale address.
@@ -130,7 +272,8 @@ fn is_self_hosted(url: &str, self_hosted: SelfHosted) -> bool {
 /// * `localhost` and `host.docker.internal` are local.
 /// * A `.local` name is local: that is an mDNS suffix, not a file extension.
 /// * A loopback, private, link-local or Tailscale (`100.64.0.0/10`) address is
-///   local.
+///   local. Link-local covers both families: `169.254.0.0/16` on IPv4 and
+///   `fe80::/10` on IPv6.
 /// * A dotless name is a container or service name, not a public domain, so it
 ///   is local too.
 ///
@@ -168,37 +311,92 @@ pub fn is_local_host(host: &str) -> bool {
 /// Returns `None` when the URL has no authority component. A URL without a
 /// scheme and without a leading `//` has no host, and a bare word like
 /// `localhost` must not be mistaken for one — the same rule the store crate's
-/// `UrlParts::parse` applies.
+/// URL parser applies.
+///
+/// A URL whose authority contains a backslash has no host here either. For the
+/// special schemes a WHATWG URL parser — the one `reqwest` and `hyper` use —
+/// reads a backslash as a path separator, so `https://evil.example\@127.0.0.1/v1`
+/// is `https://evil.example/@127.0.0.1/v1` there: the request would reach
+/// `evil.example` while a naive parser reads the host as `127.0.0.1`. Refusing
+/// to answer is the only answer that cannot be wrong.
 #[must_use]
 pub fn url_host(url: &str) -> Option<String> {
-    let url = url.trim();
-    let rest = match url.split_once("://") {
-        Some((_, rest)) => rest,
-        None => url.strip_prefix("//")?,
-    };
+    UrlParts::parse(url).map(|parts| parts.host)
+}
 
-    // The authority ends at the first '/', '?' or '#'.
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
+/// The pieces of a URL that the provider and locality checks need.
+#[derive(Debug)]
+struct UrlParts<'a> {
+    /// The host, lowercased and without its trailing dot.
+    host: String,
+    /// The port, if the URL named a valid one.
+    port: Option<u16>,
+    /// The path, without the query or the fragment and without trailing
+    /// slashes.
+    path: &'a str,
+}
 
-    // Strip the userinfo: everything up to the last '@' in the authority.
-    let host_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, after)| after);
+impl<'a> UrlParts<'a> {
+    /// Reads the host, port and path of `url`.
+    ///
+    /// Returns `None` when the URL has no authority component, when its
+    /// authority contains a backslash (see [`url_host`]), and when its
+    /// authority is a malformed IPv6 literal.
+    fn parse(url: &'a str) -> Option<Self> {
+        let url = url.trim();
+        let rest = match url.split_once("://") {
+            Some((_, rest)) => rest,
+            None => url.strip_prefix("//")?,
+        };
 
-    // IPv6 literals are bracketed: `[::1]:11434`.
-    let host = if let Some(inner) = host_port.strip_prefix('[') {
-        inner
-            .split_once(']')
-            .map_or(host_port, |(inside, _)| inside)
-    } else {
-        host_port
-            .split_once(':')
-            .map_or(host_port, |(host, _)| host)
-    };
+        // The authority ends at the first '/', '?' or '#'.
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
 
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    if host.is_empty() { None } else { Some(host) }
+        // A backslash in the authority is a path separator to a WHATWG URL
+        // parser, so the host this parser would read is not the host the
+        // request would reach. Fail closed rather than guess.
+        if authority.contains('\\') {
+            return None;
+        }
+
+        // Strip the userinfo: everything up to the last '@' in the authority.
+        let host_port = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, after)| after);
+
+        // IPv6 literals are bracketed: `[::1]:11434`.
+        let (host, port) = if let Some(inner) = host_port.strip_prefix('[') {
+            let (inside, after) = inner.split_once(']')?;
+            (inside, port_of(after))
+        } else {
+            match host_port.split_once(':') {
+                Some((host, after)) => (host, port_of(after)),
+                None => (host_port, None),
+            }
+        };
+
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() {
+            return None;
+        }
+
+        // The path is what follows the authority, without the query or the
+        // fragment and without its trailing slashes — the Python reads the
+        // same shape from `urlparse(...).path.rstrip("/")`.
+        let path = rest[authority_end..]
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('/');
+
+        Some(Self { host, port, path })
+    }
+}
+
+/// The port in `after`, if `after` names a valid one.
+fn port_of(after: &str) -> Option<u16> {
+    after.strip_prefix(':').and_then(|port| port.parse().ok())
 }
 
 /// Whether an address is loopback, private, link-local, or in the Tailscale CGNAT
@@ -208,7 +406,13 @@ fn is_private_or_local(ip: IpAddr) -> bool {
         IpAddr::V4(v4) => {
             v4.is_loopback() || v4.is_private() || v4.is_link_local() || in_tailscale_v4(v4)
         }
-        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+        // `fe80::/10` is link-local, exactly as `169.254.0.0/16` is on IPv4.
+        // The IPv4 arm has always covered it, and a predicate that treats the
+        // two families differently is not the predicate the doc comment
+        // describes.
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.is_unicast_link_local() || (v6.segments()[0] & 0xfe00) == 0xfc00
+        }
     }
 }
 

@@ -458,14 +458,19 @@ pub fn anthropic_rejects_temperature(model: &str) -> bool {
 /// default temperature of 1 and answer HTTP 400 ("Only the default (1) value is
 /// supported") for anything else, including `0.0`. `gpt-4.5` is intentionally
 /// absent: it is not a reasoning model and takes a temperature normally.
+///
+/// `kimi-for-coding` is the fifth entry of the Python's
+/// `_FIXED_TEMPERATURE_MODELS` (`src/llm_core.py:1368`) and is listed there
+/// for the same reason: the Kimi Code model fixes the temperature, and
+/// `tests/test_llm_core_temperature_reasoning.py` pins that its payload omits
+/// the field. It is a coding model rather than a reasoning one, which is why
+/// it is not in the OpenAI family above.
 #[must_use]
 pub fn restricts_temperature(model: &str) -> bool {
     const FIXED_TEMPERATURE_MODELS: &[&str] = &["o1", "o3", "o4", "gpt-5", "kimi-for-coding"];
 
     let model = model.to_lowercase();
-    FIXED_TEMPERATURE_MODELS
-        .iter()
-        .any(|prefix| model.starts_with(prefix) || model.contains(&format!("/{prefix}")))
+    matches_model_prefix(&model, FIXED_TEMPERATURE_MODELS)
 }
 
 /// Whether a model needs `max_completion_tokens` instead of `max_tokens`.
@@ -478,9 +483,24 @@ pub fn uses_max_completion_tokens(model: &str) -> bool {
     const MAX_COMPLETION_TOKENS_MODELS: &[&str] = &["o1", "o3", "o4", "gpt-4.5", "gpt-5"];
 
     let model = model.to_lowercase();
-    MAX_COMPLETION_TOKENS_MODELS
-        .iter()
-        .any(|prefix| model.starts_with(prefix) || model.contains(&format!("/{prefix}")))
+    matches_model_prefix(&model, MAX_COMPLETION_TOKENS_MODELS)
+}
+
+/// Whether any `/`-separated segment of `model` starts with one of `prefixes`.
+///
+/// Ports the `m.startswith(p) or f"/{p}" in m` clause of the Python's
+/// `_restricts_temperature` and `_uses_max_completion_tokens`
+/// (`src/llm_core.py:1354`).
+///
+/// The Python's substring test and this one agree: `f"/{p}" in m` holds
+/// exactly when some segment after the first starts with `p`, because a
+/// prefix never contains a `/`. Comparing segments keeps the gate free of
+/// allocations — the `format!` the substring form needs is one heap
+/// allocation per prefix per request (`AGENTS.md` §12).
+fn matches_model_prefix(model: &str, prefixes: &[&str]) -> bool {
+    model
+        .split('/')
+        .any(|segment| prefixes.iter().any(|prefix| segment.starts_with(prefix)))
 }
 
 /// Whether a request must leave the temperature to the provider's default.
@@ -861,7 +881,12 @@ fn ollama_normalize_content(
 ///
 /// `gpt-oss` models have built-in tools named `python`, `bash` and `browser`;
 /// a caller-supplied tool with one of those names would shadow the built-in, so
-/// it is renamed on the way out and mapped back when the response is parsed.
+/// it is renamed on the way out.
+///
+/// The rename is one-way here. The Python maps the name back when it parses
+/// the response (`_unalias_harmony_tool_name`, `src/llm_core.py:1222`), but
+/// this crate has no response parser: the alias is what the model's tool call
+/// carries, and recognising it is the caller's job.
 fn alias_harmony_tools(tools: &[Value], model: &str) -> Vec<Value> {
     if !model.to_lowercase().contains("gpt-oss") {
         return tools.to_vec();

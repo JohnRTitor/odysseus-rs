@@ -22,7 +22,7 @@
 //! splitting the implementation is the point: T0306's warning was about two copies of
 //! one rule, not about one function serving two callers.
 
-use crate::oauth_device_flow::DeviceFlowProvider;
+use crate::{oauth_device_flow::DeviceFlowProvider, oauth_secret::OAuthSecret};
 
 /// The GitHub OAuth client id used for the device flow.
 ///
@@ -323,7 +323,12 @@ pub fn access_token_request_body(device_code: &str) -> serde_json::Value {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceCodeResponse {
     /// The secret. Never sent to a browser.
-    pub device_code: String,
+    ///
+    /// An [`OAuthSecret`] rather than a `String`: this is a bearer credential for
+    /// the user's provider account, and a `Debug`-derived struct holding a bare
+    /// `String` prints it in full the moment anything logs the response. The
+    /// wrapper makes the redaction structural instead of a matter of discipline.
+    pub device_code: OAuthSecret,
     /// The short code the user types.
     pub user_code: Option<String>,
     /// Where the user enters it.
@@ -368,7 +373,7 @@ pub fn parse_device_code_response(
             .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
     };
     Ok(DeviceCodeResponse {
-        device_code: device_code.to_owned(),
+        device_code: OAuthSecret::new(device_code),
         user_code: text("user_code"),
         verification_uri: text("verification_uri"),
         verification_uri_complete: text("verification_uri_complete"),
@@ -390,7 +395,7 @@ pub fn parse_access_token_response(body: &serde_json::Value) -> AccessTokenPoll 
         .filter(|t| !t.is_empty())
     {
         return AccessTokenPoll::Authorized {
-            token: token.to_owned(),
+            token: OAuthSecret::new(token),
             scope: body
                 .get("scope")
                 .and_then(serde_json::Value::as_str)
@@ -428,7 +433,10 @@ pub enum AccessTokenPoll {
     /// The user authorised.
     Authorized {
         /// The long-lived Copilot token, sent directly as a bearer.
-        token: String,
+        ///
+        /// An [`OAuthSecret`], so a `Debug` of the poll outcome cannot print the
+        /// token the whole store exists to protect.
+        token: OAuthSecret,
         /// The granted scope.
         scope: Option<String>,
     },
@@ -520,8 +528,8 @@ mod tests {
         COPILOT_BASE, COPILOT_CLIENT_ID, COPILOT_INTEGRATION_ID, COPILOT_SCOPE, Deployment,
         Initiator, RequestFlags, access_token_request_body, access_token_url, copilot_headers,
         device_code_request_body, device_code_url, enterprise_base, is_copilot_base,
-        normalize_domain, oauth_post_headers, parse_device_code_response, parse_models,
-        request_flags,
+        normalize_domain, oauth_post_headers, parse_access_token_response,
+        parse_device_code_response, parse_models, request_flags,
     };
 
     #[test]
@@ -677,9 +685,37 @@ mod tests {
             "interval": 5
         }))
         .expect("valid");
-        assert_eq!(parsed.device_code, "SECRET");
+        assert_eq!(parsed.device_code.expose(), "SECRET");
         assert_eq!(parsed.user_code.as_deref(), Some("ABCD-1234"));
         assert_eq!(parsed.expires_in, Some(900));
+    }
+
+    /// The provider's credential is redacted structurally, not by discipline.
+    ///
+    /// Both types holding a provider credential derive `Debug`, so a bare
+    /// `String` field would print the token in full the moment anything logged
+    /// the parsed response. `OAuthSecret` prints `<redacted>` instead, which
+    /// makes the leak impossible rather than merely unlikely.
+    #[test]
+    fn the_provider_credentials_are_redacted_in_debug() {
+        let response = parse_device_code_response(&serde_json::json!({
+            "device_code": "DEVICE_CODE_SECRET",
+        }))
+        .expect("valid");
+        let rendered = format!("{response:?}");
+        assert!(
+            !rendered.contains("DEVICE_CODE_SECRET"),
+            "the device code must not be printable: {rendered}"
+        );
+
+        let poll = parse_access_token_response(&serde_json::json!({
+            "access_token": "ACCESS_TOKEN_SECRET",
+        }));
+        let rendered = format!("{poll:?}");
+        assert!(
+            !rendered.contains("ACCESS_TOKEN_SECRET"),
+            "the access token must not be printable: {rendered}"
+        );
     }
 
     #[test]

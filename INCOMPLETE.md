@@ -124,11 +124,16 @@ Phase 0's UI work is tracked as tasks rather than features, so it has no
 |---|---|---|---|---|
 | T0107 no-FOUC test | UNIMPLEMENTED | A browser | SSR is proven and the Tailwind pipeline is real: `cargo leptos build --frontend-only` exits 0 and emits `site/pkg/{odysseus-ui.css,.js,.wasm}`, and a test asserts the stylesheet is both referenced by the document **and** served (200, real Tailwind output) — a tag without a mount, or a mount without a tag, each leaves the page unstyled. What no test here can show is that the browser **executes** the pre-paint script before the first painted frame. | Headless-browser assertion on computed `getComputedStyle` at first paint |
 
-**The page is still visually bare, and that is honest.** `crates/ui` contains no
-Tailwind utility classes, so the compiled stylesheet is preflight plus the theme
-layer and nothing else. Tailwind being wired is a claim about the *pipeline*; it is
-not a claim that the UI is styled. The shell's components use semantic HTML and
-hand-written classes only.
+**The page is still visually bare, and that is honest.** `crates/ui` uses Tailwind
+utility classes now — the boot loader's overlay (T0105) and the model picker
+(T0312) — so the compiled stylesheet carries real utilities and not only preflight
+and the theme layer. But the crate has two components' worth of UI, so the page
+still looks like a shell. Tailwind being wired is a claim about the *pipeline*; it
+is not a claim that the product is styled. The shell's components use semantic
+HTML and utility classes only, with no `style=` attribute anywhere — a
+markup style attribute is refused by the tightened `style-src 'self'` (T0112), and
+CSP checks attributes in markup parsed via `innerHTML` too, so one slipping in
+would be dropped silently rather than fail.
 
 ### 2.5 cargo-leptos / Tailwind build facts
 

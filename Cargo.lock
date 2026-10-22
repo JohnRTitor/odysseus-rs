@@ -1978,6 +1978,7 @@ version = "0.1.0"
 name = "odysseus-llm"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "serde_json",
 ]
 

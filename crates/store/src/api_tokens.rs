@@ -529,11 +529,17 @@ impl std::fmt::Debug for RawApiToken {
 /// stripped. 32 mod 3 == 2, so the encoding is always exactly 43 characters.
 ///
 /// The encoding is the `base64` crate's `URL_SAFE_NO_PAD` engine: base64url over
-/// the alphabet `A-Za-z0-9-_`, unpadded. It is byte-identical to the hand-rolled
-/// encoder it replaced — the token body is **stored**, and a token is only ever
-/// recognised by the bcrypt hash over the whole `ody_…` string, so one changed
-/// character would invalidate every token already in the field. The known-answer
-/// test below pins that equivalence.
+/// the alphabet `A-Za-z0-9-_`, unpadded.
+///
+/// **The encoding is not a stored format.** The raw token is never persisted:
+/// `api_tokens` keeps a bcrypt hash of it and the first eight characters as a
+/// display prefix, and verification hashes the *presented* string against the
+/// stored hash. A token that was minted by an earlier encoder therefore keeps
+/// authenticating whichever encoder produced its body — changing the encoding
+/// does not invalidate the tokens already in the field, and there is nothing to
+/// migrate. What the encoding does have to be is the same shape the hash and the
+/// displayed prefix were taken over, and that is what the mint → store → verify
+/// round-trip tests below cover.
 ///
 /// # Errors
 ///
@@ -1648,22 +1654,23 @@ mod tests {
         );
     }
 
-    /// The encoder is byte-identical to the hand-rolled one it replaced.
+    /// The base64url encoding is pinned by known answers.
     ///
-    /// Token bodies are **stored**: a token minted before this crate took the
-    /// `base64` dependency is only ever recognised by the bcrypt hash over the
-    /// whole `ody_…` string, so a single changed character in the encoding would
-    /// invalidate every token already in the field — silently, as a 401 rather
-    /// than as an error.
+    /// The encoding is *not* a stored format: the raw token is never persisted —
+    /// `api_tokens` keeps a bcrypt hash and an eight-character display prefix —
+    /// and verification hashes the presented string against the stored hash. A
+    /// token minted by any encoder that produces the same characters keeps
+    /// authenticating, so these cases pin the *encoding* (the alphabet, the
+    /// padding, the tail lengths) rather than proving equivalence to an
+    /// implementation that no longer exists. They do agree with Python's
+    /// `base64.urlsafe_b64encode`, which is the behaviour the Python install
+    /// actually had.
     ///
-    /// The expected strings are therefore the *stored format*, not a fresh
-    /// opinion about it: they were produced by the hand-rolled encoder this
-    /// replaced, and agree with Python's `base64.urlsafe_b64encode`. The inputs
-    /// cover the lengths where padding differs (1, 2 and 3 bytes), the empty
-    /// input, the 32-byte length a real token body uses, and an all-`0xff`
+    /// The inputs cover the lengths where padding differs (1, 2 and 3 bytes), the
+    /// empty input, the 32-byte length a real token body uses, and an all-`0xff`
     /// input, which exercises every bit pattern at once.
     #[test]
-    fn the_base64url_encoder_is_byte_identical_to_the_one_it_replaced() {
+    fn the_base64url_encoding_is_pinned_by_known_answers() {
         let cases: [(&str, &[u8], &str); 13] = [
             ("empty", b"", ""),
             ("one zero byte", b"\x00", "AA"),
@@ -2408,10 +2415,21 @@ mod tests {
 
         let cache = Arc::new(PrefixCache::new());
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // Set by the reader once it has taken its FIRST observation.
+        //
+        // Without this the test is load-dependent: the writer's 200 rounds are
+        // microseconds of work, so on a busy machine the reader thread can still be
+        // waiting for a timeslice when the writer finishes and sets `stop`. The
+        // reader then observes nothing, `observations` is 0, and the test fails
+        // with "the reader never ran" — a flake that has nothing to do with the
+        // atomicity it is checking. It reproduced once under a full 933-test run
+        // and passed on every isolated run.
+        let observed = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let reader = {
             let cache = Arc::clone(&cache);
             let stop = Arc::clone(&stop);
+            let observed = Arc::clone(&observed);
             std::thread::spawn(move || {
                 let mut observations = 0usize;
                 while !stop.load(Ordering::SeqCst) {
@@ -2426,10 +2444,28 @@ mod tests {
                         assert_eq!(candidates, PER_PREFIX, "partial slice for {prefix}");
                     }
                     observations += 1;
+                    // Announce that a real observation happened, so the writer
+                    // below can wait for it before it starts swapping.
+                    observed.store(true, Ordering::SeqCst);
                 }
                 observations
             })
         };
+
+        // Wait for the reader to have observed at least once before the swapping
+        // starts, so `observations` is guaranteed to be non-zero however loaded
+        // the machine is.
+        //
+        // The wait is bounded: if the reader thread died before its first
+        // observation, spinning forever would turn a failure into a hang. On
+        // timeout the writer proceeds and the `observations > 0` assertion below
+        // reports the real problem.
+        for _ in 0..1_000_000 {
+            if observed.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::yield_now();
+        }
 
         // The Python assertion being ported: `assert len(_token_cache) == 0` fails
         // for any clear-then-refill implementation (`test_token_cache_atomic_swap.py:138`).

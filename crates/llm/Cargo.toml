@@ -13,3 +13,9 @@ workspace = true
 
 [dependencies]
 serde_json = { workspace = true }
+
+[dev-dependencies]
+# `AGENTS.md` §11 asks for a property test on a parser. The Anthropic version
+# gate is a hand-written parser for a Python regex, and the property compares
+# it against an independent transcription of that regex.
+proptest = { workspace = true }

@@ -1,6 +1,7 @@
 //! The llama.cpp slot-affinity fields must never reach a cloud provider.
 //!
-//! Ports Python's `tests/test_cache_affinity_local_only.py` (issue #3793).
+//! Ports Python's `tests/test_cache_affinity_local_only.py` (issue #3793) and
+//! `tests/test_cerebras_cache_affinity.py` (issue #4640).
 //!
 //! `_apply_local_cache_affinity` adds `session_id` + `cache_prompt` to outgoing
 //! payloads for KV-cache slot affinity (issue #2927). The old gate treated any
@@ -12,7 +13,9 @@
 //! `local`.
 //!
 //! The Python asks the database for the endpoint's kind; here the decision is
-//! injected, so the test needs no session and no schema.
+//! injected, so the test needs no session and no schema. The *provider* gate —
+//! the endpoint must be on the OpenAI-compatible path — is not injected: it
+//! lives in the function, exactly as it does in the Python.
 
 use serde_json::{Value, json};
 
@@ -109,6 +112,132 @@ fn a_public_host_with_an_explicit_local_kind_gets_the_affinity_fields() {
     assert_eq!(
         affinity_fields_for("https://my-llama.example.com/v1", SelfHosted::Local),
         json!({"session_id": "sess-123", "cache_prompt": true})
+    );
+}
+
+/// The provider gate runs *before* the endpoint's kind, so a misconfigured
+/// kind cannot talk the gate into sending the extras to a strict cloud API.
+///
+/// This is issue #4640: a Cerebras endpoint whose kind says `local` used to
+/// receive `session_id` + `cache_prompt`, and Cerebras answers HTTP 422
+/// `extra_forbidden` — the very failure the affinity hint exists to avoid.
+#[test]
+fn a_cerebras_endpoint_gets_no_affinity_fields_even_when_it_is_configured_as_local() {
+    assert_eq!(
+        affinity_fields_for("https://api.cerebras.ai/v1", SelfHosted::Local),
+        json!({})
+    );
+}
+
+#[test]
+fn the_openai_api_gets_no_affinity_fields_even_when_it_is_configured_as_local() {
+    assert_eq!(
+        affinity_fields_for("https://api.openai.com/v1", SelfHosted::Local),
+        json!({})
+    );
+}
+
+/// Every provider the Python's `_detect_provider` names explicitly is
+/// excluded before the endpoint's kind is consulted.
+#[test]
+fn a_known_cloud_provider_gets_no_affinity_fields_even_when_it_is_configured_as_local() {
+    for url in [
+        "https://api.anthropic.com/v1",
+        "https://openrouter.ai/api/v1",
+        "https://api.groq.com/openai/v1",
+        "https://integrate.api.nvidia.com/v1",
+        "https://api.moonshot.ai/v1",
+        "https://api.moonshot.cn/v1",
+        "https://ollama.com/v1",
+        "https://api.githubcopilot.com/v1",
+        "https://chatgpt.com/backend-api/codex/v1",
+    ] {
+        assert_eq!(
+            affinity_fields_for(url, SelfHosted::Local),
+            json!({}),
+            "{url}"
+        );
+    }
+}
+
+/// A look-alike host is not the provider it imitates: the Python matches on
+/// the hostname, so `anthropic.com.example` is an ordinary public domain.
+#[test]
+fn a_look_alike_host_is_not_a_known_provider() {
+    assert_eq!(
+        affinity_fields_for("https://anthropic.com.example/v1", SelfHosted::Auto),
+        json!({})
+    );
+    // The provider gate does not exclude it, so the kind decides — as in the
+    // Python, where the host is only ever compared, never substring-matched.
+    assert_eq!(
+        affinity_fields_for("https://anthropic.com.example/v1", SelfHosted::Local),
+        json!({"session_id": "sess-123", "cache_prompt": true})
+    );
+}
+
+/// Ollama's native `/api` surface is not the OpenAI-compatible one, and the
+/// llama.cpp extras mean nothing there. The `/v1` surface of the same server
+/// is the one the extras belong to.
+#[test]
+fn only_the_openai_compatible_surface_of_a_local_ollama_gets_the_affinity_fields() {
+    assert_eq!(
+        affinity_fields_for("http://localhost:11434/api/chat", SelfHosted::Auto),
+        json!({})
+    );
+    assert_eq!(
+        affinity_fields_for(
+            "http://localhost:11434/v1/chat/completions",
+            SelfHosted::Auto
+        ),
+        json!({"session_id": "sess-123", "cache_prompt": true})
+    );
+}
+
+/// The escape hatch still works for the case it exists for.
+#[test]
+fn a_loopback_openai_compatible_host_gets_the_affinity_fields_when_it_is_configured_as_local() {
+    for url in [
+        "http://127.0.0.1:8080/v1",
+        "http://localhost:8080/v1",
+        "http://[::1]:8080/v1",
+    ] {
+        assert_eq!(
+            affinity_fields_for(url, SelfHosted::Local),
+            json!({"session_id": "sess-123", "cache_prompt": true}),
+            "{url}"
+        );
+    }
+}
+
+/// A backslash in the authority is a path separator to a WHATWG URL parser —
+/// the one `reqwest` and `hyper` use — so the request would reach
+/// `evil.example` while a naive parser reads the host as `127.0.0.1`. The
+/// gate must not send a session id to a host it cannot name.
+#[test]
+fn a_url_with_a_backslash_in_the_authority_is_not_self_hosted() {
+    for url in [
+        "https://evil.example\\@127.0.0.1/v1",
+        "https://127.0.0.1\\@evil.example/v1",
+    ] {
+        assert_eq!(url_host(url), None, "{url}");
+        for self_hosted in [SelfHosted::Auto, SelfHosted::Local, SelfHosted::Cloud] {
+            assert_eq!(
+                affinity_fields_for(url, self_hosted),
+                json!({}),
+                "{url} with {self_hosted:?}"
+            );
+        }
+    }
+}
+
+/// A backslash outside the authority is a path character, and the host is
+/// still the host the request reaches.
+#[test]
+fn a_backslash_in_the_path_does_not_change_the_host() {
+    assert_eq!(
+        url_host("http://localhost:8080/v1\\api"),
+        Some("localhost".to_owned())
     );
 }
 
@@ -228,6 +357,7 @@ fn the_local_host_predicate_agrees_with_the_documented_rules() {
         "100.127.255.254",
         "::1",
         "fd00::1",
+        "fe80::1",
     ] {
         assert!(is_local_host(host), "{host} must be local");
     }
@@ -246,6 +376,20 @@ fn the_local_host_predicate_agrees_with_the_documented_rules() {
     ] {
         assert!(!is_local_host(host), "{host} must not be local");
     }
+}
+
+/// Link-local is link-local in both address families: `169.254.0.0/16` on
+/// IPv4 and `fe80::/10` on IPv6. The IPv4 arm has always covered it, and a
+/// predicate that treats the two families differently is not the predicate
+/// the doc comment describes.
+#[test]
+fn an_ipv6_link_local_address_is_local() {
+    assert!(is_local_host("fe80::1"), "fe80::1 is link-local");
+    assert!(is_local_host("fd00::1"), "fd00::1 is unique-local");
+    assert!(
+        !is_local_host("2001:db8::1"),
+        "2001:db8::1 is a documentation address, not a local one"
+    );
 }
 
 #[test]

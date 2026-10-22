@@ -18,7 +18,10 @@ use {
     tower_http::services::ServeDir,
 };
 
-use crate::middleware::{auth, compression_layer, cors_layer, security, slow_log, timeout};
+use crate::{
+    identity::{AuthContext, BypassConfig},
+    middleware::{auth, compression_layer, cors_layer, security, slow_log, timeout},
+};
 
 /// Everything a handler may need, constructed once at startup.
 ///
@@ -314,6 +317,52 @@ impl AppState {
         run_blocking("admin flag read", move || auth.is_admin(&name)).await
     }
 
+    /// The administrator gate, resolved off the async runtime.
+    ///
+    /// `AuthStore::is_admin` reads `auth.json` — a file read, a full JSON parse
+    /// and a document migration — and `AuthStore` has **no cache**, so calling
+    /// it inline is a fresh read and parse on every request. Doing that on a
+    /// Tokio worker thread is exactly the blocking-IO-on-the-runtime mistake
+    /// `AGENTS.md` §6 (D11) exists to prevent, so the lookup goes through
+    /// [`Self::is_admin`], which runs it on the blocking pool.
+    ///
+    /// The ordering is the security property: a delegated credential is refused
+    /// **before** the owner is consulted, so a bearer token never inherits its
+    /// owner's administrator authority (`AGENTS.md` §7). That ordering lives in
+    /// [`AuthContext::admin_candidate`], so both this gate and the synchronous
+    /// [`AuthContext::require_admin`] refuse a token identically.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::AppError::Forbidden`] when the caller is not an administrator —
+    /// including any bearer token, and including a failed lookup, because "we
+    /// could not determine what this user was granted" is not "they were
+    /// granted it" (`AGENTS.md` §5) — and [`crate::AppError::Unauthenticated`]
+    /// when there is no identity at all.
+    pub async fn require_admin(
+        &self,
+        context: &AuthContext,
+        bypass: BypassConfig,
+        is_loopback: bool,
+    ) -> Result<String, crate::AppError> {
+        let user = context.admin_candidate(bypass, is_loopback)?.to_owned();
+        if user.is_empty() {
+            return Ok(user);
+        }
+        match self.is_admin(&user).await {
+            Ok(true) => Ok(user),
+            Ok(false) => Err(crate::AppError::Forbidden(String::from(
+                "Not an administrator",
+            ))),
+            Err(error) => {
+                tracing::warn!(user = %user, error = %error, "admin lookup failed; denying");
+                Err(crate::AppError::Forbidden(String::from(
+                    "Not an administrator",
+                )))
+            }
+        }
+    }
+
     /// The effective privilege map for `username`.
     ///
     /// # Errors
@@ -541,16 +590,17 @@ mod tests {
 
     /// A state backed by a throwaway directory.
     ///
-    /// `Store::connect` creates the file lazily, so the directory must outlive
-    /// the state. Leaking one `TempDir` per test is acceptable at this size and
-    /// avoids the alternative of threading cleanup through every caller.
-    fn test_state() -> AppState {
+    /// The [`tempfile::TempDir`] is returned alongside the state rather than
+    /// detached with `keep()`: the database and the key file live inside it, so
+    /// detaching the directory would leave an `app.db` and an `.app_key` in
+    /// `/tmp` for every test run, forever.
+    fn test_state() -> (AppState, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.keep();
+        let path = dir.path();
         let store = Store::open(path.join("app.db"));
         let auth = AuthStore::new(store.data_dir().expect("data dir"));
         auth.prepare().expect("prepare auth store");
-        AppState {
+        let state = AppState {
             api_tokens: Arc::new(ApiTokenStore::new(store.clone())),
             auth: Arc::new(auth),
             store: Arc::new(store),
@@ -566,24 +616,25 @@ mod tests {
             )),
             request_timeout: std::time::Duration::from_secs(45),
             slow_request_threshold: std::time::Duration::from_secs_f64(0.75),
-        }
+        };
+        (state, dir)
     }
 
     #[test]
     fn router_builds() {
-        let state = test_state();
+        let (state, _dir) = test_state();
         let _ = router(&state);
     }
 
     #[tokio::test]
     async fn an_unconfigured_install_is_not_configured() {
-        let state = test_state();
+        let (state, _dir) = test_state();
         assert!(!state.is_configured().await);
     }
 
     #[tokio::test]
     async fn a_created_user_makes_the_install_configured() {
-        let state = test_state();
+        let (state, _dir) = test_state();
         state
             .auth
             .create_user("alice", "correct horse", true)
@@ -595,7 +646,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_valid_session_cookie_resolves_to_its_user() {
-        let state = test_state();
+        let (state, _dir) = test_state();
         state
             .auth
             .create_user("alice", "correct horse", false)
@@ -608,6 +659,56 @@ mod tests {
         assert_eq!(
             state.validate_session("deadbeef").await.expect("validate"),
             None
+        );
+    }
+
+    /// The admin gate resolves the flag off the runtime and refuses a token.
+    #[tokio::test]
+    async fn the_admin_gate_admits_an_admin_and_refuses_everyone_else() {
+        use crate::identity::{AuthContext, BypassConfig};
+
+        const STRICT: BypassConfig = BypassConfig {
+            auth_disabled: false,
+            localhost_bypass: false,
+            is_configured: true,
+        };
+
+        let (state, _dir) = test_state();
+        state
+            .auth
+            .create_user("alice", "correct horse", true)
+            .expect("create admin");
+        state
+            .auth
+            .create_user("bob", "correct horse", false)
+            .expect("create user");
+
+        let admin = AuthContext::cookie_session("alice");
+        assert_eq!(
+            state
+                .require_admin(&admin, STRICT, false)
+                .await
+                .expect("alice is an admin"),
+            "alice"
+        );
+
+        let user = AuthContext::cookie_session("bob");
+        assert!(
+            matches!(
+                state.require_admin(&user, STRICT, false).await,
+                Err(crate::AppError::Forbidden(_))
+            ),
+            "a non-admin must be refused"
+        );
+
+        // A delegated credential is refused even though its owner is an admin.
+        let token = AuthContext::bearer("tid", "alice", Box::new([]));
+        assert!(
+            matches!(
+                state.require_admin(&token, STRICT, false).await,
+                Err(crate::AppError::Forbidden(_))
+            ),
+            "a token must never inherit its owner's administrator authority"
         );
     }
 }

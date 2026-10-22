@@ -62,7 +62,15 @@ use {
         routing::post,
     },
     serde::Deserialize,
-    std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration},
+    std::{
+        collections::BTreeMap,
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    },
 };
 
 use odysseus_store::{
@@ -97,6 +105,19 @@ const CHATGPT_DEVICE_TOKEN_PATH: &str = "/api/accounts/deviceauth/token";
 
 /// The name the provisioned Copilot endpoint is given (`copilot_routes.py:72`).
 const COPILOT_ENDPOINT_NAME: &str = "GitHub Copilot";
+
+/// The detail the poll route attaches when the provider could not be reached.
+///
+/// A **fixed** string, never the provider's own words: a provider error body
+/// can quote the `device_code` — the whole credential this module exists to
+/// contain — so the provider's text never reaches the browser (`AGENTS.md` §7).
+///
+/// The store's state machine turns a provider-call failure into `pending` so a
+/// transient outage does not force the user to restart the flow. That is the
+/// right behaviour for the *session*, but on the wire it makes "the provider
+/// is unreachable" indistinguishable from "the user has not authorised yet", so
+/// the browser polls forever. The detail says which one it was.
+const PROVIDER_UNREACHABLE: &str = "the provider did not answer";
 
 /// The credential key file, from `DATA_MIGRATION.md` §6.
 const CREDENTIAL_KEY_FILE: &str = ".app_key";
@@ -149,7 +170,13 @@ fn provider_routes(provider: DeviceFlowProvider) -> Router<AppState> {
 ///
 /// Form-encoded, like the Python's `await request.form()`
 /// (`device_flow.py:150`).
+///
+/// `deny_unknown_fields` because a silently dropped field is a silently broken
+/// request: a client that sends `enterprise_host=…` would otherwise be told the
+/// flow started against the public deployment, when it asked for another one
+/// (`AGENTS.md` §4).
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StartForm {
     /// The GitHub Enterprise host.
     ///
@@ -161,7 +188,13 @@ pub struct StartForm {
 }
 
 /// The poll and cancel request's form fields.
+///
+/// `deny_unknown_fields` because a typo'd field name would otherwise be
+/// dropped silently, and the poll would answer "`poll_id` missing" for a
+/// request that *did* carry a poll id under a different spelling — a 422 that
+/// names the wrong problem (`AGENTS.md` §4).
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PollForm {
     /// The handle the browser polls with.
     pub poll_id: String,
@@ -182,7 +215,7 @@ pub async fn start(
     Extension(outbound): Extension<Outbound>,
     Form(form): Form<StartForm>,
 ) -> Result<Json<BrowserDeviceStart>, AppError> {
-    let owner = require_admin(auth.as_ref(), &state)?.to_owned();
+    let owner = require_admin(auth.as_ref(), &state).await?;
 
     let enterprise = form
         .enterprise_url
@@ -231,15 +264,16 @@ pub async fn start(
 /// # Errors
 ///
 /// 401 when the request carries no authenticated identity, 403 when the caller
-/// is not an administrator, 404 when the `poll_id` is unknown or expired, and
-/// 500 for a database failure.
+/// is not an administrator, 404 when the `poll_id` is unknown or expired, 502
+/// when the provider could not be reached at the start of a flow, and 500 for a
+/// database failure or a failed provisioning.
 pub async fn poll(
     State(state): State<AppState>,
     auth: Option<Extension<AuthContext>>,
     Extension(outbound): Extension<Outbound>,
     Form(form): Form<PollForm>,
 ) -> Result<Json<BrowserPollResult>, AppError> {
-    let owner = require_admin(auth.as_ref(), &state)?.to_owned();
+    let owner = require_admin(auth.as_ref(), &state).await?;
 
     let transport = Arc::clone(&outbound.transport);
     let clock = Arc::clone(&outbound.clock);
@@ -247,8 +281,16 @@ pub async fn poll(
     let store = (*state.store).clone();
     let data_dir = state.store.data_dir()?;
 
+    // The store's state machine swallows a provider-call failure into `pending`
+    // so a transient outage does not force the user to restart the flow. That
+    // leaves the browser unable to tell "the user has not authorised yet" from
+    // "the provider is unreachable" — so the route remembers which one
+    // happened and says so in the reply.
+    let provider_failed = Arc::new(AtomicBool::new(false));
+
     let provision_store = store.clone();
-    let result = odysseus_store::blocking::with_conn(
+    let failed = Arc::clone(&provider_failed);
+    let mut result = odysseus_store::blocking::with_conn(
         store,
         move |conn| -> Result<BrowserPollResult, DeviceError> {
             let now = FixedClock(clock.now_secs());
@@ -267,13 +309,25 @@ pub async fn poll(
             let flow = DeviceFlow::new(&flows);
             Ok(flow.poll(
                 &poll_id,
-                |pending| poll_provider(transport.as_ref(), stored, pending),
+                |pending| {
+                    let outcome = poll_provider(transport.as_ref(), stored, pending);
+                    if outcome.is_err() {
+                        failed.store(true, Ordering::Relaxed);
+                    }
+                    outcome
+                },
                 |outcome| provision(&provision_store, &data_dir, stored, outcome, &recorded),
             )?)
         },
     )
     .await
     .map_err(to_app_error)?;
+
+    // A fixed, redacted detail — never the provider's own words, which can
+    // quote the `device_code` (`AGENTS.md` §7).
+    if provider_failed.load(Ordering::Relaxed) {
+        result.detail = Some(Box::from(PROVIDER_UNREACHABLE));
+    }
 
     Ok(Json(result))
 }
@@ -289,7 +343,7 @@ pub async fn cancel(
     auth: Option<Extension<AuthContext>>,
     Form(form): Form<PollForm>,
 ) -> Result<Json<BrowserPollResult>, AppError> {
-    let _ = require_admin(auth.as_ref(), &state)?;
+    let _ = require_admin(auth.as_ref(), &state).await?;
 
     let poll_id = form.poll_id;
     let store = (*state.store).clone();
@@ -315,19 +369,25 @@ pub async fn cancel(
 /// the Rust auth gate has already admitted the request and `odysseus-web` has
 /// no notion of a disabled install.
 ///
+/// The lookup is asynchronous on purpose: reading the administrator flag means
+/// reading and parsing `auth.json`, which is blocking file IO, and the store
+/// has no cache — so the flag is resolved on the blocking pool through
+/// [`AppState::require_admin`] rather than on a runtime worker
+/// (`AGENTS.md` §6, D11).
+///
 /// # Errors
 ///
 /// 401 when there is no authenticated identity, and 403 when the caller is not
 /// an administrator — including a bearer token, which never inherits the
 /// owner's authority (`AGENTS.md` §7).
-fn require_admin<'a>(
-    auth: Option<&'a Extension<AuthContext>>,
+async fn require_admin(
+    auth: Option<&Extension<AuthContext>>,
     state: &AppState,
-) -> Result<&'a str, AppError> {
+) -> Result<String, AppError> {
     let context = auth
         .map(|extension| &extension.0)
         .ok_or(AppError::Unauthenticated)?;
-    context.require_admin(&state.auth, STRICT, false)
+    state.require_admin(context, STRICT, false).await
 }
 
 /// What the provider returned when a flow started.
@@ -381,7 +441,7 @@ fn start_provider(
             let parsed =
                 copilot::parse_device_code_response(&body).map_err(|_| ProviderCallError)?;
             Ok(ProviderStart {
-                credential: OAuthSecret::new(parsed.device_code),
+                credential: parsed.device_code,
                 user_code: parsed.user_code.map(Into::into),
                 verification_uri: parsed.verification_uri.map(Into::into),
                 verification_uri_complete: parsed.verification_uri_complete.map(Into::into),
@@ -409,7 +469,7 @@ fn start_provider(
             let parsed = chatgpt_subscription::parse_device_auth_start(&parsed_body)
                 .map_err(|_| ProviderCallError)?;
             Ok(ProviderStart {
-                credential: OAuthSecret::new(parsed.device_auth_id),
+                credential: parsed.device_auth_id,
                 user_code: Some(parsed.user_code.into()),
                 verification_uri: Some(parsed.verification_uri.into()),
                 verification_uri_complete: None,
@@ -447,7 +507,7 @@ fn poll_provider(
             let parsed_body = parse_json(&response.body)?;
             Ok(match copilot::parse_access_token_response(&parsed_body) {
                 copilot::AccessTokenPoll::Authorized { token, .. } => PollOutcome::Authorized {
-                    credential: OAuthSecret::new(token),
+                    credential: token,
                     refresh_credential: None,
                     base_url: copilot::enterprise_base(pending.enterprise_url.as_deref())
                         .into_boxed_str(),
@@ -715,11 +775,28 @@ enum DeviceError {
 /// (`device_flow.py:164`) — and never a 403: the two cases are deliberately
 /// indistinguishable, so a poll cannot be used to probe which ids were once
 /// real.
+///
+/// A provisioning failure gets its own answer rather than the generic 500. The
+/// store reports it as [`DeviceFlowError::Provision`], and it used to fall into
+/// the catch-all arm below, which made the "the endpoint could not be
+/// provisioned" response unreachable: the grant had been obtained and the
+/// endpoint could not be written, and the browser was told nothing more than
+/// "Internal error".
 fn to_app_error(error: DeviceError) -> AppError {
     match error {
         DeviceError::Store(store) => AppError::Store(store),
         DeviceError::Flow(DeviceFlowError::NotFound) => {
             AppError::NotFound(String::from("Unknown or expired login session"))
+        }
+        // The store converts the provisioning failure into its own variant
+        // before it reaches the route; the route's own `ProvisionError`
+        // wrapper is the same failure seen from the other side. One answer for
+        // both.
+        DeviceError::Flow(DeviceFlowError::Provision) | DeviceError::Provision(_) => {
+            AppError::Status {
+                status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                message: String::from("the endpoint could not be provisioned"),
+            }
         }
         DeviceError::Flow(flow) => {
             tracing::error!(error = %flow, "device-flow operation failed");
@@ -732,9 +809,94 @@ fn to_app_error(error: DeviceError) -> AppError {
             status: axum::http::StatusCode::BAD_GATEWAY,
             message: String::from("the provider did not answer"),
         },
-        DeviceError::Provision(_) => AppError::Status {
-            status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            message: String::from("the endpoint could not be provisioned"),
-        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::{AppError, DeviceError, DeviceFlowError, PollForm, StartForm, to_app_error},
+        axum::http::StatusCode,
+    };
+
+    /// An unknown form field is refused **by name**.
+    ///
+    /// `deny_unknown_fields` (`AGENTS.md` §4). The point of the assertion is
+    /// the message: a client that sends `pollid=…` must be told *that* field is
+    /// unknown, not that `poll_id` is missing — the second answer sends the
+    /// caller looking for a field they did send.
+    #[test]
+    fn an_unknown_form_field_is_refused_by_name() {
+        let error = serde_json::from_value::<PollForm>(serde_json::json!({
+            "pollid": "abc",
+        }))
+        .expect_err("an unknown field must be refused");
+        assert!(
+            error.to_string().contains("unknown field"),
+            "the error must name the unknown field: {error}"
+        );
+
+        let error = serde_json::from_value::<StartForm>(serde_json::json!({
+            "enterprise_host": "github.example.com",
+        }))
+        .expect_err("an unknown field must be refused");
+        assert!(
+            error.to_string().contains("unknown field"),
+            "the error must name the unknown field: {error}"
+        );
+    }
+
+    /// A provisioning failure must not be reported as an opaque internal error.
+    ///
+    /// The store's `DeviceFlowError::Provision` used to fall into the catch-all
+    /// arm, so this answer was unreachable and the browser was told nothing
+    /// more than "Internal error" — for a failure the user can act on (retry
+    /// the poll, or fix the install's key file).
+    #[test]
+    fn a_provisioning_failure_answers_with_the_provisioning_message() {
+        let error = to_app_error(DeviceError::Flow(DeviceFlowError::Provision));
+        assert!(
+            matches!(
+                &error,
+                AppError::Status { status, message }
+                    if *status == StatusCode::INTERNAL_SERVER_ERROR
+                        && message == "the endpoint could not be provisioned"
+            ),
+            "{error:?}"
+        );
+
+        // The route's own provisioning error answers the same way.
+        let error = to_app_error(DeviceError::Provision(
+            odysseus_store::oauth_device_flow::ProvisionError,
+        ));
+        assert!(
+            matches!(
+                &error,
+                AppError::Status { status, message }
+                    if *status == StatusCode::INTERNAL_SERVER_ERROR
+                        && message == "the endpoint could not be provisioned"
+            ),
+            "{error:?}"
+        );
+    }
+
+    /// An unknown or expired `poll_id` is a 404, and never a 403.
+    ///
+    /// A 403 would confirm that the id was once real, which is the row-existence
+    /// oracle `AGENTS.md` §7 forbids.
+    #[test]
+    fn an_unknown_poll_id_is_a_404_and_never_a_403() {
+        let error = to_app_error(DeviceError::Flow(DeviceFlowError::NotFound));
+        assert!(matches!(error, AppError::NotFound(_)), "{error:?}");
+        assert_eq!(error.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// A provider that would not answer is a 502, not a 500.
+    #[test]
+    fn an_unreachable_provider_is_a_bad_gateway() {
+        let error = to_app_error(DeviceError::Provider(
+            odysseus_store::oauth_device_flow::ProviderCallError,
+        ));
+        assert_eq!(error.status(), StatusCode::BAD_GATEWAY);
     }
 }

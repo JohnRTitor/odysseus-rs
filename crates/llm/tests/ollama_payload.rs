@@ -183,6 +183,82 @@ fn an_image_url_that_is_not_a_data_uri_is_skipped() {
     assert!(payload["messages"][0].get("images").is_none(), "{payload}");
 }
 
+/// Every image block becomes an entry in the native `images` array.
+///
+/// Keeping only the first image would silently lose the others, and a vision
+/// model that never sees the picture answers "I can't see any image" — the
+/// bug issue #4723 was filed for.
+#[test]
+fn every_image_block_becomes_an_entry_in_the_native_images_array() {
+    let payload = build_ollama_payload(
+        "gemma4:e4b",
+        &[json!({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "What is in this picture?"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,BBBB"}},
+            ],
+        })],
+        Some(0.0),
+        None,
+        false,
+        &[],
+        None,
+    );
+
+    assert_eq!(
+        payload["messages"][0]["content"],
+        json!("What is in this picture?")
+    );
+    assert_eq!(payload["messages"][0]["images"], json!(["AAAA", "BBBB"]));
+}
+
+/// A message that already uses Ollama's native shape keeps its images.
+#[test]
+fn a_message_that_already_carries_native_images_keeps_them() {
+    let payload = build_ollama_payload(
+        "gemma4:e4b",
+        &[json!({"role": "user", "content": "Describe", "images": ["XXXX"]})],
+        Some(0.0),
+        None,
+        false,
+        &[],
+        None,
+    );
+
+    assert_eq!(payload["messages"][0]["content"], json!("Describe"));
+    assert_eq!(payload["messages"][0]["images"], json!(["XXXX"]));
+}
+
+/// A message carrying both shapes produces one combined list rather than
+/// dropping either half.
+#[test]
+fn the_native_and_openai_images_are_merged_in_order() {
+    let payload = build_ollama_payload(
+        "gemma4:e4b",
+        &[json!({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Hi"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,OPENAI"}},
+            ],
+            "images": ["NATIVE"],
+        })],
+        Some(0.0),
+        None,
+        false,
+        &[],
+        None,
+    );
+
+    assert_eq!(payload["messages"][0]["content"], json!("Hi"));
+    assert_eq!(
+        payload["messages"][0]["images"],
+        json!(["NATIVE", "OPENAI"])
+    );
+}
+
 #[test]
 fn num_ctx_is_emitted_when_it_is_known_and_large() {
     // Ollama defaults the window to 2048, so a larger model is silently
@@ -311,4 +387,85 @@ fn a_harmony_builtin_name_is_aliased_on_the_way_out() {
         None,
     );
     assert_eq!(other["tools"][0]["function"]["name"], json!("python"));
+}
+
+/// Every harmony built-in name is aliased, and every other name is not.
+///
+/// The Python measured the effect on `gpt-oss:20b` — "python+bash as-is 2/6,
+/// python renamed 5/6, both renamed 6/6" — and
+/// `tests/test_harmony_tool_aliasing.py` pins all three mappings plus that an
+/// unrelated name is untouched. Dropping one mapping leaves the model calling
+/// a built-in it cannot parse.
+#[test]
+fn every_harmony_builtin_name_is_aliased_and_the_others_are_not() {
+    let tools = vec![
+        json!({"type": "function", "function": {"name": "python", "parameters": {}}}),
+        json!({"type": "function", "function": {"name": "bash", "parameters": {}}}),
+        json!({"type": "function", "function": {"name": "browser", "parameters": {}}}),
+        json!({"type": "function", "function": {"name": "web_search", "parameters": {}}}),
+    ];
+
+    let payload = build_ollama_payload(
+        "gpt-oss:120b",
+        &[json!({"role": "user", "content": "x"})],
+        Some(0.0),
+        None,
+        false,
+        &tools,
+        None,
+    );
+
+    let names: Vec<String> = payload["tools"]
+        .as_array()
+        .expect("tools is an array")
+        .iter()
+        .map(|tool| {
+            tool["function"]["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "run_python_code",
+            "run_shell_command",
+            "web_browser_tool",
+            "web_search",
+        ]
+    );
+}
+
+/// A model that is not a harmony model keeps every tool name it was given.
+#[test]
+fn a_model_that_is_not_a_harmony_model_keeps_every_tool_name() {
+    let tools = vec![
+        json!({"type": "function", "function": {"name": "python", "parameters": {}}}),
+        json!({"type": "function", "function": {"name": "bash", "parameters": {}}}),
+        json!({"type": "function", "function": {"name": "browser", "parameters": {}}}),
+    ];
+
+    let payload = build_ollama_payload(
+        "qwen3-coder:30b",
+        &[json!({"role": "user", "content": "x"})],
+        Some(0.0),
+        None,
+        false,
+        &tools,
+        None,
+    );
+
+    let names: Vec<String> = payload["tools"]
+        .as_array()
+        .expect("tools is an array")
+        .iter()
+        .map(|tool| {
+            tool["function"]["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(names, ["python", "bash", "browser"]);
 }

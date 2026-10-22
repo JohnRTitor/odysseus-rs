@@ -432,6 +432,11 @@ fn flag(caps: Option<&serde_json::Value>, key: &str) -> Option<bool> {
 ///
 /// Ports `_is_local_host` (`src/chat_helpers.py:92`). A bare hostname with no dot
 /// counts as local, which is how a docker-compose service name resolves.
+///
+/// The address rules are: loopback, private, link-local (`169.254.0.0/16` and
+/// `fe80::/10`) and the Tailscale block `100.64.0.0/10` are local. The IPv6 arm
+/// used to omit link-local, which made the predicate treat the two address
+/// families differently from what this comment says.
 #[must_use]
 pub fn is_local_host(host: &str) -> bool {
     let host = host.trim().to_lowercase();
@@ -464,7 +469,12 @@ fn is_private_or_local(ip: std::net::IpAddr) -> bool {
         std::net::IpAddr::V4(v4) => {
             v4.is_loopback() || v4.is_private() || v4.is_link_local() || in_tailscale_v4(v4)
         }
-        std::net::IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+        // `fe80::/10` is link-local, exactly as `169.254.0.0/16` is on IPv4. The
+        // IPv4 arm has always covered it, and a predicate that treats the two
+        // families differently is not the predicate the doc comment describes.
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.is_unicast_link_local() || (v6.segments()[0] & 0xfe00) == 0xfc00
+        }
     }
 }
 

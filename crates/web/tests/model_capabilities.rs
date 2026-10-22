@@ -1,6 +1,6 @@
 //! T0313 — the model capabilities route.
 //!
-//! Two properties are worth proving, and only one of them is about the
+//! Three properties are worth proving, and only one of them is about the
 //! capability data:
 //!
 //! 1. **The read is owner-scoped, and a mismatch is a 404.** A 403 would
@@ -11,6 +11,12 @@
 //! 2. **The answer carries what the endpoint reported.** A route that returned
 //!    an empty list would pass a "nothing leaks" check while being useless, so
 //!    the records are asserted field by field.
+//! 3. **A bearer token resolves to its owner, and is held to a scope.** A
+//!    cookie session and a token are two different identities, and a route that
+//!    only ever saw cookie sessions could resolve the owner wrongly without a
+//!    single test failing: `effective_user()` and `current_user()` are the
+//!    same string for a cookie session. So the token path is driven with a
+//!    real `ody_…` token, minted through the real store.
 
 #![expect(
     clippy::expect_used,
@@ -24,11 +30,11 @@ use {
     },
     odysseus_store::{
         Store,
-        api_tokens::ApiTokenStore,
-        auth::AuthStore,
+        api_tokens::{ApiTokenStore, NewToken, ScopeRequest},
+        auth::{AuthOwners, AuthStore},
         model_endpoints::{Caller, ModelEndpointStore, NewEndpoint},
     },
-    std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration},
+    std::{collections::BTreeMap, sync::Arc, time::Duration},
     tower::ServiceExt as _,
 };
 
@@ -109,23 +115,37 @@ impl HttpTransport for FakeLmStudio {
     }
 }
 
-/// A configured install with two administrators, `alice` and `bob`.
+/// A configured install with two administrators, `alice` and `bob`, and three
+/// bearer tokens.
 struct Harness {
     state: AppState,
     sessions: BTreeMap<String, String>,
+    /// A token owned by `alice`, carrying the default `chat` scope.
+    alice_token: String,
+    /// A token owned by `bob`, carrying the default `chat` scope.
+    bob_token: String,
+    /// A token owned by `alice` whose only scope is `todos:read`.
+    narrow_token: String,
     /// The directory the database and the key live in.
-    dir: PathBuf,
+    ///
+    /// Kept, not detached: `keep()` would leave an `app.db` and an `.app_key`
+    /// in `/tmp` for every test run, forever.
+    dir: tempfile::TempDir,
 }
 
 impl Harness {
-    fn new() -> Self {
+    /// Builds the fixture.
+    ///
+    /// Asynchronous because it mints real bearer tokens, and minting one runs
+    /// bcrypt at cost 12 — the same path production takes.
+    async fn new() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.keep();
+        let path = dir.path();
         let store = Store::open(path.join("app.db"));
         store.migrate().expect("migrate");
         std::fs::write(path.join(".app_key"), TEST_FERNET_KEY).expect("write key");
 
-        let auth = AuthStore::new(&path);
+        let auth = AuthStore::new(path);
         auth.prepare().expect("prepare auth store");
         auth.create_user("alice", "correct horse battery", true)
             .expect("create admin");
@@ -139,8 +159,21 @@ impl Harness {
             ("bob".to_owned(), auth.issue_token("bob").expect("issue")),
         ]);
 
+        // Real tokens, minted through the real store.
+        let tokens = ApiTokenStore::new(store.clone());
+        let resolver = Arc::new(AuthOwners::new(auth.clone()));
+        let alice_token = mint(&tokens, &resolver, "alice", ScopeRequest::Unset).await;
+        let bob_token = mint(&tokens, &resolver, "bob", ScopeRequest::Unset).await;
+        let narrow_token = mint(
+            &tokens,
+            &resolver,
+            "alice",
+            ScopeRequest::Text(String::from("todos:read")),
+        )
+        .await;
+
         let state = AppState {
-            api_tokens: Arc::new(ApiTokenStore::new(store.clone())),
+            api_tokens: Arc::new(tokens),
             auth: Arc::new(auth),
             store: Arc::new(store),
             internal_tool_token: Arc::from("t"),
@@ -159,13 +192,16 @@ impl Harness {
         Self {
             state,
             sessions,
-            dir: path,
+            alice_token,
+            bob_token,
+            narrow_token,
+            dir,
         }
     }
 
     /// Creates an endpoint owned by `owner`.
     fn endpoint(&self, owner: &str, name: &str, base_url: &str) -> String {
-        let key = odysseus_store::crypto::load_key(self.dir.join(".app_key")).expect("key");
+        let key = odysseus_store::crypto::load_key(self.dir.path().join(".app_key")).expect("key");
         let conn = self.state.store.connect().expect("connect");
         let store = ModelEndpointStore::new(&conn, &key);
         let created = store
@@ -188,18 +224,62 @@ impl Harness {
             .get(user)
             .expect("a session for the user")
             .clone();
-        let mut request = Request::builder()
-            .method("GET")
-            .uri(uri)
-            .header(header::COOKIE, format!("session={session}"))
-            .body(Body::empty())
-            .expect("request");
-        request.extensions_mut().insert(Outbound {
-            transport: Arc::new(FakeLmStudio::new()) as Arc<dyn HttpTransport>,
-            clock: Arc::new(FixedClock),
-        });
-        request
+        get_with_session(&session, uri)
     }
+}
+
+/// A GET carrying a bearer token, with the probe substituted.
+fn get_with_bearer(token: &str, uri: &str) -> Request<Body> {
+    let mut request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::empty())
+        .expect("request");
+    request.extensions_mut().insert(Outbound {
+        transport: Arc::new(FakeLmStudio::new()) as Arc<dyn HttpTransport>,
+        clock: Arc::new(FixedClock),
+    });
+    request
+}
+
+/// A GET as the owner of `session`, with the probe substituted.
+fn get_with_session(session: &str, uri: &str) -> Request<Body> {
+    let mut request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header(header::COOKIE, format!("session={session}"))
+        .body(Body::empty())
+        .expect("request");
+    request.extensions_mut().insert(Outbound {
+        transport: Arc::new(FakeLmStudio::new()) as Arc<dyn HttpTransport>,
+        clock: Arc::new(FixedClock),
+    });
+    request
+}
+
+/// Mints a bearer token owned by `owner`.
+async fn mint(
+    tokens: &ApiTokenStore,
+    resolver: &Arc<AuthOwners>,
+    owner: &str,
+    scopes: ScopeRequest,
+) -> String {
+    tokens
+        .create(
+            NewToken {
+                name: format!("{owner}'s token"),
+                owner: owner.to_owned(),
+                scopes,
+                profile: None,
+            },
+            Arc::clone(resolver) as Arc<dyn odysseus_store::api_tokens::OwnerResolver>,
+        )
+        .await
+        .expect("mint a token")
+        .raw
+        .expose()
+        .to_owned()
 }
 
 /// The body of a response, read as text.
@@ -213,7 +293,7 @@ async fn body_of(response: axum::response::Response) -> String {
 /// The owner of an endpoint sees its capabilities.
 #[tokio::test]
 async fn the_owner_sees_the_endpoints_capabilities() {
-    let harness = Harness::new();
+    let harness = Harness::new().await;
     let id = harness.endpoint("alice", "Local studio", "http://localhost:1234/v1");
 
     let response = odysseus_web::app::router(&harness.state)
@@ -241,7 +321,7 @@ async fn the_owner_sees_the_endpoints_capabilities() {
 /// Another user's endpoint is a **404**, not a 403.
 #[tokio::test]
 async fn another_users_endpoint_is_not_found_and_not_forbidden() {
-    let harness = Harness::new();
+    let harness = Harness::new().await;
     let id = harness.endpoint("alice", "Local studio", "http://localhost:1234/v1");
 
     let response = odysseus_web::app::router(&harness.state)
@@ -261,7 +341,7 @@ async fn another_users_endpoint_is_not_found_and_not_forbidden() {
 /// indistinguishable.
 #[tokio::test]
 async fn an_unknown_endpoint_is_the_same_not_found() {
-    let harness = Harness::new();
+    let harness = Harness::new().await;
 
     let response = odysseus_web::app::router(&harness.state)
         .oneshot(harness.get("alice", "/api/model-endpoints/deadbeef/capabilities"))
@@ -274,10 +354,10 @@ async fn an_unknown_endpoint_is_the_same_not_found() {
 /// A shared endpoint — one with no owner — is visible to everybody.
 #[tokio::test]
 async fn a_shared_endpoint_is_visible_to_every_caller() {
-    let harness = Harness::new();
+    let harness = Harness::new().await;
     // A shared endpoint has a `NULL` owner, which the store's `create` only
     // produces for an admin asking for one.
-    let key = odysseus_store::crypto::load_key(harness.dir.join(".app_key")).expect("key");
+    let key = odysseus_store::crypto::load_key(harness.dir.path().join(".app_key")).expect("key");
     let conn = harness.state.store.connect().expect("connect");
     let store = ModelEndpointStore::new(&conn, &key);
     let created = store
@@ -313,7 +393,7 @@ async fn a_shared_endpoint_is_visible_to_every_caller() {
 /// An unauthenticated caller is refused before the row is even looked at.
 #[tokio::test]
 async fn an_unauthenticated_caller_is_refused() {
-    let harness = Harness::new();
+    let harness = Harness::new().await;
     let id = harness.endpoint("alice", "Local studio", "http://localhost:1234/v1");
 
     let request = Request::builder()
@@ -338,7 +418,7 @@ async fn an_unauthenticated_caller_is_refused() {
 /// (`AGENTS.md` N2: no stub presented as working).
 #[tokio::test]
 async fn without_a_transport_the_capability_probe_fails_loudly() {
-    let harness = Harness::new();
+    let harness = Harness::new().await;
     let id = harness.endpoint("alice", "Local studio", "http://localhost:1234/v1");
 
     // No `Outbound` is inserted, so the router's own default is used.
@@ -361,5 +441,93 @@ async fn without_a_transport_the_capability_probe_fails_loudly() {
         response.status(),
         StatusCode::SERVICE_UNAVAILABLE,
         "an unreachable model server must be reported, not answered with an empty list"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The bearer-token identity path
+// ---------------------------------------------------------------------------
+
+/// A bearer token resolves to the account it was minted for.
+///
+/// `AGENTS.md` §7: "Bearer tokens resolve `effective_user`, never `\"api\"`, for
+/// ownership." A route that resolved `current_user()` instead would answer
+/// 401 for every token — the `"api"` pseudo-user is not an owner of anything.
+/// The token here is owned by `alice`, and `alice` owns the endpoint.
+#[tokio::test]
+async fn a_bearer_token_sees_its_owners_endpoint() {
+    let harness = Harness::new().await;
+    let id = harness.endpoint("alice", "Local studio", "http://localhost:1234/v1");
+
+    let response = odysseus_web::app::router(&harness.state)
+        .oneshot(get_with_bearer(
+            &harness.alice_token,
+            &format!("/api/model-endpoints/{id}/capabilities"),
+        ))
+        .await
+        .expect("router responds");
+
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "a token must resolve to its owner, not to the 'api' pseudo-user"
+    );
+    let body = body_of(response).await;
+    let value: serde_json::Value = serde_json::from_str(&body).expect("json body");
+    assert_eq!(value["endpoint_id"], id.as_str(), "{body}");
+    assert!(
+        body.contains("qwen3-vl-8b"),
+        "the owner's endpoint's models must be reported: {body}"
+    );
+}
+
+/// A token does not widen its owner's visibility.
+///
+/// `bob`'s token resolves to `bob`, so `alice`'s endpoint is not his: the same
+/// 404 a cookie session would get, never a 403.
+#[tokio::test]
+async fn a_bearer_token_does_not_see_another_users_endpoint() {
+    let harness = Harness::new().await;
+    let id = harness.endpoint("alice", "Local studio", "http://localhost:1234/v1");
+
+    let response = odysseus_web::app::router(&harness.state)
+        .oneshot(get_with_bearer(
+            &harness.bob_token,
+            &format!("/api/model-endpoints/{id}/capabilities"),
+        ))
+        .await
+        .expect("router responds");
+
+    assert_eq!(
+        response.status(),
+        StatusCode::NOT_FOUND,
+        "a token must not see another user's endpoint"
+    );
+    assert_ne!(response.status(), StatusCode::FORBIDDEN);
+}
+
+/// A token whose only scope is `todos:read` is refused.
+///
+/// The route is scope-gated: a delegated credential must not gain authority it
+/// was not granted (`AGENTS.md` §7). The inventory is chat-model metadata, so
+/// the scope it asks for is `chat`; a token that was minted for a different
+/// purpose has no business reading it.
+#[tokio::test]
+async fn a_token_without_the_chat_scope_is_refused() {
+    let harness = Harness::new().await;
+    let id = harness.endpoint("alice", "Local studio", "http://localhost:1234/v1");
+
+    let response = odysseus_web::app::router(&harness.state)
+        .oneshot(get_with_bearer(
+            &harness.narrow_token,
+            &format!("/api/model-endpoints/{id}/capabilities"),
+        ))
+        .await
+        .expect("router responds");
+
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "a token without the chat scope must not read the capability inventory"
     );
 }
