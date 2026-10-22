@@ -24,7 +24,10 @@
 //! boundary is testable without sleeping and without a flaky test near expiry
 //! (`AGENTS.md` §11).
 
-use serde_json::Value;
+use {
+    base64::{DecodeError, Engine as _, engine::general_purpose::URL_SAFE_NO_PAD},
+    serde_json::Value,
+};
 
 use crate::oauth_secret::OAuthSecret;
 
@@ -111,90 +114,18 @@ pub fn classify_error(status: u16, body: &Value) -> ChatGptError {
     ChatGptError::MalformedResponse
 }
 
-/// Decodes unpadded base64url (RFC 4648 §5).
+/// A coarse reason for a base64 decode failure.
 ///
-/// Hand-rolled because `base64` is not a dependency of this crate and adding one would
-/// mean editing two files outside this task's ownership. The alphabet, the padding
-/// rules and the rejection cases are pinned against the RFC's own vectors in the tests
-/// below, so this is not an unverified reimplementation.
-///
-/// **The failure direction is safe.** Every rejection returns `None`, and `None` from
-/// [`decode_jwt_claims`] means "expiry unknown", which
-/// [`access_token_is_expiring`] treats as *refresh*. A decoder bug therefore costs one
-/// unnecessary refresh, not a token that is used past its lifetime.
-///
-/// Rejects, rather than skipping: any character outside the alphabet, and any input
-/// whose length is `1 mod 4` (which cannot encode a whole number of bytes).
-fn base64url_decode(input: &str) -> Option<Vec<u8>> {
-    /// The 6-bit value of each base64url character.
-    fn value(byte: u8) -> Option<u32> {
-        Some(match byte {
-            b'A'..=b'Z' => u32::from(byte - b'A'),
-            b'a'..=b'z' => u32::from(byte - b'a') + 26,
-            b'0'..=b'9' => u32::from(byte - b'0') + 52,
-            // The URL-safe substitutions for `+` and `/`.
-            b'-' => 62,
-            b'_' => 63,
-            _ => return None,
-        })
+/// `DecodeError`'s own `Display` names the offending byte and its offset, and the
+/// payload is a credential fragment, so the reason is reduced to a fixed string
+/// that says nothing about the input.
+fn decode_failure_reason(error: &DecodeError) -> &'static str {
+    match error {
+        DecodeError::InvalidByte(..) => "invalid symbol",
+        DecodeError::InvalidLength => "invalid length",
+        DecodeError::InvalidLastSymbol(..) => "non-canonical trailing bits",
+        DecodeError::InvalidPadding => "unexpected padding",
     }
-
-    let bytes = input.as_bytes();
-    // A single trailing character cannot be a whole byte.
-    if bytes.len() % 4 == 1 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks(4) {
-        // Pad the final partial group with `=`-equivalent zero bits.
-        let mut accumulator = 0u32;
-        let mut significant = chunk.len();
-        for (index, byte) in chunk.iter().enumerate() {
-            let bits = value(*byte)?;
-            accumulator |= bits << (18 - 6 * index);
-        }
-        if chunk.len() < 4 {
-            // Bits past the final character must be zero for a canonical encoding.
-            let unused_bits = 6 * (4 - significant);
-            if accumulator & ((1 << unused_bits) - 1) != 0 {
-                return None;
-            }
-            significant = chunk.len();
-        }
-        let produced = match significant {
-            2 => 1,
-            3 => 2,
-            4 => 3,
-            _ => return None,
-        };
-        for index in 0..produced {
-            out.push(((accumulator >> (16 - 8 * index)) & 0xff) as u8);
-        }
-    }
-    Some(out)
-}
-
-/// Encodes bytes as unpadded base64url.
-///
-/// The inverse of [`base64url_decode`], present so the decoder can be tested against
-/// the RFC's vectors without the test itself needing an encoder from a crate that is
-/// not a dependency.
-#[cfg(test)]
-pub(crate) fn base64url_encode(input: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let mut accumulator = 0u32;
-        for (index, byte) in chunk.iter().enumerate() {
-            accumulator |= u32::from(*byte) << (16 - 8 * index);
-        }
-        // `4 - len` groups of 6 bits, then drop the unused tail bits.
-        for index in 0..=chunk.len() {
-            let bits = (accumulator >> (18 - 6 * index)) & 0x3f;
-            out.push(char::from(ALPHABET[bits as usize]));
-        }
-    }
-    out
 }
 
 /// Decodes a JWT payload without verifying the signature.
@@ -207,12 +138,39 @@ pub(crate) fn base64url_encode(input: &[u8]) -> String {
 /// key we do not have. The consequence is that a forged token could claim a far-future
 /// expiry — but a forged token is rejected by the provider on use, so the only effect
 /// is a wasted refresh.
+///
+/// The payload is unpadded base64url (RFC 4648 §5), decoded with the `base64`
+/// crate's `URL_SAFE_NO_PAD` engine — the encoding the provider minted it with.
+/// The engine rejects, rather than skipping: any character outside the alphabet
+/// `A-Za-z0-9-_`, any `=` padding, any input whose length is `1 mod 4` (which
+/// cannot encode a whole number of bytes), and any encoding whose discarded
+/// trailing bits are not zero.
+///
+/// **The failure direction is safe.** Every rejection returns `None`, and `None` from
+/// [`decode_jwt_claims`] means "expiry unknown", which
+/// [`access_token_is_expiring`] treats as *refresh*. A decoder bug therefore costs one
+/// unnecessary refresh, not a token that is used past its lifetime.
+///
+/// The hand-rolled decoder this replaced intended to reject the non-canonical
+/// trailing bits too, but tested the wrong bits and accepted them; the crate's
+/// engine rejects them. That is the fail-closed direction: a non-canonical payload
+/// is treated as unreadable, i.e. as expired.
 #[must_use]
 pub fn decode_jwt_claims(token: &str) -> Option<Value> {
     let mut parts = token.split('.');
     let _header = parts.next()?;
     let payload = parts.next()?;
-    serde_json::from_slice(&base64url_decode(payload)?).ok()
+    let bytes = match URL_SAFE_NO_PAD.decode(payload) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::debug!(
+                reason = %decode_failure_reason(&error),
+                "undecodable base64url JWT payload"
+            );
+            return None;
+        }
+    };
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// The `exp` claim of a token, if it has a usable one.
@@ -516,6 +474,8 @@ pub const fn http_status(error: ChatGptError) -> u16 {
 
 #[cfg(test)]
 mod tests {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
     use super::{
         CHATGPT_ACCESS_TOKEN_REFRESH_SKEW_SECONDS, ChatGptError, DeviceAuthPoll,
         access_token_is_expiring, authorization_code_body, chatgpt_headers, classify_error,
@@ -526,7 +486,7 @@ mod tests {
     /// Builds an unsigned JWT with the given `exp`, which is all the decoder reads.
     fn jwt_with_exp(exp: u64) -> String {
         let payload = serde_json::json!({ "exp": exp }).to_string();
-        let encoded = super::base64url_encode(payload.as_bytes());
+        let encoded = URL_SAFE_NO_PAD.encode(payload.as_bytes());
         format!("header.{encoded}.signature")
     }
 
@@ -617,24 +577,27 @@ mod tests {
 
     #[test]
     fn a_token_without_an_exp_claim_is_expiring() {
-        let payload = super::base64url_encode(br#"{"sub":"x"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(br#"{"sub":"x"}"#);
         assert_eq!(token_expiry(&format!("h.{payload}.s")), None);
         assert!(access_token_is_expiring(&format!("h.{payload}.s"), 0, 120));
     }
 
     #[test]
     fn claims_decode_without_verification() {
-        let payload = super::base64url_encode(br#"{"exp":42,"sub":"u"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(br#"{"exp":42,"sub":"u"}"#);
         let claims = decode_jwt_claims(&format!("h.{payload}.s")).expect("decodes");
         assert_eq!(claims["sub"], "u");
         assert_eq!(token_expiry(&format!("h.{payload}.s")), Some(42));
     }
 
-    /// The decoder is hand-rolled, so it is pinned against RFC 4648 §10's own vectors.
+    /// The decoding rules the JWT decoder relies on, pinned against RFC 4648 §10's
+    /// own vectors.
     ///
     /// A subtle base64 bug would not throw: it would decode to wrong bytes, fail the
     /// JSON parse, and every token would look expired — a refresh storm rather than an
-    /// error. These vectors are what stops that being invisible.
+    /// error. These vectors are what stops that being invisible. They pin the
+    /// *engine's* behaviour, so a dependency bump that changed it fails here rather
+    /// than silently in production.
     #[test]
     fn base64url_matches_the_rfc_4648_vectors() {
         for (encoded, expected) in [
@@ -647,7 +610,7 @@ mod tests {
             ("Zm9vYmFy", "foobar"),
         ] {
             assert_eq!(
-                super::base64url_decode(encoded).as_deref(),
+                URL_SAFE_NO_PAD.decode(encoded).ok().as_deref(),
                 Some(expected.as_bytes()),
                 "{encoded}"
             );
@@ -658,26 +621,39 @@ mod tests {
     #[test]
     fn base64url_uses_the_url_safe_alphabet_and_rejects_junk() {
         // 0xFB 0xFF encodes to `+/` in standard base64 and `-_` in base64url.
-        assert_eq!(super::base64url_decode("-_8"), Some(vec![0xfb, 0xff]));
+        assert_eq!(URL_SAFE_NO_PAD.decode("-_8").ok(), Some(vec![0xfb, 0xff]));
         for bad in ["Zg=", "Zg==", "Z+g", "Z/g", "Zm9v!", "  ", "A"] {
             assert_eq!(
-                super::base64url_decode(bad),
+                URL_SAFE_NO_PAD.decode(bad).ok(),
                 None,
                 "{bad:?} must be rejected, not skipped"
             );
         }
     }
 
-    /// A round trip through the test-only encoder covers every tail length.
+    /// A non-canonical encoding is rejected rather than silently accepted.
+    ///
+    /// "Zg" is the canonical encoding of the byte `f`; "Zh" carries the same first
+    /// byte with four non-zero bits that the decoder would discard. The hand-rolled
+    /// decoder this replaced intended to reject those too, but tested the wrong bits
+    /// and accepted them. The engine's answer is the fail-closed one: an
+    /// unreadable payload means "expiry unknown", i.e. a refresh.
+    #[test]
+    fn base64url_rejects_non_canonical_trailing_bits() {
+        assert_eq!(URL_SAFE_NO_PAD.decode("Zg").ok(), Some(b"f".to_vec()));
+        assert_eq!(URL_SAFE_NO_PAD.decode("Zh").ok(), None);
+    }
+
+    /// A round trip through the engine covers every tail length.
     #[test]
     fn base64url_round_trips_at_every_length() {
         for len in 0..12 {
             let bytes: Vec<u8> = (0..len)
                 .map(|i| u8::try_from(i * 7 + 1).unwrap_or(1))
                 .collect();
-            let encoded = super::base64url_encode(&bytes);
+            let encoded = URL_SAFE_NO_PAD.encode(&bytes);
             assert_eq!(
-                super::base64url_decode(&encoded),
+                URL_SAFE_NO_PAD.decode(&encoded).ok(),
                 Some(bytes),
                 "length {len} via {encoded}"
             );

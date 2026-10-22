@@ -60,6 +60,26 @@ leptos_axum = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 
 serde = { workspace = true, features = ["derive"] }
+# The favourites are stored in the browser as the JSON array of model ids the
+# Python writes (`JSON.stringify(list)`), so reading and writing that format
+# needs a JSON codec. `serde_json` is already in the workspace graph (the web
+# and store crates use it), so this adds no new crate to the dependency tree —
+# see AGENTS.md §12.3.
+serde_json = { workspace = true }
 
 console_error_panic_hook = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
+
+# `leptos/ssr` is what turns on `tachys/ssr`, and `tachys/ssr` is what makes
+# `RenderHtml::to_html` produce markup instead of panicking with "You are
+# rendering AnyAttribute to HTML without the `ssr` feature enabled".
+#
+# The crate's own `ssr` feature cannot be used for this: it also pulls in
+# `leptos_axum` and `leptos_router/ssr`, which is the *server* build, and
+# enabling it by default would hand the wasm hydrate build the server half of
+# Leptos (see the note on `default` above). A **dev-dependency** is the narrow
+# tool for the job: Cargo unifies a dependency's features across the normal and
+# dev edges, but only when the dev-dependencies are actually being built — so
+# `cargo test` gets server-side rendering and `cargo leptos build` does not.
+[dev-dependencies]
+leptos = { workspace = true, features = ["ssr"] }

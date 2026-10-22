@@ -1977,6 +1977,9 @@ version = "0.1.0"
 [[package]]
 name = "odysseus-llm"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "odysseus-ml"
@@ -2004,6 +2007,7 @@ version = "0.1.0"
 name = "odysseus-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.21.7",
  "bcrypt",
  "criterion",
  "fernet",
@@ -2041,6 +2045,7 @@ dependencies = [
  "leptos_router",
  "odysseus-domain",
  "serde",
+ "serde_json",
  "wasm-bindgen",
 ]
 

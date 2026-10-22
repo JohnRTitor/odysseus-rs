@@ -140,6 +140,7 @@ pub fn App() -> impl IntoView {
                     <Routes fallback=NotFound>
                         <Route path=path!("") view=Home/>
                         <Route path=path!("/settings") view=Settings/>
+                        <Route path=path!("/models") view=Models/>
                     </Routes>
                 </Router>
             </body>
@@ -170,9 +171,40 @@ pub fn Home() -> impl IntoView {
             <p data-testid="build-status">
                 "Server-rendered shell. Chat, sessions and tools are not built yet."
             </p>
+            // The picker is the one route that is more than a placeholder: it
+            // carries the shared favourites contract (see `crate::models`), so
+            // it is reachable rather than buried in the source.
+            <p><a href="/models" class="underline" data-testid="models-link">"Models"</a></p>
             <noscript>
                 <p>"This application requires JavaScript for everything except this page."</p>
             </noscript>
+        </main>
+    }
+}
+
+/// `/models` — the model picker, and the favourites it shares with the models
+/// list.
+///
+/// The models list has no data source in the Rust port yet, so the picker is
+/// given an empty list and an empty set of favourites, and it renders itself
+/// **disabled with a reason** (`AGENTS.md` N2) rather than as an empty
+/// dropdown. The part that *is* built — the storage key, the stored format and
+/// the set operations — lives in [`crate::models`], defined once, so the picker
+/// and the models list cannot drift apart when the latter arrives.
+#[expect(
+    clippy::must_use_candidate,
+    reason = "`#[component]` expands the function and does not carry a `#[must_use]` placed before it through"
+)]
+#[component]
+pub fn Models() -> impl IntoView {
+    view! {
+        <main id="app-shell" data-testid="models-page">
+            <h1>"Models"</h1>
+            <crate::models::ModelPicker
+                models=Vec::new()
+                favourites=crate::models::Favourites::default()
+            />
+            <p><a href="/">"Back to the shell"</a></p>
         </main>
     }
 }

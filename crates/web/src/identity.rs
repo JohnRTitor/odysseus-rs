@@ -41,15 +41,52 @@ pub struct BypassConfig {
 
 impl BypassConfig {
     /// Reads both switches from the environment, mirroring `app.py`.
+    ///
+    /// **`AUTH_ENABLED` is opt-OUT, not opt-in.** The Python is
+    /// `os.getenv("AUTH_ENABLED", "true").strip().lower() == "false"`
+    /// (`owner_identity.py:19`) — authentication is disabled only when the
+    /// operator *explicitly* sets it to `false`. The previous Rust read
+    /// `!flag("AUTH_ENABLED")`, where `flag` was true only for the literal
+    /// `"true"`: with the variable **unset** — the normal case — that evaluated
+    /// to `auth_disabled = true`, so the server would have run with
+    /// authentication off by default.
+    ///
+    /// It was latent rather than live: every call site constructs
+    /// `BypassConfig` explicitly and `from_env` was never called. But a public
+    /// helper whose only sensible use disables authentication by default is a
+    /// trap for whoever wires it up next, so the semantics are fixed here and
+    /// pinned by a test.
     #[must_use]
     pub fn from_env(is_configured: bool) -> Self {
-        let flag = |name: &str| std::env::var(name).is_ok_and(|v| v.eq_ignore_ascii_case("true"));
         Self {
-            auth_disabled: !flag("AUTH_ENABLED"),
-            localhost_bypass: flag("LOCALHOST_BYPASS"),
+            auth_disabled: auth_disabled_from(std::env::var("AUTH_ENABLED").ok().as_deref()),
+            localhost_bypass: flag_is_true("LOCALHOST_BYPASS"),
             is_configured,
         }
     }
+}
+
+/// Whether the operator has explicitly turned authentication off.
+///
+/// Split out from [`BypassConfig::from_env`] so the decision is a pure function
+/// of its input and can be tested without mutating the process environment —
+/// which is what the struct's own doc comment asks for, and what keeps these
+/// tests independent of each other's execution order.
+///
+/// `None` (the variable is unset) means authentication is **on**. Only the
+/// literal `false`, case-insensitively and after trimming, turns it off.
+#[must_use]
+pub fn auth_disabled_from(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("false"))
+}
+
+/// Whether a boolean environment switch is set to the literal `true`.
+///
+/// Anything else — unset, `1`, `yes`, `false` — is false. The Python's
+/// `LOCALHOST_BYPASS` is read the same way, and the default must be *off*:
+/// this switch skips authentication for loopback callers.
+fn flag_is_true(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
 /// Who the request is, as decided by the auth gate.
@@ -327,6 +364,29 @@ mod tests {
         super::*,
         odysseus_store::api_tokens::{Scope, TokenProfile},
     };
+
+    /// `AUTH_ENABLED` is opt-OUT. The unset case is the one that matters: it is
+    /// what a normal deployment looks like, and it must mean "authentication on".
+    ///
+    /// Pinned as a pure function of the value rather than by mutating the
+    /// process environment, which would make these tests order-dependent.
+    #[test]
+    fn auth_is_on_unless_the_operator_explicitly_sets_it_off() {
+        assert!(
+            !auth_disabled_from(None),
+            "an unset AUTH_ENABLED must leave authentication ON"
+        );
+        assert!(!auth_disabled_from(Some("true")));
+        assert!(!auth_disabled_from(Some("TRUE")));
+        assert!(!auth_disabled_from(Some("1")));
+        assert!(!auth_disabled_from(Some("yes")));
+        assert!(auth_disabled_from(Some("false")));
+        assert!(auth_disabled_from(Some("False")));
+        assert!(
+            auth_disabled_from(Some("  false  ")),
+            "the Python trims before comparing"
+        );
+    }
 
     fn scope(name: &str) -> Scope {
         Scope::parse(name).unwrap()

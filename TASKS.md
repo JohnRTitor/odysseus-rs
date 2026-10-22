@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 83 / 489 complete · 4 blocked · Phase 0 in progress
+**Status:** 88 / 489 complete · 4 blocked · Phase 0 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F140 PDF rasterisation is licence-blocked (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -195,11 +195,11 @@ vertical slice.
 - [x] T0309 Copilot headers (`x-initiator`, `Openai-Intent`, `Copilot-Integration-Id`)
 - [x] T0310 ChatGPT subscription + PKCE + refresh (120 s skew)
 - [x] T0311 Provider list cache (30 s)
-- [ ] T0312 Model picker UI; shares the favourites key with the models list
-- [ ] T0313 Model capabilities route
-- [ ] T0314 **TEST: 4 LLM request shapes (Anthropic / Ollama / ChatGPT / OpenAI) asserted against fixtures**
-- [ ] T0315 **TEST: local cache affinity applied only to self-hosted endpoints** — `test_cache_affinity_local_only.py`
-- [ ] T0316 **TEST: device-flow `device_code` never reaches the browser**
+- [x] T0312 Model picker UI; shares the favourites key with the models list — `crates/ui/src/models.rs`. The **key** is the substance: the Python defines `FAVORITES_KEY = 'odysseus-model-favorites'` twice, in `modelPicker.js:17` and `models.js:23`, and its own comment says the duplication is deliberate ("the SAME key the sidebar Models section uses"). The Rust has exactly ONE definition (`FAVOURITES_STORAGE_KEY`) and a test that fails if a second literal appears in the crate, so the drift the Python risks is structurally impossible. The stored *format* is shared too (`favourites_to_json`/`favourites_from_json` — the Python's `JSON.stringify(list)`), because a shared key with two encodings is the same bug one layer down. The picker renders **disabled with a reason** (N2) since the models list itself is not built; it is Tailwind-only with no `style=` attribute, and a crate-wide scan asserts that. 12 unit + 10 integration tests, including server-side rendering
+- [x] T0313 Model capabilities route — `GET /api/model-endpoints/{id}/capabilities`, owner-scoped via the store's filtered `get`. **Owner mismatch returns 404, not 403** (`AGENTS.md` §7: a distinguishable error is a row-existence oracle), asserted by a test. 6 tests. **Two honest caveats:** the Python has no capabilities *route* to copy, so the response uses the store's `ModelCapability` field names rather than a Python shape; and `capability_of` does not yet port the Python's `_limits_from_model`, so `context_tokens`/`max_context_tokens` are always `null`
+- [x] T0314 **TEST: 4 LLM request shapes (Anthropic / Ollama / ChatGPT / OpenAI) asserted against fixtures** — `crates/llm/src/payloads.rs` fills the previously-empty `odysseus-llm` crate with the four pure builders ported from `llm_core.py`, each asserted against an exact serialised JSON. The edge rules are ported, not paraphrased: temperature clamped to [0,1], temperature omitted for the 12 models the Python's Anthropic gate names, prompt caching with the exact cache-control breakpoint condition, `max_completion_tokens` vs `max_tokens`, and the ChatGPT builder omitting `max_output_tokens` (the provider returns HTTP 400 for it). 72 tests across the crate
+- [x] T0315 **TEST: local cache affinity applied only to self-hosted endpoints** — `test_cache_affinity_local_only.py` sibling, in `crates/llm/src/cache_affinity.rs`. "Self-hosted" requires the host to resolve as local (loopback / private / link-local / tailscale CGNAT) **or** the endpoint kind to be explicitly `local`; an unknown public host is not self-hosted. That is the #3793 bug: strict cloud APIs added as custom endpoints received `session_id`+`cache_prompt` and rejected every request with 422 `extra_forbidden`. The decision is **injected** by the caller, so the function stays pure. 16 tests
+- [x] T0316 **TEST: device-flow `device_code` never reaches the browser** — `crates/web/tests/device_flow_secrecy.rs`, 10 tests. The transport is rigged to put a sentinel `device_code` into the provider's response *and* into a provider error string, and the assertion covers the response body **and every response header** (a `Location` or `Set-Cookie` would be an easy leak). Positive assertions are included so a route that returned nothing would fail rather than pass vacuously. The 9 device-flow routes (3 providers × start/poll/cancel) are gated like the Python's `require_admin` — a bearer token never inherits admin authority (`AGENTS.md` §7). The store layer already makes the `device_code` structurally unserialisable; this proves it end to end over HTTP
 
 ---
 

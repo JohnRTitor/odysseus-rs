@@ -109,6 +109,13 @@ serde_json = "1"
 thiserror = "2"
 toml = "0.9"
 
+# --- encoding ---
+# `base64` was already in the dependency graph — `fernet` 0.2.1 pulls 0.21 — so
+# this costs nothing to compile (AGENTS.md §12.3: use what is already there). It
+# replaces two hand-rolled base64url codecs in the store crate, where a
+# hand-rolled codec in a credential path is a recurring source of defects.
+base64 = { version = "0.21", default-features = false, features = ["std"] }
+
 # --- crypto ---
 bcrypt = "0.19"
 getrandom = "0.3"

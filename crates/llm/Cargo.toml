@@ -1,6 +1,6 @@
 [package]
 name = "odysseus-llm"
-description = "LLM provider adapters, streaming parsers, and the fallback router."
+description = "LLM provider request shaping: the payload builders and the local-cache affinity gate."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,3 +10,6 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+serde_json = { workspace = true }

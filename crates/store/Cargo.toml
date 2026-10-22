@@ -15,6 +15,7 @@ workspace = true
 odysseus-domain = { workspace = true }
 rusqlite = { workspace = true }
 sqlite-vec = { workspace = true }
+base64 = { workspace = true }
 fernet = { workspace = true }
 bcrypt = { workspace = true }
 getrandom = { workspace = true }

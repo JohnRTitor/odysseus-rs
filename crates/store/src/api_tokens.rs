@@ -64,6 +64,7 @@ use std::{
 
 use {
     crate::{Store, StoreError, blocking::spawn_blocking},
+    base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD},
     rusqlite::{OptionalExtension, params},
     thiserror::Error,
 };
@@ -527,6 +528,13 @@ impl std::fmt::Debug for RawApiToken {
 /// `secrets.token_urlsafe(32)` is base64url of 32 random bytes with `=` padding
 /// stripped. 32 mod 3 == 2, so the encoding is always exactly 43 characters.
 ///
+/// The encoding is the `base64` crate's `URL_SAFE_NO_PAD` engine: base64url over
+/// the alphabet `A-Za-z0-9-_`, unpadded. It is byte-identical to the hand-rolled
+/// encoder it replaced — the token body is **stored**, and a token is only ever
+/// recognised by the bcrypt hash over the whole `ody_…` string, so one changed
+/// character would invalidate every token already in the field. The known-answer
+/// test below pins that equivalence.
+///
 /// # Errors
 ///
 /// Returns [`TokenError::Hash`] if the OS entropy source fails. Failing closed
@@ -536,40 +544,13 @@ pub fn mint_raw_token() -> Result<RawApiToken, TokenError> {
     let mut bytes = [0u8; TOKEN_ENTROPY_BYTES];
     getrandom::fill(&mut bytes)
         .map_err(|e| TokenError::Hash(format!("no entropy for a token: {e}")))?;
-    let body = base64url_nopad(&bytes);
+    let body = URL_SAFE_NO_PAD.encode(bytes);
     debug_assert_eq!(
         body.len(),
         TOKEN_BODY_CHARS,
         "base64 of 32 bytes is 43 chars"
     );
     Ok(RawApiToken(format!("{TOKEN_PREFIX}{body}").into()))
-}
-
-/// base64url without padding, over the standard alphabet `A-Za-z0-9-_`.
-///
-/// Hand-rolled because the store crate has no `base64` dependency and
-/// `fernet` does not re-export one (AGENTS.md §12.3: check the stdlib and what is
-/// already there before adding a crate).
-fn base64url_nopad(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = chunk.get(1).copied().map_or(0, u32::from);
-        let b2 = chunk.get(2).copied().map_or(0, u32::from);
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-
-        // 3 input bytes -> 4 sextets; 2 -> 3; 1 -> 2. Integer division alone gets
-        // the 2-byte case wrong (2*4/3 == 2), which would silently mint a 42-char
-        // token, so round up: ceil(len*8/6).
-        let full = (chunk.len() * 8).div_ceil(6);
-        for i in 0..full {
-            let shift = 18 - i * 6;
-            out.push(ALPHABET[((triple >> shift) & 0x3f) as usize] as char);
-        }
-    }
-    out
 }
 
 /// A row id: the first 8 hex characters of a version-4 UUID.
@@ -1571,7 +1552,9 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApiTokenRecord> {
 
 #[cfg(test)]
 mod tests {
-    use {super::*, std::sync::Mutex as StdMutex};
+    use {
+        super::*, base64::engine::general_purpose::URL_SAFE_NO_PAD, std::sync::Mutex as StdMutex,
+    };
 
     /// A fixed clock, so timestamps in tests are deterministic.
     #[derive(Debug)]
@@ -1644,25 +1627,73 @@ mod tests {
     #[test]
     fn base64url_of_32_bytes_is_43_chars_with_no_padding() {
         for seed in 0u8..=255 {
-            let encoded = base64url_nopad(&[seed; 32]);
+            let encoded = URL_SAFE_NO_PAD.encode([seed; 32]);
             assert_eq!(encoded.len(), 43, "seed {seed}");
             assert!(!encoded.contains('='), "seed {seed}");
         }
-        assert_eq!(base64url_nopad(&[0u8; 32]).len(), 43);
+        assert_eq!(URL_SAFE_NO_PAD.encode([0u8; 32]).len(), 43);
         // Known-answer check on the 2-byte tail: 0xfb 0xfb, zero-padded to 18 bits,
         // is 111110 111111 101100 -> 62, 63, 44 -> "-_s" in the url-safe alphabet.
-        assert!(base64url_nopad(&[0xfbu8; 32]).ends_with("-_s"));
+        assert!(URL_SAFE_NO_PAD.encode([0xfbu8; 32]).ends_with("-_s"));
         // The tail lengths, which integer division alone gets wrong for 2 bytes.
         assert_eq!(
-            base64url_nopad(&[0u8; 1]).len(),
+            URL_SAFE_NO_PAD.encode([0u8; 1]).len(),
             2,
             "a 1-byte tail is 2 chars"
         );
         assert_eq!(
-            base64url_nopad(&[0u8; 2]).len(),
+            URL_SAFE_NO_PAD.encode([0u8; 2]).len(),
             3,
             "a 2-byte tail is 3 chars"
         );
+    }
+
+    /// The encoder is byte-identical to the hand-rolled one it replaced.
+    ///
+    /// Token bodies are **stored**: a token minted before this crate took the
+    /// `base64` dependency is only ever recognised by the bcrypt hash over the
+    /// whole `ody_…` string, so a single changed character in the encoding would
+    /// invalidate every token already in the field — silently, as a 401 rather
+    /// than as an error.
+    ///
+    /// The expected strings are therefore the *stored format*, not a fresh
+    /// opinion about it: they were produced by the hand-rolled encoder this
+    /// replaced, and agree with Python's `base64.urlsafe_b64encode`. The inputs
+    /// cover the lengths where padding differs (1, 2 and 3 bytes), the empty
+    /// input, the 32-byte length a real token body uses, and an all-`0xff`
+    /// input, which exercises every bit pattern at once.
+    #[test]
+    fn the_base64url_encoder_is_byte_identical_to_the_one_it_replaced() {
+        let cases: [(&str, &[u8], &str); 13] = [
+            ("empty", b"", ""),
+            ("one zero byte", b"\x00", "AA"),
+            ("one 0xff byte", b"\xff", "_w"),
+            ("two zero bytes", b"\x00\x00", "AAA"),
+            ("two 0xff bytes", b"\xff\xff", "__8"),
+            ("two 0xfb bytes", b"\xfb\xfb", "-_s"),
+            ("three zero bytes", b"\x00\x00\x00", "AAAA"),
+            ("three 0xff bytes", b"\xff\xff\xff", "____"),
+            ("four zero bytes", b"\x00\x00\x00\x00", "AAAAAA"),
+            ("four 0xff bytes", b"\xff\xff\xff\xff", "_____w"),
+            (
+                "32 zero bytes",
+                &[0u8; 32],
+                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            ),
+            (
+                "32 0xff bytes",
+                &[0xffu8; 32],
+                "__________________________________________8",
+            ),
+            (
+                "32 0xfb bytes",
+                &[0xfbu8; 32],
+                "-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_s",
+            ),
+        ];
+        for (name, input, expected) in cases {
+            assert_eq!(URL_SAFE_NO_PAD.encode(input), expected, "{name}");
+        }
     }
 
     #[test]

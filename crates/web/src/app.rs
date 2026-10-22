@@ -415,6 +415,8 @@ pub fn router(state: &AppState) -> Router {
 fn base(state: &AppState) -> Router {
     Router::new()
         .merge(crate::routes::auth::routes())
+        .merge(crate::routes::model_endpoints::routes())
+        .merge(crate::routes::oauth::routes())
         .route("/api/health", get(crate::routes::system::health))
         .route("/api/version", get(crate::routes::system::version))
         .route("/api/ready", get(crate::routes::system::ready))
@@ -504,6 +506,7 @@ pub fn secured(state: &AppState) -> Router {
         .layer(cors_layer())
         .layer(compression_layer())
         .layer(axum::middleware::from_fn(security::attach_security_headers))
+        .layer(axum::middleware::from_fn(crate::routes::inject_defaults))
 }
 
 /// The full stack **without** the authentication gate.
@@ -525,6 +528,7 @@ pub fn router_without_auth(state: &AppState) -> Router {
         .layer(cors_layer())
         .layer(compression_layer())
         .layer(axum::middleware::from_fn(security::attach_security_headers))
+        .layer(axum::middleware::from_fn(crate::routes::inject_defaults))
 }
 
 #[cfg(test)]
