@@ -314,7 +314,7 @@ vertical slice.
 
 ## Phase 7 — Context, memory, RAG
 
-- [ ] T0800 Token budget: `agent_input_token_budget = 6000` auto sentinel, hard max 200 000, max 90 messages
+- [ ] T0800 Token budget: `agent_input_token_budget = 6000` auto sentinel, hard max 200 000, max 90 messages — the pure budget computation is ported and gated (`odysseus-agent/src/budget.rs`, 129 recorded cases); unticked until the agent loop calls it and the 90-message cap lands
 - [ ] T0801 Per-route trimming; strip internal `_protected` markers
 - [ ] T0802 Context compaction — speculative per candidate; only the winner's state applies
 - [ ] T0803 Context preface assembly — **untrusted content never enters `system`** — the framing helper is ported and gated (`odysseus-agent/src/prompt_security.rs`, 350 recorded cases); unticked until context assembly calls it (T0820)

@@ -2,12 +2,13 @@
 
 The `/tmp/opencode/probe_*` crate paths are disposable bridge crates, not committed code. The shipped Rust lives in `crates/*` (see `MAP.md`). Regenerate this file from the Python repo with `rust-anything map . --crates <each probe dir> --write`.
 
-3 of 149 units have a Rust port; no original changed since it was recorded.
+4 of 149 units have a Rust port; no original changed since it was recorded.
 
 ## Ports
 
 | Unit | Crate | In Rust | Kept in the original | Cases | Last diff | Original |
 | --- | --- | --- | --- | ---: | ---: | --- |
+| `src/context_budget.py` | `/tmp/opencode/probe_context_budget` | `compute_input_token_budget`, `budget_is_explicit` | - | 129 | 129/129 | unchanged |
 | `src/prompt_security.py` | `/tmp/opencode/probe_prompt_security` | `untrusted_context_message` | - | 350 | 350/350 | unchanged |
 | `src/settings_scrub.py` | `/tmp/opencode/probe_settings_scrub` | `is_secret_key`, `scrub_settings` | - | 290 | 290/290 | unchanged |
 | `src/text_helpers.py` | `/tmp/opencode/probe_text_helpers` | `normalize_thinking_markup`, `strip_think`, `strip_thinking` | - | 225 | 225/225 | unchanged |
@@ -44,7 +45,6 @@ In the order `analyze` suggests.
 | `services/stt/` | 178 | 2 | 94 |
 | `src/bg_monitor.py` | 147 | 1 | 83 |
 | `src/constants.py` | 113 | 1 | 92 |
-| `src/context_budget.py` | 67 | 2 | 100 |
 | `src/document_actions.py` | 168 | 1 | 70 |
 | `src/markitdown_runtime.py` | 89 | 3 | 86 |
 | `src/memory.py` | 387 | 4 | 63 |

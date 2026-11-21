@@ -35,6 +35,7 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `src/text_helpers.py` | pass | 225/225 | `crates/domain/src/thinking.rs` | No — streaming renderer T0525 does not exist |
 | `src/settings_scrub.py` | pass | 290/290 | `crates/store/src/settings.rs` | No — settings API T2100/T2101 does not exist |
 | `src/prompt_security.py` | pass | 350/350 | `crates/agent/src/prompt_security.rs` | No — context preface T0803 does not exist |
+| `src/context_budget.py` | pass | 129/129 | `crates/agent/src/budget.rs` | No — agent loop T0800 does not exist |
 
 The bridge crates used to record and gate these are **outside the repository**
 (`/tmp/opencode/probe_*`). They are reproducible with
