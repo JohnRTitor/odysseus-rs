@@ -33,9 +33,15 @@ use crate::{MigrationReport, Result};
 const BASELINE: &str = include_str!("../migrations/0001_baseline.sql");
 /// T0308: pending OAuth device-flow sessions.
 const STEP_2: &str = include_str!("../migrations/0002_pending_device_flows.sql");
+/// T0047 follow-up: epoch-seconds REALs in the datetime columns → the naive-UTC
+/// TEXT the Python's SQLAlchemy dialect writes. Without this, a database written
+/// by an earlier Rust build is unreadable by the Python (its result processor
+/// calls `str.strip()` on the value) and sorts wrongly (SQLite orders TEXT after
+/// REAL).
+const STEP_3: &str = include_str!("../migrations/0003_datetime_text.sql");
 
 /// The schema version this build expects.
-pub const TARGET_VERSION: u32 = 2;
+pub const TARGET_VERSION: u32 = 3;
 
 /// Version bookkeeping lives in a table that is itself created if absent, so
 /// the very first run on a fresh database works.
@@ -91,6 +97,11 @@ pub fn migrate(conn: &Connection) -> Result<MigrationReport> {
         applied.push("0002_pending_device_flows");
     }
 
+    if from <= 2 {
+        conn.execute_batch(STEP_3)?;
+        applied.push("0003_datetime_text");
+    }
+
     // Future steps are appended here, each bumping `to` by one. Do not edit
     // `0001_baseline.sql` once a release has shipped it: databases that already
     // applied it will never re-run it, so a silent edit would produce two
@@ -110,7 +121,7 @@ pub fn migrate(conn: &Connection) -> Result<MigrationReport> {
 #[cfg(test)]
 mod tests {
     use {
-        super::{BASELINE, migrate},
+        super::{BASELINE, CREATE_VERSION_TABLE, STEP_2, migrate},
         crate::pool,
     };
 
@@ -146,6 +157,75 @@ mod tests {
         (count("table"), count("index"), count("trigger"))
     }
 
+    /// The step-3 migration is not a no-op on a database an earlier Rust build
+    /// wrote: its epoch-seconds REALs must become the Python's naive-UTC TEXT.
+    /// A migration that only bumps the version would leave the interop defect
+    /// in place while reporting success.
+    #[test]
+    fn step_three_converts_legacy_epoch_reals_to_python_text() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        pool::configure(&conn).unwrap();
+        // Build the schema up to version 2 only, then write the way the earlier
+        // build did.
+        conn.execute_batch(CREATE_VERSION_TABLE).unwrap();
+        conn.execute_batch(BASELINE).unwrap();
+        conn.execute_batch(STEP_2).unwrap();
+        conn.execute(
+            "INSERT INTO schema_version(version, note) VALUES (2, 'legacy')",
+            [],
+        )
+        .unwrap();
+
+        let instant = 1_780_305_360.0_f64; // 2026-06-01T09:16:00Z, Python's own vector
+        conn.execute(
+            "INSERT INTO sessions(id, name, endpoint_url, model, created_at, updated_at, last_accessed, last_message_at) \
+             VALUES ('s1', 'legacy', 'http://localhost:11434/v1', 'm', ?1, ?1, ?1, ?1)",
+            rusqlite::params![instant],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chat_messages(id, session_id, role, content, timestamp) \
+             VALUES ('m1', 's1', 'user', 'hello', ?1)",
+            rusqlite::params![instant],
+        )
+        .unwrap();
+
+        let report = migrate(&conn).unwrap();
+        assert_eq!(report.from, 2);
+        assert_eq!(report.to, 3);
+        assert!(report.applied.contains(&"0003_datetime_text"));
+
+        for column in [
+            "created_at",
+            "updated_at",
+            "last_accessed",
+            "last_message_at",
+        ] {
+            let stored: String = conn
+                .query_row(
+                    &format!("SELECT typeof({column}) || '|' || CAST({column} AS TEXT) FROM sessions WHERE id = 's1'"),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(
+                stored.starts_with("text|2026-06-01 09:16:00.000000"),
+                "sessions.{column} was not converted: {stored}"
+            );
+        }
+        let stored: String = conn
+            .query_row(
+                "SELECT typeof(timestamp) || '|' || CAST(timestamp AS TEXT) FROM chat_messages WHERE id = 'm1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            stored.starts_with("text|2026-06-01 09:16:00.000000"),
+            "chat_messages.timestamp was not converted: {stored}"
+        );
+    }
+
     #[test]
     fn baseline_applies_to_an_empty_database() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -153,10 +233,14 @@ mod tests {
         let report = migrate(&conn).unwrap();
 
         assert_eq!(report.from, 0);
-        assert_eq!(report.to, 2);
+        assert_eq!(report.to, 3);
         assert_eq!(
             report.applied,
-            vec!["0001_baseline", "0002_pending_device_flows"]
+            vec![
+                "0001_baseline",
+                "0002_pending_device_flows",
+                "0003_datetime_text"
+            ]
         );
         assert!(!report.is_noop());
     }
@@ -224,8 +308,8 @@ mod tests {
         // Second run must be a no-op, not a re-apply that would fail on
         // "table already exists".
         let second = migrate(&conn).unwrap();
-        assert_eq!(second.from, 2);
-        assert_eq!(second.to, 2);
+        assert_eq!(second.from, 3);
+        assert_eq!(second.to, 3);
         assert!(second.is_noop(), "second migrate() must do nothing");
 
         let third = migrate(&conn).unwrap();

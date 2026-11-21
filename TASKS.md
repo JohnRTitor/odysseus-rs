@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 111 / 489 complete · 4 blocked · Phase 0 in progress
+**Status:** 115 / 489 complete · 4 blocked · Phase 3 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F140 PDF rasterisation is licence-blocked (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -207,10 +207,10 @@ vertical slice.
 - [x] T0405 Response cache keyed on `{url, model, messages, temp, max_tokens, header_identity}` — **credential identity hashed, never the secret** — `crates/llm/src/response_cache.rs`. The key is `SHA-256` of a canonical JSON document whose `header_identity` is itself a `SHA-256` of the sorted, lower-cased header pairs. Because the encoding matches Python's `json.dumps` exactly, the Rust port and the Python produce the **same digest** — the tests assert against `hashlib` values computed from the Python source. The credential only ever enters the key as a digest: `CacheKey` and `CredentialIdentity` are `[u8; 32]`, and the raw secret is absent from the key, the key's `Debug`, the cache's `Debug` and the entry's `Debug`, each asserted. The answer is additionally scrubbed of the credential before it is cached **and** before it is returned, so a provider that echoes the key yields the same redacted text on a hit and a miss
 - [x] T0406 Anthropic payload: temp clamp [0,1], omit temp for Opus 4.7+, prompt caching, `Bearer`→`x-api-key` — already delivered by the T0314 payload builders and their 21 tests: the clamp, the twelve-model omission list, the prompt-cache breakpoint condition (tools present **or** system text over 4000 chars), the `tool_result`/`tool_use` translation, the `image_url` → image-block translation, and the header rewrite. The version gate is additionally covered by a `proptest` comparing it against a transcription of the Python's regex
 - [x] T0407 OpenAI payload: `stream_options.include_usage` except OpenRouter/Groq; `max_completion_tokens` for o1/o3/o4/gpt-4.5/gpt-5; `think:false` for Ollama thinking models — `max_completion_tokens` and `think:false` came with the T0314 builders; `stream_options` was added here, together with the `stream` parameter the OpenAI builder did not have. The OpenRouter/Groq exclusion is keyed on the same provider name the Python's `_detect_provider` returns, and the Ollama `think:false` rule on the Python's own `_is_ollama_openai_compat_url` + `_supports_thinking` pair
-- [ ] T0408 Chat route, JSON only
-- [ ] T0409 Session context assembly + date injection as a `user` message
-- [ ] T0410 Persist the assistant message
-- [ ] T0411 **TEST: `None` vs `""` content distinction** — Gemini/Ollama 400 on empty-string with `tool_calls`
+- [x] T0408 Chat route, JSON only
+- [x] T0409 Session context assembly + date injection as a `user` message
+- [x] T0410 Persist the assistant message
+- [x] T0411 **TEST: `None` vs `""` content distinction** — Gemini/Ollama 400 on empty-string with `tool_calls`
 - [x] T0412 **TEST: response cache cannot serve one account's reply under another's route** — two credentials produce **two** provider requests and two cache entries, and the repeat of the first credential is served from the cache with no third request. Asserted in both directions: a different credential does not hit another's entry, and the same credential does
 - [x] T0413 **TEST: KV-cache prefix stays byte-identical across turns** — the consolidated system text is byte-identical across turns and equals the Python's expected string; the per-turn timestamp appears only in a `user` message; the two serialised payloads share a byte prefix covering the whole system message; and **changed instructions do change the prefix** — the Python's regression guard, which is the assertion that would catch a prefix silently drifting
 

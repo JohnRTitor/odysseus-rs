@@ -36,12 +36,16 @@
 //! and a SQLAlchemy session, and every one of their behaviours that is
 //! worth keeping is a pure decision that can be asserted exactly.
 //!
-//! The transport is a trait rather than an HTTP client, for the reason
-//! `crates/web/src/routes/mod.rs` gives: this crate's `Cargo.toml` does not
-//! carry an HTTP stack, and a test that reached the network would not be a
-//! test. The same seam carries the clock, the backoff, the cooldown and the
-//! cache: a test drives the whole machinery around a call without a network,
-//! without a wall clock and without a sleep.
+//! The transport is a trait, for the reason `crates/web/src/routes/mod.rs`
+//! gives: a test that reached the network would not be a test. The same seam
+//! carries the clock, the backoff, the cooldown and the cache: a test drives
+//! the whole machinery around a call without a network, without a wall clock
+//! and without a sleep.
+//!
+//! The trait has a real implementation too — [`llm_call::ReqwestTransport`],
+//! over `reqwest`'s blocking client, which `AGENTS.md` §8 sanctions for this
+//! crate — so the production path is not a stub. It is a *blocking* client,
+//! so the call belongs on a blocking task (`AGENTS.md` §6, D11).
 
 #![deny(missing_docs)]
 

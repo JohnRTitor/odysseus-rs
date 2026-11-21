@@ -67,6 +67,29 @@
 //! `owner_filter` (`src/auth_helpers.py:191-199`), which also admits a shared
 //! row. That difference is reproduced and documented on
 //! [`SessionStore::list_enriched`].
+//!
+//! # The datetime columns hold the Python's text, not a number
+//!
+//! Every write below that touches `sessions.created_at`, `sessions.updated_at`,
+//! `sessions.last_accessed`, `sessions.last_message_at` or
+//! `chat_messages.timestamp` writes the **naive-UTC text** the Python's
+//! SQLAlchemy dialect writes — `YYYY-MM-DD HH:MM:SS.ffffff` — through
+//! [`crate::datetime::format_secs`].
+//!
+//! It used to write epoch seconds as a number, and that was an interoperability
+//! defect rather than a cosmetic one: SQLAlchemy's SQLite `DATETIME` result
+//! processor calls `str.strip()` on the stored value and raises
+//! `AttributeError` on a float, so a database written here was **not readable
+//! by the Python**. See [`crate::datetime`] for the whole argument.
+//!
+//! The *read* side was already tolerant — [`epoch`] reads the text, a number or
+//! `NULL` — and stays that way, because a store that cannot read the rows an
+//! earlier build wrote cannot be the store that repairs them.
+//!
+//! The public types are unchanged: [`SessionMeta`] still carries its four
+//! timestamps as `f64` epoch seconds, because the web layer reads them that way
+//! and a change there is a change to somebody else's API. The conversion
+//! happens at the column boundary, in both directions.
 
 use std::{
     collections::BTreeMap,
@@ -193,10 +216,11 @@ impl SessionMeta {
 /// Reads a timestamp column into the epoch seconds the metadata carries.
 ///
 /// A timestamp column may hold the **text** the Python wrote — SQLAlchemy's
-/// `YYYY-MM-DD HH:MM:SS.ffffff` — or a **number** this crate wrote. A plain
-/// `row.get::<f64>` reads the number and fails on the text with
-/// `InvalidColumnType`, which would make every read of a Python-written
-/// database an error. [`crate::datetime::column_secs`] reads both.
+/// `YYYY-MM-DD HH:MM:SS.ffffff` — or a **number** an earlier build of this
+/// crate wrote. A plain `row.get::<f64>` reads the number and fails on the
+/// text with `InvalidColumnType`, which would make every read of a
+/// Python-written database an error. [`crate::datetime::column_secs`] reads
+/// both.
 ///
 /// The value is zero when the column is `NULL` or holds something that is not
 /// a timestamp, which is what the Python's `getattr(..., None)` amounts to for
@@ -644,6 +668,9 @@ impl SessionStore {
     /// caller-supplied because there is no correct way to create a session that is
     /// already archived.
     ///
+    /// `created_at` and `updated_at` are written in the Python's naive-UTC text
+    /// form, so the row is readable by the Python's own session routes.
+    ///
     /// # Errors
     ///
     /// Returns [`SessionError::Db`] if the insert fails, including the
@@ -658,13 +685,14 @@ impl SessionStore {
             rag,
             now,
         } = new;
+        let stamp = datetime::format_secs(now);
         blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
             conn.execute(
                 "INSERT INTO sessions
                     (id, name, endpoint_url, model, owner, rag, archived, is_important,
                      message_count, headers, mode, folder, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, 0, '{}', '', '', ?7, ?7)",
-                params![id, name, endpoint_url, model, owner, rag, now],
+                params![id, name, endpoint_url, model, owner, rag, stamp],
             )?;
             Ok(())
         })
@@ -757,10 +785,11 @@ impl SessionStore {
         // setter below without a stringly-typed round trip through SQL.
         let target = id.to_owned();
         let key = target.clone();
+        let stamp = datetime::format_secs(now);
         blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
             conn.execute(
                 "UPDATE sessions SET is_important = ?2, updated_at = ?3 WHERE id = ?1",
-                params![key, important, now],
+                params![key, important, stamp],
             )?;
             Ok(())
         })
@@ -777,10 +806,11 @@ impl SessionStore {
     pub async fn set_archived(&self, id: &str, archived: bool, now: f64) -> Result<()> {
         let target = id.to_owned();
         let key = target.clone();
+        let stamp = datetime::format_secs(now);
         blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
             conn.execute(
                 "UPDATE sessions SET archived = ?2, updated_at = ?3 WHERE id = ?1",
-                params![key, archived, now],
+                params![key, archived, stamp],
             )?;
             Ok(())
         })
@@ -797,10 +827,11 @@ impl SessionStore {
     pub async fn touch(&self, id: &str, now: f64) -> Result<()> {
         let target = id.to_owned();
         let key = target.clone();
+        let stamp = datetime::format_secs(now);
         blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
             conn.execute(
                 "UPDATE sessions SET last_accessed = ?2 WHERE id = ?1",
-                params![key, now],
+                params![key, stamp],
             )?;
             Ok(())
         })
@@ -888,8 +919,9 @@ impl SessionStore {
         let target = id.to_owned();
         let key = target.clone();
         let value = value.to_owned();
+        let stamp = datetime::format_secs(now);
         blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
-            conn.execute(&statement, params![key, value, now])?;
+            conn.execute(&statement, params![key, value, stamp])?;
             Ok(())
         })
         .await?;
@@ -932,6 +964,7 @@ impl SessionStore {
         } = new;
         let target = id.clone();
         let key = id.clone();
+        let stamp = datetime::format_secs(now);
         let meta = self
             .in_transaction(move |conn| {
                 let tx = conn.transaction()?;
@@ -946,7 +979,7 @@ impl SessionStore {
                          message_count, headers, mode, folder, created_at, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, 0, '{}', '', '', ?7, ?7)
                      ON CONFLICT(id) DO NOTHING",
-                    params![key, name, endpoint_url, model, owner, rag, now],
+                    params![key, name, endpoint_url, model, owner, rag, stamp],
                 )?;
                 let meta = tx.query_row(
                     "SELECT * FROM sessions WHERE id = ?1",
@@ -1072,12 +1105,12 @@ impl SessionStore {
     /// # A caveat about the ordering
     ///
     /// SQLite orders a `TEXT` value **after** a `REAL` one, so a table whose
-    /// `chat_messages.timestamp` column holds both — the Python's text and this
-    /// crate's numbers — does not sort chronologically across the two. The
-    /// ordering is right for a table written by one writer and wrong for a
-    /// table written by both. The fix is to write one format, which is the
-    /// change [`crate::datetime`] documents and which reaches
-    /// `session_search.rs` and `session_actions.rs` as well.
+    /// `chat_messages.timestamp` column holds both — the Python's text and the
+    /// numbers an earlier build of this crate wrote — does not sort
+    /// chronologically across the two. This crate writes the text form and
+    /// nothing else, so a database it has written holds one format and the
+    /// ordering is right; a database an earlier build wrote has to be migrated
+    /// before its ordering is right again.
     ///
     /// # Errors
     ///
@@ -1141,6 +1174,7 @@ impl SessionStore {
         let key = target.clone();
         let owner = owner.to_owned();
         let folder = folder.map(str::to_owned);
+        let stamp = datetime::format_secs(now);
         let changed = blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
             let scope = OwnerScope::only(&owner, "owner");
             let statement = format!(
@@ -1151,7 +1185,7 @@ impl SessionStore {
             let params = scope.bind(vec![
                 (":id", &key as &dyn ToSql),
                 (":folder", &folder as &dyn ToSql),
-                (":now", &now as &dyn ToSql),
+                (":now", &stamp as &dyn ToSql),
             ]);
             let changed = conn.execute(&statement, params.as_slice())?;
             Ok(changed)
@@ -1190,6 +1224,7 @@ impl SessionStore {
         let owner = owner.to_owned();
         let model = model.to_owned();
         let endpoint_url = endpoint_url.to_owned();
+        let stamp = datetime::format_secs(now);
         let changed = blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
             let scope = OwnerScope::only(&owner, "owner");
             let statement = format!(
@@ -1205,7 +1240,7 @@ impl SessionStore {
                 (":id", &key as &dyn ToSql),
                 (":model", &model as &dyn ToSql),
                 (":endpoint_url", &endpoint_url as &dyn ToSql),
-                (":now", &now as &dyn ToSql),
+                (":now", &stamp as &dyn ToSql),
             ]);
             let changed = conn.execute(&statement, params.as_slice())?;
             Ok(changed)
@@ -1246,6 +1281,7 @@ impl SessionStore {
         let owner = owner.to_owned();
         let json = serde_json::to_string(headers)
             .map_err(|error| SessionError::Db(StoreError::Json(error)))?;
+        let stamp = datetime::format_secs(now);
         let changed = blocking::with_conn(self.store.clone(), move |conn| -> Result<_> {
             let scope = OwnerScope::only(&owner, "owner");
             let statement = format!(
@@ -1256,7 +1292,7 @@ impl SessionStore {
             let params = scope.bind(vec![
                 (":id", &key as &dyn ToSql),
                 (":headers", &json as &dyn ToSql),
-                (":now", &now as &dyn ToSql),
+                (":now", &stamp as &dyn ToSql),
             ]);
             let changed = conn.execute(&statement, params.as_slice())?;
             Ok(changed)
@@ -1304,6 +1340,7 @@ impl SessionStore {
     pub async fn truncate(&self, session_id: &str, keep_count: usize, now: f64) -> Result<usize> {
         let target = session_id.to_owned();
         let key = target.clone();
+        let stamp = datetime::format_secs(now);
         let removed = self
             .in_transaction(move |conn| {
                 let tx = conn.transaction()?;
@@ -1334,7 +1371,7 @@ impl SessionStore {
                         SET message_count = (SELECT COUNT(*) FROM chat_messages WHERE session_id = ?1),
                             updated_at = ?2
                       WHERE id = ?1",
-                    params![key, now],
+                    params![key, stamp],
                 )?;
                 tx.commit()?;
                 Ok(deleted)
@@ -1364,6 +1401,7 @@ impl SessionStore {
     ) -> Result<()> {
         let target = session_id.to_owned();
         let key = target.clone();
+        let stamp = datetime::format_secs(now);
         self.in_transaction(move |conn| {
             let tx = conn.transaction()?;
             tx.execute("DELETE FROM chat_messages WHERE session_id = ?1", [&key])?;
@@ -1377,7 +1415,7 @@ impl SessionStore {
                         &message.role,
                         &message.content,
                         &message.metadata,
-                        message.timestamp
+                        datetime::format_secs(message.timestamp)
                     ],
                 )?;
             }
@@ -1388,7 +1426,7 @@ impl SessionStore {
                     SET message_count = (SELECT COUNT(*) FROM chat_messages WHERE session_id = ?1),
                         last_message_at = ?2, last_accessed = ?2, updated_at = ?2
                   WHERE id = ?1",
-                params![key, now],
+                params![key, stamp],
             )?;
             tx.commit()?;
             Ok(())
@@ -1483,7 +1521,7 @@ impl SessionStore {
                     &message.role,
                     &message.content,
                     &message.metadata,
-                    message.timestamp
+                    datetime::format_secs(message.timestamp)
                 ],
             )?;
             // Authoritative by construction: same transaction, so it counts this row.
@@ -1494,7 +1532,7 @@ impl SessionStore {
                         last_accessed = ?2,
                         updated_at = ?2
                   WHERE id = ?1",
-                params![&key, message.timestamp],
+                params![&key, datetime::format_secs(message.timestamp)],
             )?;
             tx.commit()?;
             Ok(())

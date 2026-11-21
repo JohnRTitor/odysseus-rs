@@ -25,10 +25,28 @@
 //!
 //! No wall clock: `now` is passed in, so the boundaries are exact and the tests
 //! need no sleep (AGENTS.md §11).
+//!
+//! # The timestamp columns hold the Python's text
+//!
+//! `sessions.created_at` and `sessions.last_accessed` hold the naive-UTC
+//! **text** the Python's SQLAlchemy dialect writes — `YYYY-MM-DD HH:MM:SS.ffffff`
+//! — and this module reads them as **values**, parsed by [`crate::datetime`].
+//! A reader that asked SQLite for an `f64` would fail on the text with
+//! `InvalidColumnType`, which would make every cleanup pass of a Python-written
+//! database an error.
+//!
+//! A value that is present but is not a timestamp is **refused**, not read as
+//! "no age check": the pass deletes rows, and a row whose age cannot be read
+//! must not be deleted on the strength of a guess. The Python's own reader
+//! raises on such a value too.
 
-use {rusqlite::Connection, serde::Serialize};
+use {
+    rusqlite::{Connection, Row, types::Type},
+    serde::Serialize,
+    thiserror::Error,
+};
 
-use crate::{Store, StoreError, blocking::with_conn};
+use crate::{Store, StoreError, blocking::with_conn, datetime};
 
 /// Seconds in a day, as `f64` to match the timestamp columns.
 const SECS_PER_DAY: f64 = 86_400.0;
@@ -195,7 +213,9 @@ pub fn classify(
 ///
 /// # Errors
 ///
-/// Returns [`StoreError`] if the query fails.
+/// Returns [`StoreError`] if the query fails, and [`StoreError::Sqlite`] if a
+/// timestamp column holds a value that is not a timestamp. The pass deletes
+/// rows, so a value it cannot read is refused rather than treated as absent.
 pub fn load_rows(conn: &Connection) -> Result<Vec<CleanupRow>, StoreError> {
     let mut stmt = conn.prepare(
         "SELECT id, archived, is_important, message_count, created_at, last_accessed
@@ -207,8 +227,8 @@ pub fn load_rows(conn: &Connection) -> Result<Vec<CleanupRow>, StoreError> {
             archived: row.get::<_, Option<bool>>(1)?.unwrap_or(false),
             is_important: row.get::<_, Option<bool>>(2)?.unwrap_or(false),
             message_count: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
-            created_at: row.get::<_, Option<f64>>(4)?,
-            last_accessed: row.get::<_, Option<f64>>(5)?,
+            created_at: epoch(row, 4, "created_at")?,
+            last_accessed: epoch(row, 5, "last_accessed")?,
         })
     })?;
 
@@ -217,6 +237,38 @@ pub fn load_rows(conn: &Connection) -> Result<Vec<CleanupRow>, StoreError> {
         out.push(row?);
     }
     Ok(out)
+}
+
+/// Reads a timestamp column into the epoch seconds the row carries.
+///
+/// `None` when the column is `NULL`: a column with no value is absent, and the
+/// pass treats the two nullable columns differently on purpose.
+///
+/// A value that is present but is not a timestamp is an error, not a `None`:
+/// the pass deletes rows, and "no age check" would delete a row whose age it
+/// simply could not read.
+fn epoch(row: &Row<'_>, index: usize, column: &'static str) -> rusqlite::Result<Option<f64>> {
+    let value = row.get_ref(index)?;
+    datetime::column_micros_strict(&value)
+        .map(|micros| micros.map(datetime::micros_to_secs))
+        .map_err(|source| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                Type::Text,
+                Box::new(CorruptTimestamp { column, source }),
+            )
+        })
+}
+
+/// A timestamp column that holds something that is not a timestamp.
+#[derive(Debug, Error)]
+#[error("sessions.{column} holds a value that is not a timestamp: {source}")]
+struct CorruptTimestamp {
+    /// The column the value came from.
+    column: &'static str,
+    /// What the reader found.
+    #[source]
+    source: datetime::NotATimestamp,
 }
 
 /// Applies one cleanup pass, deleting empty sessions and archiving stale ones.
@@ -296,10 +348,13 @@ fn apply_decisions(
         // so this only removes the rows.
         conn.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
     }
+    // `updated_at` is written in the Python's naive-UTC text form, like every
+    // other `DateTime` column the store writes.
+    let stamp = datetime::format_secs(now);
     for id in to_archive {
         conn.execute(
             "UPDATE sessions SET archived = 1, updated_at = ?2 WHERE id = ?1",
-            rusqlite::params![id, now],
+            rusqlite::params![id, stamp],
         )?;
     }
     Ok(())

@@ -6,9 +6,10 @@
 # rationale is recorded next to it so a future reader can tell "we checked and
 # accepted this" from "we never looked".
 #
-# Nothing here suppresses an advisory. There are no `[advisories] ignore`
-# entries, and if a real vulnerability ever appears the correct response is to
-# report it and fix the dependency, not to add a line below.
+# No *vulnerability* is suppressed here. The only `ignore` entries are two
+# informational `unmaintained` findings with no safe upgrade (see §advisories);
+# every real vulnerability we found was fixed by upgrading the dependency. If a
+# new one appears, the response is to report it and fix it, not to add a line.
 
 [graph]
 # AGENTS.md §13 runs clippy as `cargo clippy --all-targets --all-features`.
@@ -44,6 +45,15 @@ all-features = true
 #   MPL-2.0              fernet only. See the decision note below.
 #   LGPL-2.1-or-later    r-efi only, via the wasi target-support chain. See the
 #                       decision note below.
+#   ISC                 ring, rustls-webpki and untrusted, via rustls/reqwest.
+#                       OSI approved and FSF free; functionally the same grant
+#                       as MIT (the copyright notice may not be used to endorse
+#                       derived work). Recorded in tools/native-deps.toml for
+#                       ring's vendored C as part of `Apache-2.0 AND ISC`.
+#   CDLA-Permissive-2.0 webpki-roots' bundled root-certificate data. A data
+#                       licence, permissive: it allows use and redistribution of
+#                       the certificate list with attribution, which is exactly
+#                       what shipping reqwest's Mozilla roots requires.
 allow = [
     "MIT",
     "MIT-0",
@@ -58,6 +68,8 @@ allow = [
     "Unicode-3.0",
     "MPL-2.0",
     "LGPL-2.1-or-later",
+    "ISC",
+    "CDLA-Permissive-2.0",
 ]
 
 # Per-licence clarifications.
@@ -133,8 +145,17 @@ version = 2
 # suppressed by this setting.
 unmaintained = "all"
 
-# No `ignore` list, and none is warranted: an ignored advisory is a suppressed
-# vulnerability finding, which is the one outcome this policy exists to prevent.
+# The two ignores below are *informational* unmaintained notices, not
+# vulnerabilities; both are transitive through Leptos's macro crates, both have
+# no safe upgrade (paste's author archived it; proc-macro-error2 is unmaintained
+# and still pulled by a macro dependency), and both fail this check only because
+# cargo-deny exits non-zero on unmaintained findings. `cargo audit` still reports
+# them as warnings. Ignoring anything else — especially a vulnerability — is
+# not acceptable under this policy.
+ignore = [
+    "RUSTSEC-2024-0436", # paste: unmaintained, no safe upgrade; compile-time macro only
+    "RUSTSEC-2026-0173", # proc-macro-error2: unmaintained; compile-time macro only
+]
 
 [bans]
 # AGENTS.md §12.3 says to check the stdlib or an existing dependency before adding

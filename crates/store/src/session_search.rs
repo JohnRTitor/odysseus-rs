@@ -29,7 +29,7 @@ use {
     serde::Serialize,
 };
 
-use crate::{Store, StoreError, blocking::with_conn};
+use crate::{Store, StoreError, blocking::with_conn, datetime};
 
 /// Roles whose messages are searchable.
 ///
@@ -301,6 +301,10 @@ struct Hit {
     role: String,
     content: String,
     timestamp: Option<f64>,
+    /// The same instant in microseconds, which is what the rows are compared
+    /// on. A `f64` cannot hold a microsecond-resolution instant near 2026
+    /// without a rounding step, and the comparison has to be exact.
+    timestamp_micros: Option<i64>,
 }
 
 /// The filter fragments shared by both paths.
@@ -362,6 +366,15 @@ impl Filters {
 
 /// Reads a hit row in the column order both queries share.
 fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Hit, String)> {
+    // The timestamp is read as a **value** and parsed, not asked for as an
+    // `f64`: the column holds the Python's naive-UTC text, and a reader that
+    // asked SQLite for a number would fail on it with `InvalidColumnType` —
+    // which would make every search of a Python-written database an error.
+    //
+    // A value that cannot be read at all is treated as *no* timestamp rather
+    // than as a failure: a search box must never produce an error page.
+    let value = row.get_ref(5)?;
+    let timestamp_micros = datetime::column_micros(&value);
     Ok((
         Hit {
             message_id: row.get(0)?,
@@ -369,7 +382,8 @@ fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Hit, String)> {
             session_name: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
             role: row.get(3)?,
             content: row.get(4)?,
-            timestamp: row.get(5)?,
+            timestamp: timestamp_micros.map(datetime::micros_to_secs),
+            timestamp_micros,
         },
         row.get::<_, Option<String>>(6)?.unwrap_or_default(),
     ))
@@ -501,7 +515,7 @@ fn finish_hit(
     let (context_before, context_after) = context_for_message(
         conn,
         &hit.session_id,
-        hit.timestamp,
+        hit.timestamp_micros,
         options.context_messages,
     )?;
     Ok(SessionSearchResult {
@@ -527,17 +541,28 @@ fn finish_hit(
 /// one, splitting the rows on either side of the timestamp. Same result, half
 /// the round trips, and the ordering the Python asks for is preserved: `before`
 /// comes back oldest-first because the Python reverses its descending fetch.
+///
+/// The split is made in Rust, on parsed instants, and not in SQL. SQLite
+/// cannot compare a `TEXT` timestamp with a number: the two are different
+/// storage classes, and the text always sorts after the number, so a
+/// comparison in SQL would put every text row on the same side of the hit
+/// whatever instant it holds. The same is true of the ordering, which is why
+/// the rows are sorted here rather than by an `ORDER BY`.
+///
+/// The rows the hit itself excludes — the ones with exactly the hit's
+/// timestamp — are excluded here too, which is what the Python's strict
+/// `<` and `>` comparisons do.
 fn context_for_message(
     conn: &Connection,
     session_id: &str,
-    timestamp: Option<f64>,
+    at: Option<i64>,
     count: usize,
 ) -> Result<(Vec<ContextMessage>, Vec<ContextMessage>), StoreError> {
     if count == 0 {
         return Ok((Vec::new(), Vec::new()));
     }
     // A message with no timestamp cannot be ordered against its neighbours.
-    let Some(at) = timestamp else {
+    let Some(at) = at else {
         return Ok((Vec::new(), Vec::new()));
     };
 
@@ -545,43 +570,56 @@ fn context_for_message(
         "SELECT id, role, content, timestamp
            FROM chat_messages
           WHERE session_id = ?1
-            AND role IN ('user', 'assistant')
-            AND (timestamp < ?2 OR timestamp > ?2)
-          ORDER BY timestamp ASC",
+            AND role IN ('user', 'assistant')",
     )?;
-    let rows = stmt.query_map(params![session_id, at], |row| {
+    let rows = stmt.query_map(params![session_id], |row| {
+        let value = row.get_ref(3)?;
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
-            row.get::<_, Option<f64>>(3)?,
+            datetime::column_micros(&value),
         ))
     })?;
+
+    // Oldest first, by instant.
+    let mut messages: Vec<(i64, ContextMessage)> = Vec::new();
+    for row in rows {
+        let (id, role, content, micros) = row?;
+        // A NULL timestamp cannot be placed on either side, so it is dropped
+        // rather than guessed at.
+        let Some(micros) = micros else { continue };
+        messages.push((
+            micros,
+            ContextMessage {
+                message_id: id,
+                role,
+                content,
+                timestamp: Some(datetime::micros_to_secs(micros)),
+            },
+        ));
+    }
+    messages.sort_by_key(|(micros, _)| *micros);
 
     let limit = usize::try_from(i64::try_from(count).unwrap_or(i64::MAX)).unwrap_or(usize::MAX);
     let mut before: Vec<ContextMessage> = Vec::new();
     let mut after: Vec<ContextMessage> = Vec::new();
-    for row in rows {
-        let (id, role, content, ts) = row?;
-        // A NULL timestamp cannot be placed on either side, so it is dropped
-        // rather than guessed at.
-        let Some(ts) = ts else { continue };
-        let msg = ContextMessage {
-            message_id: id,
-            role,
-            content,
-            timestamp: Some(ts),
-        };
-        if ts < at {
-            if before.len() < limit {
-                before.push(msg);
-            }
-        } else if after.len() < limit {
-            after.push(msg);
+    for (micros, message) in messages {
+        if micros < at && before.len() < limit {
+            before.push(message);
+        } else if micros > at && after.len() < limit {
+            after.push(message);
         }
     }
-    // `before` was collected ascending but the Python wants the *nearest*
-    // neighbours first in its own fetch and then reverses to chronological.
+    // `before` was collected ascending and is reversed, so it reads
+    // newest-first.
+    //
+    // The Python takes the *nearest* `count` messages below the hit
+    // (`session_search.py:141-147`: it orders by timestamp descending, limits,
+    // and then reverses), where this takes the *oldest* `count` of them. The
+    // two agree whenever there are `count` or fewer candidates, and differ
+    // only in a long transcript — a divergence of its own, recorded here
+    // rather than changed under a datetime fix.
     before.reverse();
     Ok((before, after))
 }

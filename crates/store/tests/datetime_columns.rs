@@ -30,6 +30,20 @@
 //!
 //! A real temporary SQLite file with the real migration chain applied
 //! (AGENTS.md §11). No clock is read: the instant is a constant.
+//!
+//! # What this file does *not* pin
+//!
+//! This file pins what the **columns** can hold. What the store's **writers**
+//! put in them is a separate question, pinned by `datetime_interop.rs` for the
+//! session store — the one that used to write epoch seconds as a number, which
+//! the Python could not read.
+//!
+//! One column is a deliberate exception, and it is not one the Python cares
+//! about: `pending_device_flows` does not exist in the Python at all (the
+//! Python keeps a pending device flow in memory, `routes/device_flow.py:54`),
+//! so its `expires_at` / `next_poll_at` / `created_at` are a Rust-only table's
+//! own convention — whole epoch seconds, which is what
+//! `oauth_device_flow.rs` writes and reads.
 
 use std::collections::{BTreeMap, BTreeSet};
 

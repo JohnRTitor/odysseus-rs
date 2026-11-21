@@ -534,6 +534,30 @@ async fn a_sweep_is_scoped_to_one_owner() -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+/// A sweep with no owner sees **every** owner's sessions.
+///
+/// The Python applies its owner filter only when the owner is truthy
+/// (`session_actions.py:80`), so an empty owner means "every owner" — the
+/// same rule `SessionStore::list` applies. The statement binds the owner only
+/// when it mentions it, because SQLite rejects a bound name the statement
+/// never uses.
+#[tokio::test]
+async fn a_sweep_without_an_owner_sees_every_owner() -> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, store) = store()?;
+    let sessions = SessionStore::new(store.clone());
+    let now = 100_000.0;
+    create(&sessions, "alice-old", "alice", now - 5_000.0).await?;
+    create(&sessions, "bob-old", "bob", now - 5_000.0).await?;
+
+    let report = sweep_sessions(store.clone(), "", now).await?;
+    assert_eq!(report.examined, 2, "an empty owner means every owner");
+    assert_eq!(
+        report.deleted, 2,
+        "both are empty and past the grace window"
+    );
+    Ok(())
+}
+
 /// A brand-new session must survive the sweep. This is a regression test.
 ///
 /// The sweep's `last_touched` originally took the max of only `last_message_at`

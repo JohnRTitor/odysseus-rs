@@ -14,10 +14,13 @@
 
 use std::error::Error;
 
-use odysseus_store::{
-    Store,
-    session_cleanup::{CleanupPolicy, cleanup_empty_sessions},
-    sessions::{NewMessage, NewSession, SessionStore},
+use {
+    odysseus_store::{
+        Store,
+        session_cleanup::{CleanupPolicy, cleanup_empty_sessions},
+        sessions::{NewMessage, NewSession, SessionStore},
+    },
+    rusqlite::types::Value,
 };
 
 const NOW: f64 = 1_800_000_000.0;
@@ -213,14 +216,17 @@ async fn a_session_with_no_last_accessed_is_not_archived() -> Result<(), Box<dyn
         [],
     )?;
 
-    let last: Option<f64> = conn.query_row(
+    // The column is read as a raw value rather than as a number: the store
+    // writes the Python's naive-UTC **text** here, so a reader that asked for
+    // an `f64` would fail on the type before it could report the value.
+    let last: Value = conn.query_row(
         "SELECT last_accessed FROM sessions WHERE id = 'untouched'",
         [],
         |row| row.get(0),
     )?;
     assert!(
-        last.is_none(),
-        "precondition: the column must actually be NULL"
+        matches!(last, Value::Null),
+        "precondition: the column must actually be NULL, not {last:?}"
     );
 
     let stats = cleanup_empty_sessions(store.clone(), CleanupPolicy::default(), NOW).await?;

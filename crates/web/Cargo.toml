@@ -27,6 +27,11 @@ ssr = ["dep:odysseus-ui", "odysseus-ui/ssr", "dep:leptos", "leptos/ssr", "dep:le
 [dependencies]
 odysseus-domain = { workspace = true }
 odysseus-store = { workspace = true }
+# The provider call layer: the payload builders, the sanitiser and the retry
+# policy, behind an injected transport. `odysseus-web` owns no HTTP client of
+# its own for this — `ReqwestTransport` lives in `odysseus-llm`, which
+# `AGENTS.md` §8 sanctions `reqwest` for.
+odysseus-llm = { workspace = true }
 any_spawner = { workspace = true }
 odysseus-ui = { workspace = true, optional = true }
 leptos = { workspace = true, optional = true }

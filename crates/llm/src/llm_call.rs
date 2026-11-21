@@ -4,20 +4,23 @@
 //! Ports `llm_call` (`src/llm_core.py:1969`) and `llm_call_async`
 //! (`src/llm_core.py:2262`), including the retry policy of the latter.
 //!
-//! # The transport is injected
+//! # The transport is injected — and there is a real one
 //!
-//! This crate has no HTTP client. `AGENTS.md` §8 allows `odysseus-llm` to
-//! depend on `reqwest`, but adding it here is a `Cargo.lock` change, so the
-//! transport is a **trait** instead — the same shape `crates/web/src/routes/mod.rs`
-//! uses for its outbound calls:
+//! The call layer does not know how to speak HTTP: it posts through the
+//! [`LlmTransport`] trait, so the retry policy, the sanitiser and the
+//! consolidation are testable with a fake transport and no network at all.
 //!
 //! * [`LlmTransport`] is the outbound surface, and the caller supplies it.
+//! * [`ReqwestTransport`] is the production implementation of that trait,
+//!   built on `reqwest`'s **blocking** client — `AGENTS.md` §8 sanctions
+//!   `reqwest` for this crate, and the call layer is synchronous.
+//! * [`UnavailableTransport`] fails loudly instead of fabricating a success.
 //! * [`RequestBody`] is a distinct type with a redacting `Debug`, because a
 //!   request body carries the user's own words.
-//! * [`UnavailableTransport`] fails loudly instead of fabricating a success.
 //!
 //! The result is that the retry policy, the sanitiser and the consolidation
-//! are all testable with a fake transport and no network at all.
+//! are all testable with a fake transport and no network at all — while the
+//! production path has a transport that can actually reach a provider.
 //!
 //! # What is retried, and what is not
 //!
@@ -53,6 +56,9 @@
 //!
 //! The transport is a blocking one, so the whole call blocks: the caller must
 //! run it on a blocking task (`AGENTS.md` §6), not on the async runtime.
+//! [`ReqwestTransport`] inherits that: `reqwest`'s blocking client panics
+//! when it is driven from inside an async runtime, so the call belongs on a
+//! `tokio::task::spawn_blocking` task.
 
 use std::{
     collections::BTreeMap,
@@ -90,6 +96,63 @@ pub const RETRY_DELAY: Duration = Duration::from_millis(500);
 ///
 /// Ports `LLMConfig.DEFAULT_TIMEOUT` (`src/llm_core.py:144`).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The connect budget of a single attempt.
+///
+/// Ports `LLMConfig.CONNECT_TIMEOUT` (`src/llm_core.py:157`): ten seconds
+/// for the TCP+TLS connect of one attempt, overridable with the
+/// `LLM_CONNECT_TIMEOUT` environment variable.
+///
+/// The connect budget is deliberately **shorter** than the read budget, and
+/// the Python says why: a public cloud endpoint takes a second or two to
+/// connect cold, but a genuinely dead upstream must not hold a call for the
+/// whole read timeout. It is also the budget that keeps the host cooldown
+/// honest — a connect failure is the one failure that cools the host down,
+/// and it has to arrive while the caller is still waiting.
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The environment variable that overrides the connect budget.
+///
+/// Ports the `LLM_CONNECT_TIMEOUT` of `LLMConfig.CONNECT_TIMEOUT`
+/// (`src/llm_core.py:157`).
+pub const CONNECT_TIMEOUT_ENV_VAR: &str = "LLM_CONNECT_TIMEOUT";
+
+/// The connect budget, given the raw value of the environment variable.
+///
+/// Ports `float(os.getenv('LLM_CONNECT_TIMEOUT', '10') or '10')`
+/// (`src/llm_core.py:157`).
+///
+/// An unset or empty variable is the default. A value that is not a positive
+/// number falls back to the default as well: the Python raises at import
+/// there, and a transport that refuses to start over a typo in a timeout is
+/// worse than one that uses the documented default.
+#[must_use]
+pub fn connect_timeout(value: Option<&str>) -> Duration {
+    let Some(seconds) = value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|value| value.parse::<f64>().ok())
+    else {
+        return DEFAULT_CONNECT_TIMEOUT;
+    };
+
+    if seconds <= 0.0 || !seconds.is_finite() {
+        return DEFAULT_CONNECT_TIMEOUT;
+    }
+
+    Duration::try_from_secs_f64(seconds).unwrap_or(DEFAULT_CONNECT_TIMEOUT)
+}
+
+/// The connect budget, as the environment has it now.
+///
+/// The variable is read once, when the transport is built — the Python reads
+/// it once too, at import time.
+#[must_use]
+pub fn connect_timeout_from_env() -> Duration {
+    let value =
+        std::env::var_os(CONNECT_TIMEOUT_ENV_VAR).map(|value| value.to_string_lossy().into_owned());
+    connect_timeout(value.as_deref())
+}
 
 /// The provider a request goes to.
 ///
@@ -251,6 +314,19 @@ impl TransportError {
     }
 }
 
+/// Why a transport could not be built.
+///
+/// A transport is built once, at start-up. Failing to build one is a
+/// configuration failure — a TLS backend that will not initialise, or a
+/// system resolver that will not load — and it is not transient, so it is
+/// never retried: the process cannot make a provider call at all.
+#[derive(Debug, thiserror::Error)]
+pub enum TransportBuildError {
+    /// The HTTP client could not be created.
+    #[error("the HTTP client could not be created")]
+    Client(#[source] reqwest::Error),
+}
+
 /// Why a call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -375,10 +451,10 @@ impl Backoff for ThreadBackoff {
 
 /// The transport installed when no transport is configured.
 ///
-/// **Every call fails.** This crate has no HTTP client of its own, and a call
-/// that pretended to have reached a provider would be a stub presented as
-/// working (`AGENTS.md` N2). The failure is a reported one — and it is *not*
-/// retried, because a request that could not be configured is not transient.
+/// **Every call fails.** A call that pretended to have reached a provider
+/// would be a stub presented as working (`AGENTS.md` N2). The failure is a
+/// reported one — and it is *not* retried, because a request that could not
+/// be configured is not transient.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UnavailableTransport;
 
@@ -392,6 +468,250 @@ impl LlmTransport for UnavailableTransport {
     ) -> Result<LlmResponse, TransportError> {
         Err(TransportError::Request)
     }
+}
+
+/// The real transport: HTTP over `reqwest`'s blocking client.
+///
+/// This is the production implementation of [`LlmTransport`]. It is built on
+/// `reqwest`'s **blocking** client because this crate has no async runtime of
+/// its own and the call layer is synchronous — `AGENTS.md` §8 sanctions
+/// `reqwest` for `odysseus-llm`, and §6 (D11) requires the caller to run the
+/// call off the runtime.
+///
+/// # Panics
+///
+/// **`reqwest`'s blocking client panics when it is driven from inside an
+/// async runtime.** `reqwest::blocking` owns a runtime of its own, and
+/// building one from within another is a panic rather than an error — so a
+/// caller that reaches this transport straight from an `async fn` gets a
+/// panic, not a [`TransportError`]. Run the call off the runtime's threads:
+/// on `tokio`, that is `tokio::task::spawn_blocking` (`AGENTS.md` §6, D11).
+///
+/// ```no_run
+/// use std::sync::Arc;
+/// use std::thread;
+///
+/// use odysseus_llm::llm_call::{LlmRequest, ReqwestTransport, llm_call};
+///
+/// let transport = Arc::new(ReqwestTransport::new().expect("the transport builds"));
+/// let request = LlmRequest::new("openai", "https://api.openai.com/v1", "gpt-4o", vec![]);
+///
+/// let worker = thread::spawn(move || llm_call(transport.as_ref(), &request));
+/// let answer = worker.join().expect("the worker did not panic");
+/// # let _ = answer;
+/// ```
+///
+/// # The defaults
+///
+/// The client is configured to match the Python's `httpx`, because the Python
+/// calls `httpx.post` with its defaults:
+///
+/// * **Redirects are not followed.** `httpx`'s `follow_redirects` is `False`,
+///   so a provider's `302` reaches the call layer as a `302` — and the
+///   credential is never replayed to another host.
+/// * **Proxies come from the environment**, which is `httpx`'s `trust_env=True`
+///   and `reqwest`'s own default.
+/// * **There is no cookie jar.** `httpx.post` builds a throwaway client per
+///   call, so no cookie outlives a request there; a long-lived client must
+///   not invent that state.
+/// * **HTTP/1.1 only**, because `httpx` speaks HTTP/1.1 only.
+/// * **TLS is `rustls`** with the bundled Mozilla roots — the same trust store
+///   `httpx` reaches through `certifi`, and no OpenSSL headers to find.
+/// * **No `User-Agent` is added.** `httpx` sends its own; a provider that
+///   wants a specific one gets it through the request's headers, which is
+///   where the Python puts it too (`apply_kimi_code_headers`).
+///
+/// The trust store is the bundled root set and nothing else. The Python's
+/// `LLM_CA_BUNDLE` — an operator-supplied PEM for a provider behind a
+/// private CA — is **not** ported here: widening a trust store is its own
+/// decision, and until it is made a private-CA provider is unreachable
+/// rather than silently unverified.
+///
+/// # The timeout
+///
+/// The Python's per-request timeout is not one number but four
+/// (`_call_timeout`, `src/llm_core.py:166`): a connect budget of ten
+/// seconds, a read budget of the caller's timeout, a write budget of ten
+/// seconds and a pool budget of five. `reqwest` has one deadline, so the
+/// port keeps the two that matter and folds the rest into it:
+///
+/// * **The connect budget** is [`DEFAULT_CONNECT_TIMEOUT`], overridable with
+///   the `LLM_CONNECT_TIMEOUT` environment variable — the Python's
+///   `LLMConfig.CONNECT_TIMEOUT`. It is *shorter* than the read budget on
+///   purpose, and that is what keeps the host cooldown honest: a connect
+///   that runs out is a connect failure, which cools the host down, exactly
+///   as the Python's `httpx.ConnectTimeout` does.
+/// * **The read budget** is the caller's own timeout, and it bounds the
+///   whole request — headers and body together. A provider that stops
+///   answering half-way through a reply cannot hold the thread forever.
+///
+/// A caller whose timeout is shorter than the connect budget inverts the
+/// order: the read budget then runs out first, and the failure is reported
+/// as a read timeout rather than a connect one. The default read budget
+/// ([`DEFAULT_TIMEOUT`]) is longer than the connect budget, so the usual
+/// order is the Python's.
+///
+/// The client keeps a [`DEFAULT_TIMEOUT`] deadline of its own as a backstop
+/// for a request that carries none.
+///
+/// A zero timeout is a deadline of zero — the request fails at once. That is
+/// a deliberate difference from `httpx`, where a zero timeout means "no
+/// timeout at all": a request that must not wait cannot be told to wait
+/// forever by accident.
+///
+/// The body is decoded as UTF-8, with the invalid sequences replaced. The
+/// provider APIs answer in UTF-8, and `httpx`'s own charset handling would
+/// cost an `encoding_rs` dependency for no case that occurs.
+///
+/// # What is never written down
+///
+/// The request body, the headers and the URL's query string never reach a
+/// log line or a `Debug`: a body carries the user's own words, and the
+/// headers carry the credential. [`RequestBody`]'s `Debug` is redacted for
+/// exactly this reason, and a failure is reported as a [`TransportError`]
+/// variant — never as the client library's error text, which can contain the
+/// URL it was connecting to.
+pub struct ReqwestTransport {
+    /// The HTTP client every request goes through.
+    client: reqwest::blocking::Client,
+}
+
+impl ReqwestTransport {
+    /// Builds a transport with the crate's default client.
+    ///
+    /// The client is configured as described on the type: no redirects, no
+    /// cookie jar, environment proxies, HTTP/1.1, and `rustls` with the
+    /// bundled roots.
+    ///
+    /// Build it **once** and share it: the client pools connections, and the
+    /// Python keeps one process-wide `httpx.AsyncClient` for the same reason
+    /// (`src/llm_core.py:510`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportBuildError`] when the TLS backend or the system
+    /// resolver cannot be initialised. That is a start-up failure, not a
+    /// transient one, and it is never retried.
+    pub fn new() -> Result<Self, TransportBuildError> {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(DEFAULT_TIMEOUT)
+            .connect_timeout(connect_timeout_from_env())
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(TransportBuildError::Client)?;
+        Ok(Self { client })
+    }
+}
+
+impl fmt::Debug for ReqwestTransport {
+    /// Prints the transport's shape and nothing else.
+    ///
+    /// The client holds no credential of its own — the headers travel with
+    /// the request — but a `Debug` that prints a configuration is a `Debug`
+    /// that can grow one, so this one stays empty on purpose.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReqwestTransport").finish_non_exhaustive()
+    }
+}
+
+impl LlmTransport for ReqwestTransport {
+    fn post(
+        &self,
+        url: &str,
+        headers: &BTreeMap<String, String>,
+        body: &RequestBody,
+        timeout: Duration,
+    ) -> Result<LlmResponse, TransportError> {
+        let payload =
+            serde_json::to_string(body.as_value()).map_err(|_| TransportError::Request)?;
+
+        let mut request = self.client.post(url).timeout(timeout).body(payload);
+
+        // `httpx.post(json=...)` sets the content type itself. The call layer
+        // sets it too, but a transport used on its own must not send a body
+        // without one — and a caller that set its own must keep it.
+        let mut content_type = false;
+        for (name, value) in headers {
+            content_type |= name.eq_ignore_ascii_case("content-type");
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if !content_type {
+            request = request.header(reqwest::header::CONTENT_TYPE, "application/json");
+        }
+
+        let response = request.send().map_err(|error| classify(&error))?;
+        let status = response.status().as_u16();
+        let body = response.text().map_err(|error| classify(&error))?;
+        Ok(LlmResponse::new(status, body))
+    }
+}
+
+/// Maps a `reqwest` failure onto the crate's transport failures.
+///
+/// The Python's `llm_call_async` tells the `httpx` exception classes apart,
+/// because each one carries its own retry rule and its own reported status
+/// (`src/llm_core.py:2479`). `reqwest` reports a coarser shape, so the
+/// mapping is by **policy** rather than by name:
+///
+/// | `reqwest` says | Python says | [`TransportError`] | retried | status |
+/// |---|---|---|---|---|
+/// | the request could not be built | `httpx.RequestError` | [`Request`](TransportError::Request) | no | 502 |
+/// | the connection failed | `httpx.ConnectError` | [`Connect`](TransportError::Connect) | yes | 503 |
+/// | the connection timed out | `httpx.ConnectTimeout` | [`ConnectTimeout`](TransportError::ConnectTimeout) | yes | 503 |
+/// | the request timed out | `httpx.ReadTimeout` | [`ReadTimeout`](TransportError::ReadTimeout) | yes | 504 |
+/// | anything else | `httpx.NetworkError` | [`Network`](TransportError::Network) | yes | 502 |
+///
+/// Two of the Python's classes have no `reqwest` counterpart, and neither
+/// costs anything:
+///
+/// * `httpx.ProtocolError` is reported as [`TransportError::Network`]. The
+///   Python retries it and reports it as HTTP 502, which is exactly what
+///   [`TransportError::Network`] does.
+/// * `httpx.WriteTimeout` is reported as [`TransportError::ReadTimeout`]. The
+///   Python retries it and reports it as HTTP 504, which is exactly what
+///   [`TransportError::ReadTimeout`] does — and `reqwest`'s single deadline
+///   cannot tell a stalled write from a stalled read anyway.
+/// * `httpx.PoolTimeout` has no counterpart at all: `reqwest` opens a
+///   connection when it needs one, so there is no pool to time out on. The
+///   Python reports it as HTTP 504 and retries it, which is what
+///   [`TransportError::ReadTimeout`] does.
+///
+/// The one distinction that *does* matter is preserved exactly: a failure to
+/// reach the host at all is [`TransportError::Connect`] or
+/// [`TransportError::ConnectTimeout`], and only those two cool the host down
+/// (`is_connect_failure`).
+fn classify(error: &reqwest::Error) -> TransportError {
+    if error.is_builder() {
+        // A malformed URL, an unusable header, an unserialisable body:
+        // `httpx.InvalidURL` and `httpx.RequestError`, which the Python
+        // raises without retrying.
+        return TransportError::Request;
+    }
+    if error.is_redirect() {
+        // `httpx.TooManyRedirects` is a `RequestError` as well. The default
+        // client never follows a redirect, so this is unreachable unless a
+        // caller builds its own client.
+        return TransportError::Request;
+    }
+    if error.is_connect() {
+        return if error.is_timeout() {
+            TransportError::ConnectTimeout
+        } else {
+            TransportError::Connect
+        };
+    }
+    if error.is_timeout() {
+        // The provider did not answer in time, or stopped answering
+        // half-way through the body.
+        return TransportError::ReadTimeout;
+    }
+    if error.is_decode() {
+        // `httpx.DecodingError` is a `RequestError`, which the Python does
+        // not retry.
+        return TransportError::Request;
+    }
+    // A reset peer, a truncated body, a broken pipe: `httpx.NetworkError`.
+    TransportError::Network
 }
 
 /// A request to an LLM provider.

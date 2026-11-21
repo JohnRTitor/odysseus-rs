@@ -482,6 +482,7 @@ pub fn router(state: &AppState) -> Router {
 fn base(state: &AppState) -> Router {
     Router::new()
         .merge(crate::routes::auth::routes())
+        .merge(crate::routes::chat::routes())
         .merge(crate::routes::model_endpoints::routes())
         .merge(crate::routes::oauth::routes())
         .merge(crate::routes::sessions::routes())
@@ -575,6 +576,9 @@ pub fn secured(state: &AppState) -> Router {
         .layer(compression_layer())
         .layer(axum::middleware::from_fn(security::attach_security_headers))
         .layer(axum::middleware::from_fn(crate::routes::inject_defaults))
+        .layer(axum::middleware::from_fn(
+            crate::routes::inject_provider_transport,
+        ))
 }
 
 /// The full stack **without** the authentication gate.
@@ -597,6 +601,9 @@ pub fn router_without_auth(state: &AppState) -> Router {
         .layer(compression_layer())
         .layer(axum::middleware::from_fn(security::attach_security_headers))
         .layer(axum::middleware::from_fn(crate::routes::inject_defaults))
+        .layer(axum::middleware::from_fn(
+            crate::routes::inject_provider_transport,
+        ))
 }
 
 #[cfg(test)]

@@ -78,17 +78,41 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors", "compression-gzip", "trace", "fs"] }
 http = "1"
 http-body-util = "0.1"
+# `reqwest` is the HTTP client `AGENTS.md` §8 sanctions for `odysseus-llm`,
+# and the call layer's transport is built on its **blocking** client: that
+# crate has no async runtime of its own, and the caller runs the call on a
+# blocking task (`AGENTS.md` §6, D11).
+#
+# The feature set is deliberately small (`AGENTS.md` §12.3 — enable only what
+# is used):
+#
+# * `blocking` — the synchronous client.
+# * `rustls-tls` — pure-Rust TLS with the bundled Mozilla root store, so the
+#   build needs neither OpenSSL headers nor a system trust store. The
+#   native-tls path needs both, and this workspace is built under nix.
+#
+# Deliberately **not** enabled, each because the Python's `httpx` defaults say
+# so:
+#
+# * `http2` — `httpx` speaks HTTP/1.1 only: the shared client sets
+#   `http2=False` and `httpx.post`'s default is the same.
+# * `json` — the payload builders already produce a `serde_json::Value`, which
+#   the transport serialises itself.
+# * `charset` — provider APIs answer in UTF-8, so the lossy UTF-8 decode is
+#   enough, and `encoding_rs` is one dependency fewer.
+# * `cookies` — `httpx.post` builds a throwaway client per call, so no cookie
+#   outlives a request; a long-lived client must not invent that state.
 reqwest = { version = "0.12", default-features = false, features = [
-    "json",
-    "stream",
+    "blocking",
     "rustls-tls",
-    "charset",
-    "http2",
 ] }
 futures-util = "0.3"
 
 # --- persistence ---
-rusqlite = { version = "0.40", features = ["bundled"] }
+# 0.42 pulls libsqlite3-sys 0.40, which contains the fix for
+# RUSTSEC-2026-0459 (CVE-2026-119375 in the bundled SQLite). 0.40 pinned the
+# vulnerable bundled C version and has no patched backport.
+rusqlite = { version = "0.42", features = ["bundled"] }
 sqlite-vec = "0.1.9"
 # `fernet` defaults to the OpenSSL backend, which would put a native libssl
 # dependency in a project whose goal is one self-contained binary. The

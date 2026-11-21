@@ -12,13 +12,18 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+reqwest = { workspace = true }
 serde_json = { workspace = true }
+# `AGENTS.md` §5: `thiserror` in libraries. The transport reports why it could
+# not be built.
+thiserror = { workspace = true }
 
-# No HTTP client on purpose. `AGENTS.md` §8 allows `odysseus-llm` to depend on
-# `reqwest`, but adding one here is a `Cargo.lock` change, and the call layer
-# takes its transport as an injected trait instead — the same seam
-# `crates/web/src/routes/mod.rs` uses. The retry policy, the sanitiser and the
-# consolidation are then testable with a fake transport and no network.
+# The call layer takes its transport as an injected trait, so the retry
+# policy, the sanitiser and the consolidation stay testable with a fake
+# transport and no network — the same seam `crates/web/src/routes/mod.rs`
+# uses. `ReqwestTransport` is the real implementation of that trait, and it
+# is built on `reqwest`'s blocking client (`AGENTS.md` §8 sanctions `reqwest`
+# for this crate).
 
 [dev-dependencies]
 # `AGENTS.md` §11 asks for a property test on a parser. The Anthropic version

@@ -26,10 +26,31 @@
 //! Every predicate here is a function of the row plus the injected `now`. No
 //! clock is read internally, so the whole sweeper is deterministic under test
 //! (AGENTS.md §11).
+//!
+//! # The four timestamps are compared as instants, not as strings
+//!
+//! The Python's `is_session_recently_active` (`session_actions.py:42-53`) looks
+//! at four columns — `last_message_at`, `last_accessed`, `updated_at` and
+//! `created_at` — and keeps a row if **any** of them is recent. Taking the
+//! latest of the four and comparing that is the same rule.
+//!
+//! The latest of the four is decided **in Rust**, on parsed instants, and not
+//! by SQLite's `MAX()`. That is not a style choice: the columns hold the
+//! Python's naive-UTC **text**, and SQLite compares a `TEXT` value with a
+//! `REAL` one by storage class rather than by instant — a `TEXT` value always
+//! wins that comparison, whatever instant it holds. A `MAX()` over a table
+//! that carries rows from two writers therefore returns the *wrong* row, and a
+//! sweep built on it would keep a stale session and delete a live one.
+//!
+//! So the four values are read as values, parsed by
+//! [`crate::datetime::column_micros_strict`], and compared as microseconds.
 
-use rusqlite::Connection;
+use {
+    rusqlite::{Connection, ToSql, types::Type},
+    thiserror::Error,
+};
 
-use crate::{Store, StoreError};
+use crate::{Store, StoreError, datetime};
 
 /// Names that mark a throwaway session (`_THROWAWAY_NAMES`, `session_actions.py:16-23`).
 ///
@@ -108,6 +129,63 @@ pub struct SweepRow {
     pub first_user_message: Option<String>,
 }
 
+/// A sweep candidate: the row, plus the instant it was last accessed.
+///
+/// The second field is not part of [`SweepRow`] because the sweeper does not
+/// *decide* with it — it only orders the rows, most recently accessed first.
+#[derive(Debug)]
+struct Candidate {
+    /// The row, as the sweeper needs it.
+    row: SweepRow,
+    /// `last_accessed` in microseconds since the epoch, or `None` when the
+    /// column is `NULL`.
+    last_accessed: Option<i64>,
+}
+
+/// The four activity columns the Python checks, in the order they are read.
+///
+/// `session_actions.py:45` iterates `("last_message_at", "last_accessed",
+/// "updated_at", "created_at")` and keeps a row if any of them is recent, so
+/// the latest of the four is the row's "last touched" instant.
+const ACTIVITY_COLUMNS: [&str; 4] = [
+    "last_message_at",
+    "last_accessed",
+    "updated_at",
+    "created_at",
+];
+
+/// The index of the first activity column in [`SELECT_COLUMNS`].
+///
+/// The statement lists `id`, `name`, `is_important` and `message_count`
+/// first, so the four timestamps start here.
+const FIRST_ACTIVITY_COLUMN: usize = 4;
+
+/// The columns a sweep reads.
+///
+/// The four timestamp columns are selected as **values**, not as numbers: the
+/// Python's `DateTime` columns hold text, an earlier build of this crate wrote
+/// numbers, and the sweep has to read both.
+const SELECT_COLUMNS: &str = "s.id, s.name, s.is_important, s.message_count,
+        s.last_message_at, s.last_accessed, s.updated_at, s.created_at,
+        (SELECT LOWER(c.content) FROM chat_messages c
+          WHERE c.session_id = s.id AND c.role = 'user'
+         ORDER BY c.timestamp, c.id LIMIT 1)";
+
+/// A timestamp column that holds something that is not a timestamp.
+///
+/// The sweep **deletes** rows, so a corrupt value is refused rather than
+/// guessed at: the Python's own reader raises on such a value too, and a
+/// sweep that decided on a fiction would delete a live session.
+#[derive(Debug, Error)]
+#[error("sessions.{column} holds a value that is not a timestamp: {source}")]
+struct CorruptTimestamp {
+    /// The column the value came from.
+    column: &'static str,
+    /// What the reader found.
+    #[source]
+    source: datetime::NotATimestamp,
+}
+
 /// What a sweep pass did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SweepReport {
@@ -184,58 +262,106 @@ pub fn classify(row: &SweepRow, now: f64) -> (SweepAction, SweepReason) {
 
 /// Reads the rows a sweep would consider, for `owner` (all owners when empty).
 ///
+/// The four timestamp columns are read as **values** and parsed, and the latest
+/// of the four is taken in Rust: SQLite's `MAX()` compares a `TEXT` value with
+/// a `REAL` one by storage class rather than by instant, and a `TEXT` value
+/// always wins that comparison — so a `MAX()` over a table that carries rows
+/// from two writers returns the wrong row.
+///
+/// The rows come back most recently accessed first, which is the order the
+/// Python's sweep works in by accident (its query has no `ORDER BY`) and the
+/// order an operator reading a preview expects.
+///
+/// The `now` parameter is not read: the sweep compares the row's own
+/// timestamps against the caller's clock in [`classify`], and a row with no
+/// timestamp at all is *absent* rather than *touched now* — which is what the
+/// Python's `any()` over four absent values means. The parameter is kept so
+/// the signature does not change under its callers.
+///
 /// # Errors
 ///
-/// Returns [`StoreError`] if the queries fail.
-pub fn load_rows(conn: &Connection, owner: &str, now: f64) -> Result<Vec<SweepRow>, StoreError> {
+/// Returns [`StoreError`] if the queries fail, and [`StoreError::Sqlite`] if a
+/// timestamp column holds a value that is not a timestamp. The sweep deletes
+/// rows, so a corrupt timestamp is refused rather than guessed at: the Python's
+/// own reader raises on such a value too.
+pub fn load_rows(conn: &Connection, owner: &str, _now: f64) -> Result<Vec<SweepRow>, StoreError> {
     // Archived sessions are excluded (the Python's `DbSession.archived == False`
     // filter at `session_actions.py:78-81`): an archived session is a deliberate
     // keep, and re-examining it every sweep would resurrect archived work.
     //
-    // All four columns the Python checks (`session_actions.py:44-48`) are in this
-    // `MAX`: `last_message_at`, `last_accessed`, `updated_at` **and** `created_at`.
+    // All four columns the Python checks (`session_actions.py:44-48`) are read
+    // here: `last_message_at`, `last_accessed`, `updated_at` **and** `created_at`.
     // Dropping the last two is not a simplification — `sessions.last_accessed` is
-    // nullable and a freshly created row has never been touched, so `COALESCE`
-    // yields 0 and a session created a second ago reads as infinitely old. With
-    // only the two "activity" columns, an empty session created inside the grace
-    // window is deleted the moment the sweep runs. The Python's four-column
-    // `any()` is what prevents that, and `is_recently_active` documents it.
+    // nullable and a freshly created row has never been touched, so a row with
+    // no activity reads as infinitely old. With only the two "activity" columns,
+    // an empty session created inside the grace window is deleted the moment the
+    // sweep runs. The Python's four-column `any()` is what prevents that, and
+    // `is_recently_active` documents it.
     let sql = if owner.is_empty() {
-        "SELECT s.id, s.name, s.is_important, s.message_count,
-                MAX(COALESCE(s.last_message_at, 0), COALESCE(s.last_accessed, 0),
-                    COALESCE(s.updated_at, 0), COALESCE(s.created_at, 0)),
-                (SELECT LOWER(c.content) FROM chat_messages c
-                  WHERE c.session_id = s.id AND c.role = 'user'
-                  ORDER BY c.timestamp, c.id LIMIT 1)
-           FROM sessions s
-          WHERE COALESCE(s.archived, 0) = 0
-          ORDER BY s.last_accessed DESC"
+        format!("SELECT {SELECT_COLUMNS} FROM sessions s WHERE COALESCE(s.archived, 0) = 0")
     } else {
-        "SELECT s.id, s.name, s.is_important, s.message_count,
-                MAX(COALESCE(s.last_message_at, 0), COALESCE(s.last_accessed, 0),
-                    COALESCE(s.updated_at, 0), COALESCE(s.created_at, 0)),
-                (SELECT LOWER(c.content) FROM chat_messages c
-                  WHERE c.session_id = s.id AND c.role = 'user'
-                  ORDER BY c.timestamp, c.id LIMIT 1)
-           FROM sessions s
-          WHERE COALESCE(s.archived, 0) = 0 AND s.owner = ?1
-          ORDER BY s.last_accessed DESC"
+        format!(
+            "SELECT {SELECT_COLUMNS} FROM sessions s
+              WHERE COALESCE(s.archived, 0) = 0 AND s.owner = ?1"
+        )
     };
-    let mut stmt = conn.prepare(sql).map_err(StoreError::Sqlite)?;
+    let mut stmt = conn.prepare(&sql).map_err(StoreError::Sqlite)?;
+    // The owner is bound only when the statement mentions it: SQLite rejects a
+    // bound name the statement never uses.
+    let params: Vec<&dyn ToSql> = if owner.is_empty() {
+        Vec::new()
+    } else {
+        vec![&owner as &dyn ToSql]
+    };
     let rows = stmt
-        .query_map([owner], |row| {
-            Ok(SweepRow {
-                id: row.get(0)?,
-                name: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                is_important: row.get::<_, Option<bool>>(2)?.unwrap_or(false),
-                message_count: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                last_touched: row.get::<_, Option<f64>>(4)?.unwrap_or(now),
-                first_user_message: row.get::<_, Option<String>>(5)?,
+        .query_map(params.as_slice(), |row| {
+            // The four activity columns, in the order `ACTIVITY_COLUMNS` names
+            // them. Each may hold the Python's text, a number an earlier build
+            // wrote, or nothing at all.
+            let mut instants: [Option<i64>; ACTIVITY_COLUMNS.len()] =
+                [None; ACTIVITY_COLUMNS.len()];
+            for (offset, index) in
+                (FIRST_ACTIVITY_COLUMN..FIRST_ACTIVITY_COLUMN + ACTIVITY_COLUMNS.len()).enumerate()
+            {
+                let value = row.get_ref(index)?;
+                instants[offset] = datetime::column_micros_strict(&value).map_err(|source| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        index,
+                        Type::Text,
+                        Box::new(CorruptTimestamp {
+                            column: ACTIVITY_COLUMNS[offset],
+                            source,
+                        }),
+                    )
+                })?;
+            }
+            let latest = instants.iter().flatten().copied().max();
+            Ok(Candidate {
+                row: SweepRow {
+                    id: row.get(0)?,
+                    name: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    is_important: row.get::<_, Option<bool>>(2)?.unwrap_or(false),
+                    message_count: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                    // A row with no timestamp at all reads as the epoch, which is
+                    // what the Python's `any()` over four absent values means:
+                    // no evidence of recency.
+                    last_touched: datetime::micros_to_secs(latest.unwrap_or(0)),
+                    first_user_message: row.get::<_, Option<String>>(8)?,
+                },
+                last_accessed: instants[1],
             })
         })
         .map_err(StoreError::Sqlite)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(StoreError::Sqlite)
+    let mut candidates = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(StoreError::Sqlite)?;
+    // Most recently accessed first. `None` — a session nobody has ever opened
+    // — sorts last, as it does in SQL.
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.last_accessed));
+    Ok(candidates
+        .into_iter()
+        .map(|candidate| candidate.row)
+        .collect())
 }
 
 /// Deletes the sessions `classify` marks for deletion.

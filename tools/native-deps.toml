@@ -71,6 +71,23 @@ Same public-domain SQLite as `libsqlite3-sys`, reached through the wasm\
  the same C library by a different route, and because a future dependency bump\
  could change what it compiles. Permissive."""
 
+[ring]
+links = "ring's vendored C and assembly crypto code (build.rs uses cc-rs; no external system library)"
+license = "Apache-2.0 AND ISC"
+note = """\
+Reached through `rustls` -> `reqwest`, whose blocking client is the injected\
+transport `odysseus-llm` uses for provider calls. The native code is vendored:\
+`build.rs` compiles `crypto/` alongside pregenerated assembly, so the licence\
+that matters is the one in the crate's own `LICENSE`, `LICENSE-BoringSSL` and\
+`LICENSE-other-bits`, not a system package. Those files split the code between\
+Apache-2.0 (BoringSSL-derived) and ISC (ring's own), matching the crate's\
+`license = "Apache-2.0 AND ISC"` declaration -- the two agree, so the linker\
+adds no obligation beyond the Rust crate's. Both are permissive and compatible\
+with this AGPL-3.0-or-later workspace. Recorded because the checker found a\
+`cc::Build` in the build script and this file is the only place that records\
+what it compiles.\
+Permissive."""
+
 [alloca]
 links = "none — alloca.c is a self-contained shim (a VLA wrapper, plus _alloca under MSVC). No external native library."
 license = "MIT"

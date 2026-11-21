@@ -62,41 +62,45 @@
 //! * **TEXT** — the Python's format (the normal case),
 //! * **INTEGER** — whole epoch seconds, the convention the `memories.timestamp`
 //!   column uses (`core/database.py:857`),
-//! * **REAL** — epoch seconds as a float, which is what this crate's own
-//!   session writes put there.
+//! * **REAL** — epoch seconds as a float, which is what an **earlier** build
+//!   of this crate's session store put there.
 //!
 //! The last one matters: a store that can only read its own format cannot read
 //! a database the Python wrote, and a store that can only read TEXT cannot read
 //! its own earlier rows.
 //!
-//! # What this crate writes today, and the gap that leaves
+//! # What this crate writes
 //!
-//! The `api_tokens` and `model_endpoints` stores write the **text** form, and
-//! the Python reads those rows. The **session** store writes epoch seconds as a
-//! **number** into `sessions.created_at` and its siblings, and the Python
-//! cannot read those rows: SQLAlchemy's SQLite `DATETIME` result processor
-//! calls `str.strip()` on the stored value before parsing it
-//! (`sqlalchemy/dialects/sqlite/base.py`, `processors.str_to_datetime`), and
-//! that raises `AttributeError` on a float. A database written by this crate's
-//! session store is therefore not readable by the Python's session routes.
+//! Every `DateTime` column this crate writes now holds the **text** form —
+//! [`format_micros`], or [`format_secs`] when the caller's clock is a number
+//! of seconds — because that is what the Python reads.
 //!
-//! Closing that gap means two things, and the second is why it is not done
-//! here:
+//! It used to be otherwise for the session store, and that was a real
+//! interoperability defect rather than a cosmetic one: SQLAlchemy's SQLite
+//! `DATETIME` result processor calls `str.strip()` on the stored value before
+//! parsing it (`sqlalchemy/dialects/sqlite/base.py`,
+//! `processors.str_to_datetime`), and that raises `AttributeError` on a float.
+//! A database written by the session store was therefore **not readable by the
+//! Python** — and a data migration has to be readable by the program it is
+//! migrating *from*, which is the direction that matters.
 //!
-//! 1. the session store must write the text form — [`format_micros`] — rather
-//!    than a number;
-//! 2. everything that reads those columns **numerically** must change with
-//!    it: `session_actions.rs` takes a `MAX()` over four of them and reads
-//!    the result as an `f64`, and `session_search.rs` reads
-//!    `chat_messages.timestamp` as an `f64`. SQLite orders a `TEXT` value after
-//!    a `REAL` one, so a table holding both sorts wrongly, and a `MAX()` over
-//!    mixed types returns the text.
+//! Two things had to change together, and the second is the one that is easy
+//! to miss:
 //!
-//! That is a change across three modules, so it is recorded here rather than
-//! half-made. The **reader** side is fixed: [`column_micros`] reads the text
-//! the Python wrote, so this crate can open a Python-written database.
+//! 1. the writes — the session store now emits the text form;
+//! 2. everything that reads those columns **numerically** — `session_actions.rs`
+//!    takes the latest of four of them, and `session_search.rs` reads
+//!    `chat_messages.timestamp`. SQLite orders a `TEXT` value **after** a
+//!    `REAL` one, so a table holding both sorts wrongly, and a `MAX()` over
+//!    mixed types returns the text whatever it holds.
+//!
+//! So the readers compare **instants**, not strings: the value is parsed and
+//! the comparison happens on microseconds, in Rust. A string comparison would
+//! be right only while every row shares one format, and a database that
+//! carries rows from two writers is exactly the case a migration has to
+//! survive.
 
-use rusqlite::types::ValueRef;
+use {rusqlite::types::ValueRef, thiserror::Error};
 
 /// Microseconds in one second.
 const MICROS_PER_SEC: i64 = 1_000_000;
@@ -168,6 +172,72 @@ pub fn format(epoch_secs: i64) -> String {
     format_micros(epoch_secs.saturating_mul(MICROS_PER_SEC))
 }
 
+/// Formats an instant given as fractional seconds since the Unix epoch.
+///
+/// The store's callers hold their clock as an `f64` number of seconds — the
+/// shape `datetime.timestamp()` returns in the Python, and the shape every
+/// `now` parameter in this crate takes — and the column holds microseconds.
+/// This is the bridge between the two.
+///
+/// The fraction is rounded to the nearest microsecond, so a value that is
+/// already on a microsecond boundary survives the round trip exactly, and one
+/// that is not is not silently truncated towards the past.
+///
+/// A value that is not a finite instant, or that does not fit in an `i64` of
+/// microseconds, is written as the **epoch**. The alternative — refusing the
+/// write — would lose the row entirely, and a clock that has gone to `NaN` is
+/// a bug in the caller rather than something the database can represent.
+///
+/// # Examples
+///
+/// ```
+/// use odysseus_store::datetime::format_secs;
+///
+/// assert_eq!(format_secs(1_757_937_600.5), "2025-09-15 12:00:00.500000");
+/// assert_eq!(format_secs(f64::NAN), "1970-01-01 00:00:00.000000");
+/// ```
+#[must_use]
+pub fn format_secs(epoch_secs: f64) -> String {
+    match secs_to_micros(epoch_secs) {
+        Some(micros) => format_micros(micros),
+        None => format_micros(0),
+    }
+}
+
+/// Converts fractional epoch seconds into microseconds since the epoch.
+///
+/// `None` for a value that is not a finite instant, or that does not fit in an
+/// `i64` of microseconds.
+fn secs_to_micros(epoch_secs: f64) -> Option<i64> {
+    if !epoch_secs.is_finite() {
+        return None;
+    }
+    micros_from_float(epoch_secs * MICROS_PER_SEC_F64)
+}
+
+/// Converts microseconds since the epoch into fractional epoch seconds.
+///
+/// The inverse of the conversion [`format_secs`] performs, and the same one
+/// [`column_secs`] applies to a column value.
+///
+/// # Examples
+///
+/// ```
+/// use odysseus_store::datetime::micros_to_secs;
+///
+/// assert_eq!(micros_to_secs(1_757_937_600_500_000), 1_757_937_600.5);
+/// ```
+#[must_use]
+pub fn micros_to_secs(epoch_micros: i64) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a timestamp in microseconds stays below 2^53 until the year 2255, so the \
+                  conversion is exact for every instant this store can produce"
+    )]
+    let seconds = epoch_micros as f64 / MICROS_PER_SEC_F64;
+    seconds
+}
+
 /// Parses the text form back to microseconds since the Unix epoch.
 ///
 /// Returns `None` for anything that is not a timestamp this store wrote or the
@@ -236,6 +306,10 @@ pub fn parse(text: &str) -> Option<i64> {
 /// REAL number of epoch seconds. Returns `None` for `NULL`, for a BLOB, and
 /// for a TEXT value that is not a timestamp.
 ///
+/// A value that is present but unreadable is **not** an error here: this is the
+/// reader for the paths that can carry on without the value. A destructive
+/// caller that must not act on a fiction wants [`column_micros_strict`].
+///
 /// # Examples
 ///
 /// ```
@@ -250,13 +324,70 @@ pub fn parse(text: &str) -> Option<i64> {
 /// ```
 #[must_use]
 pub fn column_micros(value: &ValueRef<'_>) -> Option<i64> {
+    column_micros_strict(value).ok().flatten()
+}
+
+/// Reads a timestamp column, refusing a value that is not a timestamp.
+///
+/// `Ok(None)` for a `NULL` column: a column with **no value** is absent, not
+/// broken. `Err` for a value that is present but is not a timestamp in any of
+/// the three storage classes a timestamp may arrive in — a corrupt row.
+///
+/// The distinction is the one a destructive caller needs: the session sweeper
+/// decides whether to **delete** a row, and it must not decide on a fiction.
+/// The Python's own reader raises on such a value rather than guessing at it
+/// (`datetime.fromisoformat` on the stored text), so refusing is the faithful
+/// behaviour and not merely the cautious one.
+///
+/// # Errors
+///
+/// Returns [`NotATimestamp`] for a value that is present and is not a
+/// timestamp.
+pub fn column_micros_strict(value: &ValueRef<'_>) -> Result<Option<i64>, NotATimestamp> {
     match value {
-        ValueRef::Null | ValueRef::Blob(_) => None,
+        ValueRef::Null => Ok(None),
         // Whole epoch seconds, the convention `memories.timestamp` uses.
-        ValueRef::Integer(seconds) => seconds.checked_mul(MICROS_PER_SEC),
-        // Epoch seconds as a float: what this crate's session writes put there.
-        ValueRef::Real(seconds) => micros_from_float(seconds * MICROS_PER_SEC_F64),
-        ValueRef::Text(bytes) => std::str::from_utf8(bytes).ok().and_then(parse_micros),
+        ValueRef::Integer(seconds) => seconds
+            .checked_mul(MICROS_PER_SEC)
+            .map(Some)
+            .ok_or_else(|| NotATimestamp::new(&seconds.to_string())),
+        // Epoch seconds as a float: what an earlier build of this crate's
+        // session store put there.
+        ValueRef::Real(seconds) => micros_from_float(seconds * MICROS_PER_SEC_F64)
+            .map(Some)
+            .ok_or_else(|| NotATimestamp::new(&seconds.to_string())),
+        ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
+            Ok(text) => parse_micros(text)
+                .map(Some)
+                .ok_or_else(|| NotATimestamp::new(text)),
+            Err(_) => Err(NotATimestamp::new(&String::from_utf8_lossy(bytes))),
+        },
+        ValueRef::Blob(bytes) => Err(NotATimestamp::new(&String::from_utf8_lossy(bytes))),
+    }
+}
+
+/// A column value that is present and is not a timestamp.
+///
+/// A `NULL` column is **absent**, not broken, and is not this error.
+#[derive(Debug, Error)]
+#[error("the column holds {value:?}, which is not a timestamp")]
+pub struct NotATimestamp {
+    /// The value, as it was found.
+    value: Box<str>,
+}
+
+impl NotATimestamp {
+    /// Builds the error for a value that is not a timestamp.
+    fn new(value: &str) -> Self {
+        Self {
+            value: value.into(),
+        }
+    }
+
+    /// The value that was found, as text.
+    #[must_use]
+    pub fn value(&self) -> &str {
+        &self.value
     }
 }
 
@@ -278,14 +409,7 @@ pub fn column_micros(value: &ValueRef<'_>) -> Option<i64> {
 /// ```
 #[must_use]
 pub fn column_secs(value: &ValueRef<'_>) -> Option<f64> {
-    let micros = column_micros(value)?;
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a timestamp in microseconds stays below 2^53 until the year 2255, so the \
-                  conversion is exact for every instant this store can produce"
-    )]
-    let seconds = micros as f64 / MICROS_PER_SEC_F64;
-    Some(seconds)
+    column_micros(value).map(micros_to_secs)
 }
 
 /// Converts a float number of microseconds into an `i64`, refusing a value that
@@ -464,7 +588,10 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use {
-        super::{STORAGE_FORMAT, column_micros, column_secs, format, format_micros, parse},
+        super::{
+            STORAGE_FORMAT, column_micros, column_secs, format, format_micros, format_secs,
+            micros_to_secs, parse,
+        },
         crate::datetime::parse_micros,
         rusqlite::types::ValueRef,
     };
@@ -601,5 +728,51 @@ mod tests {
 
         assert_eq!(column_micros(&ValueRef::Null), None);
         assert_eq!(column_micros(&ValueRef::Blob(b"x".as_slice())), None);
+    }
+
+    /// A fractional number of seconds is written in the same text form.
+    ///
+    /// The store's `now` parameters are `f64` epoch seconds, so this is the
+    /// function every write goes through.
+    #[test]
+    fn fractional_seconds_are_written_in_the_text_form() {
+        assert_eq!(format_secs(1_757_937_600.5), "2025-09-15 12:00:00.500000");
+        assert_eq!(format_secs(1_757_937_600.0), "2025-09-15 12:00:00.000000");
+        assert_eq!(format_secs(0.0), "1970-01-01 00:00:00.000000");
+        // A negative instant is before the epoch, not an error.
+        assert_eq!(format_secs(-1.0), "1969-12-31 23:59:59.000000");
+    }
+
+    /// The write and the read are inverses, to the microsecond.
+    #[test]
+    fn a_fractional_second_round_trips_through_the_text_form() {
+        for secs in [
+            0.0_f64,
+            1.0,
+            -1.0,
+            1_757_937_600.0,
+            1_757_937_600.5,
+            1_757_937_600.123_456,
+            1_800_000_000.25,
+        ] {
+            let text = format_secs(secs);
+            let micros = parse_micros(&text).expect("the text form parses");
+            assert_eq!(
+                micros_to_secs(micros).to_bits(),
+                secs.to_bits(),
+                "{secs} must survive the round trip through {text}"
+            );
+        }
+    }
+
+    /// A clock that has gone to `NaN` cannot be written as an instant.
+    ///
+    /// The store refuses to lose the row, so the value becomes the epoch — and
+    /// the epoch is a value the Python can still read.
+    #[test]
+    fn a_clock_that_is_not_an_instant_writes_the_epoch() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e30] {
+            assert_eq!(format_secs(bad), "1970-01-01 00:00:00.000000", "{bad}");
+        }
     }
 }
