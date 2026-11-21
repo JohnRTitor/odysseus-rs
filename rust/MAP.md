@@ -1,0 +1,67 @@
+# rust/MAP.md — whole-app port map
+
+**Source:** `/home/masum/Dev-Environment/Python/odysseus` (APP_VERSION 1.0.3)
+**Target:** this workspace (`crates/*`, `apps/*`)
+
+This file is the port's index, not a second source of truth. The decisions,
+feature register and execution checklist already live in the repository root:
+
+| Question | Authoritative file |
+|---|---|
+| Architecture, 24 phases, locked decisions D1–D12, DoD | `REWRITE_PLAN.md` |
+| What is IMPLEMENTED / PARTIAL / UNIMPLEMENTED / REMOVED | `INCOMPLETE.md` |
+| Next unchecked atomic unit | `TASKS.md` |
+| Which Python file maps to which Rust crate | `SOURCE_MAPPING.md` |
+| 493 endpoints and SSE strategy | `API_MIGRATION.md` |
+| 829 Python tests → Rust tests | `TEST_MIGRATION.md` |
+| Measured ground truth from `rust-anything analyze --whole-app` | `rust/PORT_MAP.md` (generated) |
+
+## Decisions
+
+The full ADRs are in `rust/DECISIONS.md`. The root plan's D1–D12 are inherited
+unchanged; the ADRs below only record how rust-anything is used here.
+
+| ADR | Decision |
+|---|---|
+| ADR-001 | rust-anything is a behavioural oracle/gate for pure units, not a runtime dependency |
+| ADR-002 | No front door, no fallback to Python (reaffirms D1) |
+| ADR-003 | Hand-rolled linear scanners instead of a regex crate for think-markup cleanup |
+| ADR-004 | Dependency advisories are fixed by upgrading, with two documented informational ignores |
+
+## Units claimed and done
+
+| Unit (source) | Gate | Cases | Workspace home | Wired into a caller? |
+|---|---|---:|---|---|
+| `src/text_helpers.py` | pass | 225/225 | `crates/domain/src/thinking.rs` | No — streaming renderer T0525 does not exist |
+| `src/settings_scrub.py` | pass | 290/290 | `crates/store/src/settings.rs` | No — settings API T2100/T2101 does not exist |
+| `src/prompt_security.py` | pass | 350/350 | `crates/agent/src/prompt_security.rs` | No — context preface T0803 does not exist |
+
+The bridge crates used to record and gate these are **outside the repository**
+(`/tmp/opencode/probe_*`). They are reproducible with
+`rust-anything bridge <source repo> <unit> --out <dir>` and
+`rust-anything record <dir> --inputs <cases>`; the committed Rust code has no
+pyo3/Python dependency and never imports them. Their generated `cases.jsonl`
+files are the recorded Python behaviour — regenerate them if the source moves.
+
+No unit is currently claimed by another session. The next units in the
+tool's suggested order are listed in `rust/PORT_MAP.md`; pick one whose target
+crate and task box in `TASKS.md` are both identifiable, then claim it here with
+`<session id> <date>` before starting.
+
+## Open questions
+
+1. **IANA timezones.** `src/user_time.py` uses `zoneinfo`; the current chat route
+   uses a browser-supplied UTC offset instead. Choosing `jiff`/tzdb is a
+   dependency decision (and a compatibility decision) that must be ADR'd before
+   porting that unit.
+2. **Regex-heavy units.** `src/action_intents.py` has ~60 patterns with
+   lookahead and `\b`. Either port via `fancy-regex` (research required) or
+   hand-roll; do not silently substitute `regex`, whose lookaround support and
+   Unicode classes differ from CPython's.
+3. **Scope.** The source has 149 rust-anything units and 489 checklist tasks;
+   one session ports a small number of components. Continue in `TASKS.md` order.
+
+## Out of scope
+
+Features marked REMOVED in `INCOMPLETE.md` §3 are not units to port. The Python
+app stays as reference until Phase 23; nothing in this workspace calls it.
