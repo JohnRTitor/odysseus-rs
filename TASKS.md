@@ -227,7 +227,7 @@ vertical slice.
 - [ ] T0506 ChatGPT Responses `event:`-named parser
 - [ ] T0507 `_HarmonyStreamRouter` — suffix-hold guard prevents partial-marker leakage
 - [ ] T0508 `_DegenerateStreamGuard` — ≥28 same-token / 4-gram ×10 / dominant ≥78% of 96
-- [ ] T0509 `<think>` auto-detect + stray-closing-tag repair
+- [ ] T0509 `<think>` auto-detect + stray-closing-tag repair — **the pure helper is ported and gated** (225 recorded Python cases, `odysseus-domain/src/thinking.rs`); it stays unticked because its caller, the streaming renderer (T0525), does not exist yet
 - [ ] T0510 Fallback chain with the **metadata-commit rule**
 - [ ] T0511 `fallback` notice event
 - [ ] T0512 Eligibility: status set `{408,425,429,500,502,503,504,507,508,529}` **and** `fallback_eligible`
