@@ -607,7 +607,7 @@ vertical slice.
 - [ ] T2100 Settings store; ~60 defaults; retired-key tombstone; `is_setting_overridden` reads the raw file
 - [ ] T2101 Settings API with numeric clamping
 - [ ] T2102 Feature toggles (8)
-- [ ] T2103 `scrub_settings` for non-admins — **security boundary**
+- [ ] T2103 `scrub_settings` for non-admins — **security boundary** — the pure scrubber is ported and gated (`odysseus-store/src/settings.rs`, 290 recorded cases); unticked until the settings store/API (T2100/T2101) and `/api/auth/settings` wire it in (T2112)
 - [ ] T2104 Settings registry: 5 groups, 13 panels, **validated against the component tree**
 - [ ] T2105 Settings UI with 13 panels under one shell; admin panels defer to the admin controller
 - [ ] T2106 Admin panel: users, tokens, webhooks, MCP, providers, endpoints, db stats, diagnostics, backup, wipe

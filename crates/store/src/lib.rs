@@ -37,6 +37,7 @@ pub mod session_cleanup;
 pub mod session_image_cleanup;
 pub mod session_search;
 pub mod sessions;
+pub mod settings;
 pub mod totp;
 
 use std::path::{Path, PathBuf};
