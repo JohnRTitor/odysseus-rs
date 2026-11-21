@@ -317,7 +317,7 @@ vertical slice.
 - [ ] T0800 Token budget: `agent_input_token_budget = 6000` auto sentinel, hard max 200 000, max 90 messages
 - [ ] T0801 Per-route trimming; strip internal `_protected` markers
 - [ ] T0802 Context compaction — speculative per candidate; only the winner's state applies
-- [ ] T0803 Context preface assembly — **untrusted content never enters `system`**
+- [ ] T0803 Context preface assembly — **untrusted content never enters `system`** — the framing helper is ported and gated (`odysseus-agent/src/prompt_security.rs`, 350 recorded cases); unticked until context assembly calls it (T0820)
 - [ ] T0804 **KV-cache rule: nothing turn-varying in the system prefix**
 - [ ] T0805 Memory CRUD + pin + timeline + per-session
 - [ ] T0806 Hybrid retrieval — `0.55*vector + 0.40*keyword + 0.05*recency` **with re-validated thresholds (F118)**

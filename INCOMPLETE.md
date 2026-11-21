@@ -489,6 +489,8 @@ against a populated install before release.
 
 
 | Phase 20 | `src/settings_scrub.py` ported into `odysseus-store/src/settings.rs` with rust-anything ground truth: 290 recorded Python cases, `diff` 290/290 and `gate` pass. Deep scrubbing of nested objects/arrays, secret-shaped keys in camelCase/kebab-case/snake_case, the `google_pse_cx` allow-list and the `reminder_webhook_integration_id` capability handle are all pinned. **T2103 stays open**: the scrubber has no route caller until the settings store/API lands (T2100/T2101), so the security boundary is not yet exposed. |
+
+| Phase 8 | `src/prompt_security.py` ported into `odysseus-agent/src/prompt_security.rs` with rust-anything ground truth: 350 recorded Python cases, `diff` 350/350 and `gate` pass. The hardcoded header is the only text before the opening guard; labels and bodies are sanitised/escaped inside it; guard-breakout, newline injection, metadata flags and Python-style stringification of non-string content are pinned. **T0803 stays open**: no context-preface caller exists yet. |
 **Update this file and `TASKS.md` in the same commit as any implementation work.**
 | Phase 4 | `src/text_helpers.py` ported into `odysseus-domain/src/thinking.rs` with rust-anything ground truth: 225 recorded Python cases (including the Python test suite's real `<think>`/Gemma/Qwen/prose inputs, not just generated no-op strings), `diff` 225/225 and `gate` pass. Hand-rolled linear scanners replace the Python regexes, so the ReDoS shape cannot recur; CPython's `re.IGNORECASE` folds K/KELVIN, i/İ/ı and s/ſ are pinned by tests. **T0509 stays open**: the helper has no production caller until the streaming renderer (T0525) lands. |
 
