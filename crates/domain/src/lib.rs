@@ -10,4 +10,6 @@
 pub mod attachments;
 pub mod error;
 pub mod events;
+pub mod identity;
 pub mod thinking;
+pub mod time;
