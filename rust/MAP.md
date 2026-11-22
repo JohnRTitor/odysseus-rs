@@ -50,6 +50,14 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `core/exceptions.py` | pass | 28/28 | `crates/domain/src/error.rs` | No — HTTP status mapping not wired |
 | `src/topic_analyzer.py` | pass | 41/41 | `crates/services/src/topic.rs` | No — topics route not built |
 | `src/goal_based_extractor.py` | pass | 20/20 | `crates/agent/src/goal.rs` | No — deep research not built |
+| `src/owner_identity.py` + `src/user_time.py` | pass | 68/68 + 93/93 | `crates/domain/src/{identity,time}.rs` | No — 19-zone IANA limit recorded |
+| `src/tls_overrides.py` | pass | 212/212 | `crates/llm/src/tls.rs` | No — caller builds the real trust context |
+| `src/tool_approval_scopes.py` | pass | 84/84 | `crates/agent/src/approval_scopes.rs` | No — approval flow not wired |
+| `src/url_safety.py` + `src/url_security.py` | pass | 174/174 | `crates/services/src/net/ssrf.rs` | No — connect pinning not wired |
+| `src/preset_manager.py` | pass | 46/46 | `crates/store/src/presets.rs` | No — settings API not wired |
+| `src/context_compactor.py` (pure helpers) | pass | 128/128 | `crates/agent/src/compaction.rs` | No — LLM-calling parts left for agent loop |
+| `src/tool_policy.py` + `src/tool_security.py` | pass | 149/149 + 148/148 | `crates/tools/src/policy.rs` | No — tool execution not wired |
+| `src/request_models.py` | pass | 179/179 | `crates/web/src/request_models.rs` | No — route extractors not wired |
 
 The bridge crates used to record and gate these are **outside the repository**
 (`/tmp/opencode/probe_*`). They are reproducible with
