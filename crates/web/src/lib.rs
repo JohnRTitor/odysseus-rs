@@ -30,6 +30,7 @@ pub mod app;
 pub mod error;
 pub mod identity;
 pub mod middleware;
+pub mod request_models;
 pub mod routes;
 
 pub use {
