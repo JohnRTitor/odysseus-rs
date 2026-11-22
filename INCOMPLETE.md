@@ -7,7 +7,7 @@
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
 **Last updated:** 2026-11-22 — implementation in progress (Phase 4).
-**Implementation progress:** 135 / 489 checklist tasks complete, 4 blocked
+**Implementation progress:** 139 / 489 checklist tasks complete, 4 blocked
 (`TASKS.md`); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
 
 ---
@@ -33,7 +33,7 @@
 | Metric | Count |
 |---|---|
 | Total features inventoried | 300 (per-feature status: `FEATURE_INVENTORY.md`) |
-| Checklist tasks complete | 135 / 489 (`TASKS.md`) |
+| Checklist tasks complete | 139 / 489 (`TASKS.md`) |
 | Blocked tasks | 4 |
 | Spikes resolved | 11 / 11 (`SPIKE_RESULTS.md`) |
 | rust-anything gated ports | 27 units / 2716 recorded Python cases |
@@ -434,10 +434,10 @@ reach zero.** That inverts the whole point of this file.
 | 2 | `PRAGMA table_info` matches for all 27 tables + FTS5 | **MET** — 28 tables created, 5 FTS5 shadows auto-created = 33 in `sqlite_master` |
 | 3 | `PRAGMA index_list` matches for every table | **MET** — 81 explicit indexes |
 | 4 | `PRAGMA foreign_key_check` returns zero rows | **MET** |
-| 5 | Sessions, messages, documents, memories, notes, tasks, calendar readable and owner-scoped | **PARTIAL** — owner-scoped session queries landed in Phase 1 (`T0205`, 32 integration tests); remaining domains are still unported |
+| 5 | Sessions, messages, documents, memories, notes, tasks, calendar readable and owner-scoped | **PARTIAL** — owner-scoped session queries landed in Phase 1 (`T0205`, 32 integration tests) and notes in Phase 12; messages, documents, memories, tasks and calendar are still unported |
 | 6 | Login works against the real `auth.json` + `sessions.json` | **MET** — the store reads, verifies and prunes both files (`crates/store/src/auth.rs`, 11 fixtures pinned to `core/auth.py`), and the HTTP login endpoint landed in `crates/web/src/routes/auth.rs` with 19 tests (T0064) |
 | 7 | A previously-encrypted column decrypts with the real `.app_key` | **MET for the key** — the install's real `.app_key` loads and round-trips. The install currently holds **0 encrypted rows**, so decrypting a stored value is untested against real data |
-| 8 | `data/settings.json` keys are honoured | UNIMPLEMENTED (Phase 20) |
+| 8 | `data/settings.json` keys are honoured | **PARTIAL** — `SettingsStore::load` merges saved keys over defaults and the API persists them; full consumer wiring is pending |
 | 9 | Golden-set vector agreement at chosen thresholds | UNIMPLEMENTED (spike S11) |
 | 10 | File permissions on DB and sidecars are 0600 | **MET** — asserted in `store_migrates_a_file_backed_database_and_restricts_its_permissions` |
 | 11 | Golden-set vector agreement threshold | UNIMPLEMENTED (S11) |
@@ -485,7 +485,7 @@ against a populated install before release.
 | Phase 0 | T0005 was **inert**, which is the finding rather than the paperwork. All six dev-dependencies were *declared*, but `Cargo.lock` contained zero entries for `criterion`, `proptest`, `insta`, `pretty_assertions` and `mockall` — five declared and never used since Phase 0 began. All six are now in the lock and exercised: ten criterion benchmarks feed the baseline, three proptest properties cover the real scope parser, and `insta`/`mockall` are honestly reported as marginal so far. Two corrections to my own brief, both real: **Cargo has no inheritable `[workspace.dev-dependencies]`** — a member's `workspace = true` resolves only against `[workspace.dependencies]`, so test tooling has to live there; and **`allow-expect-in-tests` does not cover benches**, because benches are a separate cargo target, so the benches propagate `Result` rather than suppressing the lint. | plan |
 
 
-| Phase 20 | `src/settings_scrub.py` ported into `odysseus-store/src/settings.rs` with rust-anything ground truth: 290 recorded Python cases, `diff` 290/290 and `gate` pass. Deep scrubbing of nested objects/arrays, secret-shaped keys in camelCase/kebab-case/snake_case, the `google_pse_cx` allow-list and the `reminder_webhook_integration_id` capability handle are all pinned. **T2103 stays open**: the scrubber has no route caller until the settings store/API lands (T2100/T2101), so the security boundary is not yet exposed. |
+| Phase 20 | `src/settings_scrub.py` ported into `odysseus-store/src/settings.rs` with rust-anything ground truth: 290 recorded Python cases, `diff` 290/290 and `gate` pass. Deep scrubbing of nested objects/arrays, secret-shaped keys in camelCase/kebab-case/snake_case, the `google_pse_cx` allow-list and the `reminder_webhook_integration_id` capability handle are all pinned. T2103 is now done: `/api/auth/settings` calls the scrubber for anonymous and non-admin callers, with a route-level leak assertion. |
 
 | Phase 8 | `src/prompt_security.py` ported into `odysseus-agent/src/prompt_security.rs` with rust-anything ground truth: 350 recorded Python cases, `diff` 350/350 and `gate` pass. The hardcoded header is the only text before the opening guard; labels and bodies are sanitised/escaped inside it; guard-breakout, newline injection, metadata flags and Python-style stringification of non-string content are pinned. **T0803 stays open**: no context-preface caller exists yet. |
 

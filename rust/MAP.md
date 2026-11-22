@@ -35,7 +35,7 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | Unit (source) | Gate | Cases | Workspace home | Wired into a caller? |
 |---|---|---:|---|---|
 | `src/text_helpers.py` | pass | 225/225 | `crates/domain/src/thinking.rs` | No — streaming renderer T0525 does not exist |
-| `src/settings_scrub.py` | pass | 290/290 | `crates/store/src/settings.rs` | No — settings API T2100/T2101 does not exist |
+| `src/settings_scrub.py` | pass | 290/290 | `crates/store/src/settings.rs` | Yes — T2101/T2103; `/api/auth/settings` calls `scrub_settings` |
 | `src/prompt_security.py` | pass | 350/350 | `crates/agent/src/prompt_security.rs` | No — context preface T0803 does not exist |
 | `src/context_budget.py` | pass | 129/129 | `crates/agent/src/budget.rs` | No — agent loop T0800 does not exist |
 | `src/llm_core.py` (OpenAI wire parser) | pass | 39/39 | `crates/llm/src/stream/openai.rs` | Yes — T0502; SSE route T0522 will call it |
@@ -55,7 +55,7 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `src/tls_overrides.py` | pass | 212/212 | `crates/llm/src/tls.rs` | No — caller builds the real trust context |
 | `src/tool_approval_scopes.py` | pass | 84/84 | `crates/agent/src/approval_scopes.rs` | No — approval flow not wired |
 | `src/url_safety.py` + `src/url_security.py` | pass | 174/174 | `crates/services/src/net/ssrf.rs` | No — connect pinning not wired |
-| `src/preset_manager.py` | pass | 46/46 | `crates/store/src/presets.rs` | No — settings API not wired |
+| `src/preset_manager.py` | pass | 46/46 | `crates/store/src/presets.rs` | No — no route or UI consumer for presets yet |
 | `src/context_compactor.py` (pure helpers) | pass | 128/128 | `crates/agent/src/compaction.rs` | No — LLM-calling parts left for agent loop |
 | `src/tool_policy.py` + `src/tool_security.py` | pass | 149/149 + 148/148 | `crates/tools/src/policy.rs` | No — tool execution not wired |
 | `src/request_models.py` | pass | 179/179 | `crates/web/src/request_models.rs` | No — route extractors not wired |
