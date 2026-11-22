@@ -2022,6 +2022,7 @@ version = "0.1.0"
 name = "odysseus-llm"
 version = "0.1.0"
 dependencies = [
+ "odysseus-domain",
  "proptest",
  "reqwest",
  "serde_json",

@@ -12,7 +12,7 @@
   - `c346972` `src/settings_scrub.py` → `odysseus-store/src/settings.rs`;
   - `ed6f2d4` `src/prompt_security.py` → `odysseus-agent/src/prompt_security.rs`;
   - next commit: `src/context_budget.py` → `odysseus-agent/src/budget.rs`.
-- rust-anything ground truth: 225 + 290 + 350 + 129 = **994 recorded cases**, each
+- rust-anything ground truth: 225 + 290 + 350 + 129 + 33 = **1027 recorded cases**, each
   `diff` N/N and `gate` passed. The bridge crates live in `/tmp/opencode/probe_*`;
   they are not committed and will disappear on reboot. `rust/PORT_MAP.md` is
   the generated, measured state (regenerate with `rust-anything map . --crates
@@ -39,8 +39,14 @@ cargo deny check advisories licenses bans && cargo audit
 git diff --exit-code
 ```
 
-Last full run: clippy clean, **1282/1282 tests**, native-licence check OK,
+Last full run: clippy clean, **1301/1301 tests**, native-licence check OK,
 deny OK, audit passes with 2 allowed unmaintained warnings.
+
+To record an httpx-coupled unit (ADR-005), export before calling `record`:
+```sh
+export PYTHONPATH="/tmp/opencode/pystub:/tmp/opencode/oracle_repo:$(find /nix/store -maxdepth 1 -type d -name '*python3.14-*' | grep -v '\.drv' | sed 's#$#/lib/python3.14/site-packages#' | tr '\n' ':')"
+```
+`/tmp/opencode/pystub/fastapi.py` provides only `HTTPException`.
 
 For a component gate, run the rust-anything CLI from a shell that has sourced
 the same env (the MCP server's PATH has no cargo):
@@ -56,8 +62,9 @@ Pick the lowest next item in `TASKS.md` whose dependencies exist and which has
 a stdlib-only Python source, then repeat: `bridge` into `/tmp`, `record` with
 `--inputs` built from the Python test suite, implement in the mapped workspace
 crate, point `port.rs` at it, `diff`/`gate`, update `TASKS.md` + `INCOMPLETE.md`,
-commit. Candidates from `rust/PORT_MAP.md`: `src/context_budget.py`,
-`src/attachment_refs.py`, `src/reminder_personas.py`. Defer `src/user_time.py`
+commit. The next Phase 4 units are T0505 Ollama NDJSON, T0503 Gemini omitted-index
+and T0504 Anthropic blocks — all reached through the ADR-005 adapter, with
+the fake client returning the provider's native wire format. Defer `src/user_time.py`
 (IANA tz decision) and `src/action_intents.py` (regex strategy) until ADRs exist.
 
 ## Known risks

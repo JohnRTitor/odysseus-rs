@@ -85,3 +85,34 @@ Consequences: `cargo deny` and the native-licence checker pass; `cargo audit`
 passes with two allowed warnings. Adding any other ignore — especially for a
 real vulnerability — is a policy violation. `deny.toml` and `native-deps.toml`
 state this explicitly.
+
+## ADR-005: Record the real `llm_core` through a transport-only adapter
+
+Status: accepted (2026-11-22)
+
+Context: `src/llm_core.py` cannot be imported on this host: `fastapi`,
+`httpx` and friends are not installed for the available interpreter. The
+plan originally proposed copying the parser functions into a stdlib shim,
+but that would make the shim — not the upstream code — the oracle. It turns
+out the dependencies only need to exist at **import time**: a two-line
+`fastapi.HTTPException` stub in `/tmp/opencode/pystub`, plus a `PYTHONPATH`
+built from the already-built Nix `python3.14-*` site-packages, imports the
+real `src/llm_core` successfully. No package is installed and nothing is
+added to the Rust workspace.
+
+Decision: for httpx-coupled units, write a small adapter in
+`/tmp/opencode/oracle_repo/` that injects the **same fake HTTP client the
+Python test suite uses**, calls the real upstream function, and returns its
+emitted chunks as a list. `rust-anything bridge`/`record` then run against
+that adapter with `PYTHONPATH` exported in the calling shell. The adapter
+must contain no parsing logic — only transport fake + async-to-list
+adaptation — and its output must be checked against the Python tests'
+documented expectations before the first record. Only the transport is
+faked; every decision being recorded is upstream's.
+
+Consequences: T0502's 33 cases come from the real `_stream_llm_inner`, so a
+change to the Python source is detectable by `rust-anything map --check`.
+The adapter and PYTHONPATH are ephemeral `/tmp` setup, documented in
+`HANDOFF.md` and reproducible. Generated no-op cases were disabled with
+`--count 0` for this unit because the adapter's own test helper (`delta_text`)
+raises on non-string traps; every recorded case is a real SSE vector.

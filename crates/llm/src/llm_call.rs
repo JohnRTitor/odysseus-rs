@@ -1436,7 +1436,7 @@ fn provider_error_detail(error: &Value) -> String {
 /// A structured numeric status is authoritative; the text heuristics are only
 /// a fallback for providers that omit one. An unknown application error is a
 /// request failure, not availability evidence, so it keeps the default.
-fn provider_error_status(error: &Value, default: u16) -> u16 {
+pub(crate) fn provider_error_status(error: &Value, default: u16) -> u16 {
     const SYMBOLIC_RATE_LIMIT_STATUSES: &[&str] =
         &["RATE_LIMITED", "RATE_LIMIT_EXCEEDED", "RESOURCE_EXHAUSTED"];
 

@@ -467,7 +467,11 @@ fn python_float_repr(value: f64) -> String {
 }
 
 /// Renders `value` with Python's `json.dumps` rules.
-fn to_python_json<T: Serialize + ?Sized>(value: &T) -> String {
+///
+/// Public so other crates can render their own payloads with the same
+/// separators, `ensure_ascii` escaping and float representation.
+#[must_use]
+pub fn to_python_json<T: Serialize + ?Sized>(value: &T) -> String {
     let mut buffer: Vec<u8> = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut buffer, PythonFormatter);
     // Writing into a `Vec<u8>` cannot fail and every payload in this module

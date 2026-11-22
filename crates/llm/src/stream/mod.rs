@@ -1,0 +1,6 @@
+//! Provider stream parsers: the wire half of `stream_llm`.
+//!
+//! Each parser turns provider SSE/NDJSON lines into the exact chunk strings
+//! the Python yields, without touching the network or the agent loop.
+
+pub mod openai;
