@@ -7,6 +7,7 @@ pub(crate) mod shared;
 
 pub mod anthropic;
 pub mod chatgpt;
+pub mod fallback;
 pub mod guard;
 pub mod harmony;
 pub mod ollama;

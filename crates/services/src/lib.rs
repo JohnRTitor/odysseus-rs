@@ -6,3 +6,6 @@
 //! Violating this is an architectural defect, not a style preference.
 
 #![deny(missing_docs)]
+
+/// Server-side mirror of the built-in reminder-synthesis personas.
+pub mod reminder_personas;
