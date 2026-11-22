@@ -40,6 +40,7 @@ pub mod session_image_cleanup;
 pub mod session_search;
 pub mod sessions;
 pub mod settings;
+pub mod tasks;
 pub mod totp;
 pub mod vectors;
 

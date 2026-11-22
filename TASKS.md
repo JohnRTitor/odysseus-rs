@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 139 / 489 complete · 4 blocked · Phase 4 in progress
+**Status:** 141 / 489 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -430,8 +430,8 @@ vertical slice.
 
 ## Phase 13 — Scheduled tasks & shell
 
-- [ ] T1400 Task CRUD; all 6 schedule kinds; `task_type` llm/action/research
-- [ ] T1401 `compute_next_run` — month-end clamping, tz-aware, **fails closed on malformed input**
+- [x] T1400 Task CRUD; all 6 schedule kinds; `task_type` llm/action/research
+- [x] T1401 `compute_next_run` — month-end clamping, tz-aware, **fails closed on malformed input**
 - [ ] T1402 Scheduler loop: 10 s grace, adaptive sleep `clamp(delta, 1.0, 60.0)`
 - [ ] T1403 **Foreground activity pushes due tasks to `now + 15min` and skips them**
 - [ ] T1404 `Semaphore(1)` — exactly one model-backed task at a time

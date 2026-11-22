@@ -21,3 +21,6 @@ pub mod topic;
 
 /// Pure helpers for personal-document RAG, ported from `rag_vector.py`.
 pub mod personal_docs;
+
+/// Pure scheduling decisions for scheduled tasks, ported from `task_scheduler.py`.
+pub mod tasks;
