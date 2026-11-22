@@ -12,7 +12,7 @@
   - `c346972` `src/settings_scrub.py` → `odysseus-store/src/settings.rs`;
   - `ed6f2d4` `src/prompt_security.py` → `odysseus-agent/src/prompt_security.rs`;
   - next commit: `src/context_budget.py` → `odysseus-agent/src/budget.rs`.
-- rust-anything ground truth: 225 + 290 + 350 + 129 + 39 + 26 + 27 + 25 + 19 = **1130 recorded cases**, each
+- rust-anything ground truth: 225 + 290 + 350 + 129 + 39 + 26 + 27 + 25 + 19 + 18 = **1148 recorded cases**, each
   `diff` N/N and `gate` passed. The bridge crates live in `/tmp/opencode/probe_*`;
   they are not committed and will disappear on reboot. `rust/PORT_MAP.md` is
   the generated, measured state (regenerate with `rust-anything map . --crates
@@ -39,7 +39,7 @@ cargo deny check advisories licenses bans && cargo audit
 git diff --exit-code
 ```
 
-Last full run: clippy clean, **1311/1311 tests**, native-licence check OK,
+Last full run: clippy clean, **1314/1314 tests**, native-licence check OK,
 deny OK, audit passes with 2 allowed unmaintained warnings.
 
 To record an httpx-coupled unit (ADR-005), export before calling `record`:
@@ -64,9 +64,11 @@ a stdlib-only Python source, then repeat: `bridge` into `/tmp`, `record` with
 `--inputs` built from the Python test suite, implement in the mapped workspace
 crate, point `port.rs` at it, `diff`/`gate`, update `TASKS.md` + `INCOMPLETE.md`,
 commit. All five provider wire parsers are done (T0502, T0503, T0504, T0505, T0506).
-The next Phase 4 units are T0507 (Harmony stream router), T0508 (degenerate
-stream guard) and T0510–T0512 (fallback chain, notice, eligibility) — all
-reachable through the ADR-005 adapter. Defer `src/user_time.py`
+Wave A is complete: five provider wire parsers (T0502–T0506) plus the
+degenerate guard (T0508) and Harmony router (T0507), all gated from the real
+Python via ADR-005. Next is T0510–T0512 (fallback chain, notice, eligibility),
+then T0522 (SSE route), where the guard and router get wired into the parsers.
+Do not expose streaming before that wiring exists. Defer `src/user_time.py`
 (IANA tz decision) and `src/action_intents.py` (regex strategy) until ADRs exist.
 
 ## Known risks
