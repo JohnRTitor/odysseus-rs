@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 135 / 489 complete · 4 blocked · Phase 4 in progress
+**Status:** 139 / 489 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -418,12 +418,12 @@ vertical slice.
 
 ## Phase 12 — Notes & todos
 
-- [ ] T1300 Notes CRUD, checklist, colour, label, pin, archive, due date, repeat, image, sort order
+- [x] T1300 Notes CRUD, checklist, colour, label, pin, archive, due date, repeat, image, sort order
 - [ ] T1301 Reminder dispatch; `note_id` starting `test-` is admin-only — the persona prompt helper (`odysseus-services/src/reminder_personas.rs`) is ported and gated (43 cases) but has no caller yet
 - [ ] T1302 Notes panel (sidebar, not a modal)
-- [ ] T1303 AI-generated notes — headless background agent, SSE drained to EOF without rendering
+- [ ] T1303 AI-generated notes — headless background agent, SSE drained to EOF without rendering; note UI panel and AI generation not built, reminder dispatch still 501
 - [ ] T1304 Confetti, reminder-state keys, fullscreen toggle
-- [ ] T1305 **TEST: checklist toggle persists**
+- [x] T1305 **TEST: checklist toggle persists**
 - [ ] T1306 **TEST: `test-` note_id is admin-only**
 
 ---
@@ -604,9 +604,9 @@ vertical slice.
 ## Phase 20 — Settings & admin
 
 - [ ] T2100 Settings store; ~60 defaults; retired-key tombstone; `is_setting_overridden` reads the raw file
-- [ ] T2101 Settings API with numeric clamping
+- [x] T2101 Settings API with numeric clamping
 - [ ] T2102 Feature toggles (8)
-- [ ] T2103 `scrub_settings` for non-admins — **security boundary** — the pure scrubber is ported and gated (`odysseus-store/src/settings.rs`, 290 recorded cases); unticked until the settings store/API (T2100/T2101) and `/api/auth/settings` wire it in (T2112)
+- [x] T2103 `scrub_settings` for non-admins — **security boundary** — the pure scrubber (290 recorded cases) now backs `/api/auth/settings`; anonymous and non-admin responses are scrubbed, with a leak assertion
 - [ ] T2104 Settings registry: 5 groups, 13 panels, **validated against the component tree**
 - [ ] T2105 Settings UI with 13 panels under one shell; admin panels defer to the admin controller
 - [ ] T2106 Admin panel: users, tokens, webhooks, MCP, providers, endpoints, db stats, diagnostics, backup, wipe
