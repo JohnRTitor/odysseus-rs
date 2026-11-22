@@ -440,6 +440,11 @@ pub fn capabilities_for_tool(name: &str) -> ToolCapabilities {
         .strip_prefix("mcp__email__")
         .or_else(|| name.strip_prefix("mcp__builtin_browser__"))
         .unwrap_or(name);
+    // These qualified browser names are MCP namespace tools, absent from the
+    // native tag/name tables; classify them before the generic known gate.
+    if let Some(browser) = browser_read_capabilities(bare) {
+        return browser;
+    }
     if bare.is_empty() || (!is_known_tool_type(bare) && !policy::known_tool_names().contains(bare))
     {
         return unknown_capabilities();
@@ -449,9 +454,6 @@ pub fn capabilities_for_tool(name: &str) -> ToolCapabilities {
         result_integrity,
         known: true,
     };
-    if let Some(browser) = browser_read_capabilities(bare) {
-        return browser;
-    }
     match bare {
         "ask_user" | "update_plan" => caps(ToolEffects::USER_INTERACTION, ResultIntegrity::System),
         "list_cached_models"

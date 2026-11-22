@@ -552,7 +552,7 @@ pub fn detect_guide_only_turn(message: Option<&str>) -> Option<GuideOnlyReason> 
 
 /// Best-effort set of native tool names for prompt hiding and denylisting.
 ///
-/// The Rust crate has no dynamic schema registry; the deterministic union of
+/// The static union is intentional: policy inputs stay deterministic and cannot widen when a tool is registered;
 /// the static name sources is returned.
 #[must_use]
 pub fn known_tool_names() -> BTreeSet<&'static str> {
@@ -651,7 +651,7 @@ impl ToolPolicy {
 /// Tool names to add to the denylist in plan mode.
 ///
 /// The gate is a denylist, so this returns the inverse of the read-only
-/// allowlist. With no dynamic schema registry the static mutator backstop is
+/// allowlist. The static mutator backstop is the deterministic fail-closed set and is
 /// the complete known set: this is the source's fail-closed path.
 #[must_use]
 pub fn plan_mode_disabled_tools() -> BTreeSet<&'static str> {

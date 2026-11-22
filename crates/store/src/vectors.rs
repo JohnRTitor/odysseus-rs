@@ -11,7 +11,7 @@
 //!
 //! * **Embeddings are injected, never fabricated.** Every method that writes or
 //!   queries takes an `&[f32]` produced by the caller (the embedding boundary is
-//!   `odysseus-store/src/embed.rs` / `odysseus-ml`). This module validates the
+//!   caller-supplied embeddings; no generator lives in this crate). This module validates the
 //!   dimension and rejects non-finite values; it never substitutes a zero
 //!   vector, a hash, or any other stand-in for a real embedding.
 //! * **No relevance threshold is claimed.** `sqlite-vec` defaults to L2, which

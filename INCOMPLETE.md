@@ -7,7 +7,7 @@
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
 **Last updated:** 2026-11-22 — implementation in progress (Phase 4).
-**Implementation progress:** 132 / 489 checklist tasks complete, 4 blocked
+**Implementation progress:** 135 / 489 checklist tasks complete, 4 blocked
 (`TASKS.md`); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
 
 ---
@@ -33,7 +33,7 @@
 | Metric | Count |
 |---|---|
 | Total features inventoried | 300 (per-feature status: `FEATURE_INVENTORY.md`) |
-| Checklist tasks complete | 125 / 489 (`TASKS.md`) |
+| Checklist tasks complete | 135 / 489 (`TASKS.md`) |
 | Blocked tasks | 4 |
 | Spikes resolved | 11 / 11 (`SPIKE_RESULTS.md`) |
 | rust-anything gated ports | 27 units / 2716 recorded Python cases |
