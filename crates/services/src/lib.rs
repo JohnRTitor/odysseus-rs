@@ -7,6 +7,9 @@
 
 #![deny(missing_docs)]
 
+/// Outbound network policy helpers (SSRF guard).
+pub mod net;
+
 /// Server-side mirror of the built-in reminder-synthesis personas.
 pub mod reminder_personas;
 
