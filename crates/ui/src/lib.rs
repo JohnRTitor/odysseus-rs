@@ -10,6 +10,7 @@
 pub mod app;
 pub mod models;
 pub mod pwa;
+pub mod sessions;
 pub mod theme;
 
 #[cfg(feature = "hydrate")]
@@ -22,5 +23,10 @@ pub use {
         ModelPicker, NOT_BUILT_MODELS, favourites_from_json, favourites_to_json,
     },
     pwa::{MANIFEST_URL, SERVICE_WORKER_SCOPE, SERVICE_WORKER_URL},
+    sessions::{
+        FOLDER_MAX_VISIBLE, HISTORY_DISPLAY_CHAR_LIMIT, HISTORY_DISPLAY_TAIL_CHARS,
+        HISTORY_PAGE_LIMIT_DESKTOP, HISTORY_PAGE_LIMIT_MOBILE, INCOGNITO_STORAGE_KEY,
+        SIDEBAR_MAX_VISIBLE, SessionGateway, SessionsPage,
+    },
     theme::{SyntaxVars, THEMES, Theme, syntax_vars, theme},
 };

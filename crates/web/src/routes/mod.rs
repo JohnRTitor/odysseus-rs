@@ -378,3 +378,8 @@ pub async fn inject_provider_transport(mut request: Request, next: Next) -> Resp
     }
     next.run(request).await
 }
+
+// Session-list Leptos server functions are implemented in `server_fns/sessions.rs`
+// and mounted by `server_fns::routes()`. Re-exported here so the router
+// assembly crate can merge them with the other route groups in one place.
+pub use crate::server_fns::routes as session_server_fn_routes;

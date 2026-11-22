@@ -33,6 +33,14 @@ pub mod middleware;
 pub mod request_models;
 pub mod routes;
 
+// The UI's Leptos server-function implementations. Kept as a single file under
+// `server_fns/` (rather than a directory module with its own `mod.rs`) because
+// the transport is one cohesive slice; the `#[path]` makes `odysseus-ui`'s
+// client declarations and these store-backed implementations sit side by side
+// in intent without introducing a dependency cycle between the crates.
+#[path = "server_fns/sessions.rs"]
+pub mod server_fns;
+
 pub use {
     app::{AppState, router, router_without_auth, secured},
     error::{AppError, AppResult},

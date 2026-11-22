@@ -117,6 +117,7 @@ pub fn App() -> impl IntoView {
                 <Router>
                     <Routes fallback=NotFound>
                         <Route path=path!("") view=Home/>
+                        <Route path=path!("/sessions") view=crate::sessions::SessionsPage/>
                         <Route path=path!("/settings") view=Settings/>
                         <Route path=path!("/models") view=Models/>
                     </Routes>
@@ -218,6 +219,7 @@ pub fn Home() -> impl IntoView {
             // carries the shared favourites contract (see `crate::models`), so
             // it is reachable rather than buried in the source.
             <p><a href="/models" class="underline" data-testid="models-link">"Models"</a></p>
+            <p><a href="/sessions" class="underline" data-testid="sessions-link">"Sessions"</a></p>
             <noscript>
                 <p>"This application requires JavaScript for everything except this page."</p>
             </noscript>
