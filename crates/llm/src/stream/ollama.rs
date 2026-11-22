@@ -12,9 +12,13 @@ use serde_json::Value;
 
 use crate::{
     llm_call::provider_error_status,
-    stream::shared::{
-        ToolCallWire, as_json_value, count_field, delta, done, error, model_actual, python_string,
-        tool_calls, usage,
+    stream::{
+        guard::DegenerateGuard,
+        harmony::HarmonyRouter,
+        shared::{
+            ToolCallWire, as_json_value, count_field, delta, done, error, model_actual,
+            python_string, tool_calls, usage,
+        },
     },
 };
 
@@ -49,6 +53,67 @@ fn error_event(value: &Value) -> String {
     error(text, provider_error_status(value, 400))
 }
 
+fn accumulate_calls(message: Option<&Value>, model: &str, calls: &mut Vec<ToolCallWire>) {
+    if let Some(tool_calls_value) = message
+        .and_then(|m| m.get("tool_calls"))
+        .and_then(Value::as_array)
+    {
+        for call in tool_calls_value {
+            let Some(function) = call.get("function") else {
+                continue;
+            };
+            let Some(name) = function.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            let id = call
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map_or_else(|| format!("call_{}", calls.len()), str::to_owned);
+            let arguments = function.get("arguments").unwrap_or(&Value::Null);
+            let arguments = if arguments.is_null() {
+                String::from("{}")
+            } else {
+                odysseus_domain::events::to_python_json(&as_json_value(arguments))
+            };
+            let mut wire = ToolCallWire {
+                id,
+                name: name.to_owned(),
+                arguments,
+                extra_content: None,
+            };
+            // Harmony aliases are mapped back by the Python before the
+            // call is appended; for ordinary models the name is unchanged.
+            crate::stream::shared::unalias_tool_name(&mut wire.name, model);
+            calls.push(wire);
+        }
+    }
+}
+
+fn finish(
+    calls: &[ToolCallWire],
+    router: &mut HarmonyRouter,
+    chunk: &Value,
+    actual_model: &str,
+    model: &str,
+    mut out: Vec<String>,
+) -> Vec<String> {
+    for (part, thinking) in router.flush() {
+        out.push(delta(&part, thinking));
+    }
+    if let Some(event) = tool_calls(calls) {
+        out.push(event);
+    }
+    if let Some((input, output)) = usage_counts(chunk) {
+        out.push(usage(input, output, None, None, actual_model, model));
+    }
+    out.push(done());
+    out
+}
+
 /// Parse the provider's NDJSON lines into the exact chunks the Python yields.
 #[must_use]
 pub fn parse_ollama_stream(lines: &[String], model: &str) -> Vec<String> {
@@ -56,6 +121,8 @@ pub fn parse_ollama_stream(lines: &[String], model: &str) -> Vec<String> {
     let mut calls: Vec<ToolCallWire> = Vec::new();
     let mut actual_model = String::new();
     let mut model_announced = false;
+    let mut guard = DegenerateGuard::new(model);
+    let mut router = HarmonyRouter::new();
 
     for line in lines {
         if line.is_empty() {
@@ -82,6 +149,10 @@ pub fn parse_ollama_stream(lines: &[String], model: &str) -> Vec<String> {
             .and_then(Value::as_str)
             && !thinking.is_empty()
         {
+            if let Some(error) = guard.check(thinking) {
+                out.push(error);
+                return out;
+            }
             out.push(delta(thinking, true));
         }
         if let Some(content) = message
@@ -89,56 +160,22 @@ pub fn parse_ollama_stream(lines: &[String], model: &str) -> Vec<String> {
             .and_then(Value::as_str)
             && !content.is_empty()
         {
-            out.push(delta(content, false));
-        }
-        if let Some(tool_calls_value) = message
-            .and_then(|m| m.get("tool_calls"))
-            .and_then(Value::as_array)
-        {
-            for call in tool_calls_value {
-                let Some(function) = call.get("function") else {
-                    continue;
-                };
-                let Some(name) = function.get("name").and_then(Value::as_str) else {
-                    continue;
-                };
-                if name.is_empty() {
-                    continue;
-                }
-                let id = call
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|id| !id.is_empty())
-                    .map_or_else(|| format!("call_{}", calls.len()), str::to_owned);
-                let arguments = function.get("arguments").unwrap_or(&Value::Null);
-                let arguments = if arguments.is_null() {
-                    String::from("{}")
-                } else {
-                    odysseus_domain::events::to_python_json(&as_json_value(arguments))
-                };
-                let mut wire = ToolCallWire {
-                    id,
-                    name: name.to_owned(),
-                    arguments,
-                    extra_content: None,
-                };
-                // Harmony aliases are mapped back by the Python before the
-                // call is appended; for ordinary models the name is unchanged.
-                crate::stream::shared::unalias_tool_name(&mut wire.name, model);
-                calls.push(wire);
+            if let Some(error) = guard.check(content) {
+                out.push(error);
+                return out;
+            }
+            for (part, thinking) in router.feed(content) {
+                out.push(delta(&part, thinking));
             }
         }
+        accumulate_calls(message, model, &mut calls);
 
         if is_truthy(chunk.get("done")) {
-            if let Some(event) = tool_calls(&calls) {
-                out.push(event);
-            }
-            if let Some((input, output)) = usage_counts(&chunk) {
-                out.push(usage(input, output, None, None, &actual_model, model));
-            }
-            out.push(done());
-            return out;
+            return finish(&calls, &mut router, &chunk, &actual_model, model, out);
         }
+    }
+    for (part, thinking) in router.flush() {
+        out.push(delta(&part, thinking));
     }
     out.push(done());
     out

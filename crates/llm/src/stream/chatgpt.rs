@@ -14,8 +14,12 @@ use serde_json::Value;
 
 use crate::{
     llm_call::provider_error_status,
-    stream::shared::{
-        count_from, delta, done, error_status_text, model_actual, python_string, same_model, usage,
+    stream::{
+        guard::DegenerateGuard,
+        shared::{
+            count_from, delta, done, error_status_text, model_actual, python_string, same_model,
+            usage,
+        },
     },
 };
 
@@ -39,6 +43,7 @@ pub fn parse_chatgpt_stream(lines: &[String], model: &str) -> Vec<String> {
     let mut event_name = String::new();
     let mut actual_model = String::new();
     let mut model_announced = false;
+    let mut guard = DegenerateGuard::new(model);
 
     for line in lines {
         if let Some(name) = line.strip_prefix("event:") {
@@ -79,6 +84,10 @@ pub fn parse_chatgpt_stream(lines: &[String], model: &str) -> Vec<String> {
                 if let Some(text) = event.get("delta").and_then(Value::as_str)
                     && !text.is_empty()
                 {
+                    if let Some(error) = guard.check(text) {
+                        out.push(error);
+                        return out;
+                    }
                     out.push(delta(text, false));
                 }
             }

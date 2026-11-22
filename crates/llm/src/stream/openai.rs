@@ -22,9 +22,13 @@ use {serde_json::Value, std::collections::BTreeMap};
 
 use crate::{
     llm_call::provider_error_status,
-    stream::shared::{
-        ToolCallWire, as_json_value, delta, done, error, is_empty, model_actual, python_string,
-        same_model, tool_calls, usage,
+    stream::{
+        guard::DegenerateGuard,
+        harmony::HarmonyRouter,
+        shared::{
+            ToolCallWire, as_json_value, delta, done, error, is_empty, model_actual, python_string,
+            same_model, tool_calls, usage,
+        },
     },
 };
 
@@ -36,6 +40,8 @@ struct Parser<'a> {
     model_announced: bool,
     calls: BTreeMap<i64, ToolCallWire>,
     last_index: i64,
+    guard: DegenerateGuard,
+    router: HarmonyRouter,
 }
 
 impl<'a> Parser<'a> {
@@ -46,12 +52,17 @@ impl<'a> Parser<'a> {
             model_announced: false,
             calls: BTreeMap::new(),
             last_index: -1,
+            guard: DegenerateGuard::new(model),
+            router: HarmonyRouter::new(),
         }
     }
 
     /// Everything the Python emits when the stream ends, with or without a
     /// `[DONE]` sentinel: the accumulated tool calls, then `[DONE]`.
-    fn finish(&self, out: &mut Vec<String>) {
+    fn finish(&mut self, out: &mut Vec<String>) {
+        for (part, thinking) in self.router.flush() {
+            out.push(delta(&part, thinking));
+        }
         let calls: Vec<ToolCallWire> = self.calls.values().cloned().collect();
         if let Some(event) = tool_calls(&calls) {
             out.push(event);
@@ -164,7 +175,8 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn handle_chunk(&mut self, chunk: &Value, out: &mut Vec<String>) {
+    /// Returns `true` when the degenerate guard aborted the stream.
+    fn handle_chunk(&mut self, chunk: &Value, out: &mut Vec<String>) -> bool {
         self.announce_model(chunk, out);
 
         let choices = chunk.get("choices").and_then(Value::as_array);
@@ -192,7 +204,7 @@ impl<'a> Parser<'a> {
             if let Some(event) = self.usage_event(chunk) {
                 out.push(event);
             }
-            return;
+            return false;
         }
 
         if let Some(delta_value) = delta_value {
@@ -200,6 +212,10 @@ impl<'a> Parser<'a> {
                 if let Some(text) = delta_value.get(key).and_then(Value::as_str)
                     && !text.is_empty()
                 {
+                    if let Some(error) = self.guard.check(text) {
+                        out.push(error);
+                        return true;
+                    }
                     out.push(delta(text, true));
                     break;
                 }
@@ -207,10 +223,16 @@ impl<'a> Parser<'a> {
             if let Some(content) = delta_value.get("content").and_then(Value::as_str)
                 && !content.is_empty()
             {
-                out.push(delta(content, false));
+                if let Some(error) = self.guard.check(content) {
+                    out.push(error);
+                    return true;
+                }
+                for (part, thinking) in self.router.feed(content) {
+                    out.push(delta(&part, thinking));
+                }
             }
             self.accumulate_tool_calls(&Value::Object(delta_value.clone()), out);
-            return;
+            return false;
         }
 
         // A bare `{"text": …}` chunk is the legacy/Ollama-compatible shape;
@@ -218,8 +240,15 @@ impl<'a> Parser<'a> {
         if let Some(text) = chunk.get("text").and_then(Value::as_str)
             && !text.is_empty()
         {
-            out.push(delta(text, false));
+            if let Some(error) = self.guard.check(text) {
+                out.push(error);
+                return true;
+            }
+            for (part, thinking) in self.router.feed(text) {
+                out.push(delta(&part, thinking));
+            }
         }
+        false
     }
 
     fn run(mut self, lines: &[String]) -> Vec<String> {
@@ -248,7 +277,9 @@ impl<'a> Parser<'a> {
                 out.push(Self::error_event(error_value));
                 return out;
             }
-            self.handle_chunk(&chunk, &mut out);
+            if self.handle_chunk(&chunk, &mut out) {
+                return out;
+            }
         }
         self.finish(&mut out);
         out

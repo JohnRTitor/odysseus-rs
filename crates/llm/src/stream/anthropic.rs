@@ -14,9 +14,12 @@ use {odysseus_domain::events::JsonObject, serde_json::Value, std::collections::B
 
 use crate::{
     llm_call::provider_error_status,
-    stream::shared::{
-        ToolCallWire, count_from, delta, done, error, frame, model_actual, python_string,
-        same_model, tool_calls, usage,
+    stream::{
+        harmony::HarmonyRouter,
+        shared::{
+            ToolCallWire, count_from, delta, done, error, frame, model_actual, python_string,
+            same_model, tool_calls, usage,
+        },
     },
 };
 
@@ -99,7 +102,12 @@ fn block_start(event: &Value, state: &mut StreamState) {
     );
 }
 
-fn block_delta(event: &Value, state: &mut StreamState, out: &mut Vec<String>) {
+fn block_delta(
+    event: &Value,
+    state: &mut StreamState,
+    router: &mut HarmonyRouter,
+    out: &mut Vec<String>,
+) {
     let Some(value) = event.get("delta") else {
         return;
     };
@@ -108,7 +116,9 @@ fn block_delta(event: &Value, state: &mut StreamState, out: &mut Vec<String>) {
             if let Some(text) = value.get("text").and_then(Value::as_str)
                 && !text.is_empty()
             {
-                out.push(delta(text, false));
+                for (part, thinking) in router.feed(text) {
+                    out.push(delta(&part, thinking));
+                }
             }
         }
         Some("input_json_delta") => {
@@ -172,11 +182,33 @@ fn error_event(value: &Value) -> String {
     error(text, provider_error_status(value, 400))
 }
 
+fn finish_message(
+    state: &StreamState,
+    router: &mut HarmonyRouter,
+    model: &str,
+    out: &mut Vec<String>,
+) {
+    for (part, thinking) in router.flush() {
+        out.push(delta(&part, thinking));
+    }
+    let calls: Vec<ToolCallWire> = state.blocks.values().cloned().collect();
+    if let Some(event) = tool_calls(&calls) {
+        out.push(event);
+    }
+    if state.usage_seen
+        && let (Some(input), Some(output)) = (state.input_tokens, state.output_tokens)
+    {
+        out.push(usage(input, output, None, None, &state.actual_model, model));
+    }
+    out.push(done());
+}
+
 /// Parse the provider's SSE lines into the exact chunks the Python yields.
 #[must_use]
 pub fn parse_anthropic_stream(lines: &[String], model: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut state = StreamState::new();
+    let mut router = HarmonyRouter::new();
 
     for line in lines {
         if !line.starts_with("data:") {
@@ -194,20 +226,11 @@ pub fn parse_anthropic_stream(lines: &[String], model: &str) -> Vec<String> {
         };
         match kind {
             "content_block_start" => block_start(&event, &mut state),
-            "content_block_delta" => block_delta(&event, &mut state, &mut out),
+            "content_block_delta" => block_delta(&event, &mut state, &mut router, &mut out),
             "message_start" => message_start(&event, model, &mut state, &mut out),
             "message_delta" => set_counter(&mut state, event.get("usage"), "output_tokens", true),
             "message_stop" => {
-                let calls: Vec<ToolCallWire> = state.blocks.values().cloned().collect();
-                if let Some(event) = tool_calls(&calls) {
-                    out.push(event);
-                }
-                if state.usage_seen
-                    && let (Some(input), Some(output)) = (state.input_tokens, state.output_tokens)
-                {
-                    out.push(usage(input, output, None, None, &state.actual_model, model));
-                }
-                out.push(done());
+                finish_message(&state, &mut router, model, &mut out);
                 return out;
             }
             "error" => {
@@ -217,6 +240,9 @@ pub fn parse_anthropic_stream(lines: &[String], model: &str) -> Vec<String> {
             }
             _ => {}
         }
+    }
+    for (part, thinking) in router.flush() {
+        out.push(delta(&part, thinking));
     }
     out.push(done());
     out
