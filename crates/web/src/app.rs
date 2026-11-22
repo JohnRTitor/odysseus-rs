@@ -486,6 +486,7 @@ fn base(state: &AppState) -> Router {
         .merge(crate::routes::model_endpoints::routes())
         .merge(crate::routes::oauth::routes())
         .merge(crate::routes::sessions::routes())
+        .merge(crate::routes::session_server_fn_routes())
         .route("/api/health", get(crate::routes::system::health))
         .route("/api/version", get(crate::routes::system::version))
         .route("/api/ready", get(crate::routes::system::ready))

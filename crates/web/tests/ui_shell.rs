@@ -502,3 +502,90 @@ async fn an_unknown_path_renders_the_shells_own_not_found_route() {
         "the 404 must come from the Leptos shell, not axum; body was: {body}"
     );
 }
+
+/// The session UI's `#[server]` calls POST to `/api/ui/{fn}`. Without the
+/// mount in `app::base()` they fall through to the Leptos shell, which answers
+/// an HTML document to a program — the same failure mode the API 404 rule
+/// exists to prevent. A bogus function name is enough to prove the mount: the
+/// server-fn handler answers it, rather than the shell route.
+#[tokio::test]
+async fn the_production_router_mounts_the_ui_server_fn_handler() {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/api/ui/no_such_function")
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .expect("request");
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            40_000,
+        ))));
+
+    let response = odysseus_web::app::router(&state())
+        .oneshot(request)
+        .await
+        .expect("router responds");
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("body reads");
+    let body = String::from_utf8_lossy(&body).into_owned();
+
+    assert_ne!(
+        status,
+        StatusCode::NOT_FOUND,
+        "the /api/ui handler must be mounted; body was: {body}"
+    );
+    assert!(
+        !content_type.contains("text/html"),
+        "a server-fn POST must never fall through to the HTML shell: {content_type}"
+    );
+}
+
+/// The production shell must inject a real store-backed gateway into the
+/// Leptos context. Without that one line, SSR renders an empty session list
+/// and only hydration would fill it — a first-paint regression no component
+/// test can catch.
+#[tokio::test]
+async fn production_shell_injects_the_session_gateway() {
+    let app_state = state();
+    app_state
+        .sessions
+        .create(odysseus_store::sessions::NewSession {
+            id: String::from("ssr-visible"),
+            name: String::from("SSR Visible Session"),
+            endpoint_url: String::new(),
+            model: String::new(),
+            owner: String::from("alice"),
+            rag: false,
+            now: 0.0,
+        })
+        .await
+        .expect("session created");
+
+    let mut request = from_loopback("/sessions");
+    request
+        .extensions_mut()
+        .insert(odysseus_web::identity::AuthContext::cookie_session("alice"));
+
+    let response = odysseus_web::app::router(&app_state)
+        .oneshot(request)
+        .await
+        .expect("router responds");
+    let body = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .expect("body reads");
+    let body = String::from_utf8_lossy(&body).into_owned();
+    assert!(
+        body.contains("SSR Visible Session"),
+        "the first SSR document must carry the real session; body was: {body}"
+    );
+}

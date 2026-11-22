@@ -18,7 +18,7 @@ use {
     serde::Serialize,
 };
 
-use crate::{AppState, middleware::security::CspNonce};
+use crate::{AppState, identity::AuthContext, middleware::security::CspNonce};
 
 /// Application version, kept in step with the Python `APP_VERSION`.
 pub const APP_VERSION: &str = "0.1.0";
@@ -111,7 +111,9 @@ pub async fn runtime() -> Json<RuntimeBody> {
 /// whose nonce does not match that header is refused by the browser, so reading it
 /// from anywhere else would produce a page that is styled but dead.
 pub async fn ui_shell(
+    State(state): State<AppState>,
     Extension(nonce): Extension<CspNonce>,
+    auth: Option<Extension<AuthContext>>,
     request: axum::http::Request<axum::body::Body>,
 ) -> axum::response::Response {
     if request.uri().path().starts_with("/api/") {
@@ -125,6 +127,12 @@ pub async fn ui_shell(
     leptos_axum::render_app_to_stream_with_context(
         move || {
             leptos::prelude::provide_context(odysseus_ui::Nonce(nonce.0.clone()));
+            // The shell is reachable without auth (login/first-run). Only
+            // provide the store gateway when a request identity exists; the
+            // session UI fetches real sessions through this context.
+            if let Some(Extension(auth)) = &auth {
+                crate::server_fns::provide_session_gateway(auth, &state);
+            }
 
             // Leptos's own nonce, replaced with ours.
             //
