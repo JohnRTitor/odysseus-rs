@@ -29,6 +29,7 @@ pub mod msg_content;
 pub mod oauth_device_flow;
 pub mod oauth_secret;
 pub mod pool;
+pub mod presets;
 pub mod provider_cache;
 pub mod ratelimit;
 pub mod schema;
