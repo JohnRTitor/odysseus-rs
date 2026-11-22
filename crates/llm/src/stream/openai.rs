@@ -17,26 +17,16 @@
 //! Harmony channel routing (T0507), the degenerate-stream guard (T0508), the
 //! omitted-`index` Gemini fix (T0503) and `<think>`-markup handling (T0509)
 //! are separate units and are deliberately not folded in here.
-//!
-//! Byte identity comes from `odysseus_domain::events::to_python_json`, the
-//! same Python-compatible formatter the SSE vocabulary uses.
 
-use {
-    odysseus_domain::events::{JsonObject, JsonValue, to_python_json},
-    serde_json::Value,
-    std::collections::BTreeMap,
+use {serde_json::Value, std::collections::BTreeMap};
+
+use crate::{
+    llm_call::provider_error_status,
+    stream::shared::{
+        ToolCallWire, as_json_value, delta, done, error, is_empty, model_actual, python_string,
+        same_model, tool_calls, usage,
+    },
 };
-
-use crate::llm_call::provider_error_status;
-
-/// One accumulated native tool call.
-#[derive(Debug, Clone, Default)]
-struct ToolCallState {
-    id: String,
-    name: String,
-    arguments: String,
-    extra_content: Option<Value>,
-}
 
 /// The parser's state across chunks of one stream.
 #[derive(Debug)]
@@ -44,7 +34,7 @@ struct Parser<'a> {
     model: &'a str,
     actual_model: String,
     model_announced: bool,
-    calls: BTreeMap<i64, ToolCallState>,
+    calls: BTreeMap<i64, ToolCallWire>,
     last_index: i64,
 }
 
@@ -59,99 +49,45 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn frame(payload: JsonObject) -> String {
-        format!("data: {}\n\n", to_python_json(&JsonValue::Object(payload)))
-    }
-
-    fn delta(text: &str, thinking: bool) -> String {
-        let mut payload = JsonObject::with_capacity(2);
-        payload.insert("delta", text);
-        if thinking {
-            payload.insert("thinking", true);
-        }
-        Self::frame(payload)
-    }
-
-    fn done() -> String {
-        String::from("data: [DONE]\n\n")
-    }
-
-    /// The `tool_calls` event the Python emits just before `[DONE]`.
-    fn tool_calls_event(&self) -> Option<String> {
-        if self.calls.is_empty() {
-            return None;
-        }
-        let calls: Vec<JsonValue> = self
-            .calls
-            .values()
-            .map(|call| {
-                let mut object = JsonObject::with_capacity(4);
-                object.insert("id", call.id.as_str());
-                object.insert("name", call.name.as_str());
-                object.insert("arguments", call.arguments.as_str());
-                if let Some(extra) = &call.extra_content {
-                    object.insert("extra_content", as_json_value(extra));
-                }
-                JsonValue::Object(object)
-            })
-            .collect();
-        let mut payload = JsonObject::with_capacity(2);
-        payload.insert("type", "tool_calls");
-        payload.insert("calls", calls);
-        Some(Self::frame(payload))
-    }
-
     /// Everything the Python emits when the stream ends, with or without a
-    /// `[DONE]` sentinel: a final `[DONE]` and the accumulated tool calls.
+    /// `[DONE]` sentinel: the accumulated tool calls, then `[DONE]`.
     fn finish(&self, out: &mut Vec<String>) {
-        if let Some(event) = self.tool_calls_event() {
+        let calls: Vec<ToolCallWire> = self.calls.values().cloned().collect();
+        if let Some(event) = tool_calls(&calls) {
             out.push(event);
         }
-        out.push(Self::done());
+        out.push(done());
     }
 
     /// `_normalize_usage_counts` (`llm_core.py:26`) plus the `timings` block
     /// llama.cpp sends beside `usage`.
     fn usage_event(&self, chunk: &Value) -> Option<String> {
-        let usage = chunk.get("usage")?;
-        let prompt = count_field(usage, "prompt_tokens")?;
-        let completion = count_field(usage, "completion_tokens")?;
-        let mut data = JsonObject::with_capacity(6);
-        data.insert("input_tokens", prompt);
-        data.insert("output_tokens", completion);
-        if let Some(timings) = chunk.get("timings").and_then(Value::as_object) {
-            if let Some(rate) = timings.get("predicted_per_second").and_then(Value::as_f64) {
-                data.insert("gen_tps", round_two(rate));
-            }
-            if let Some(rate) = timings.get("prompt_per_second").and_then(Value::as_f64) {
-                data.insert("prefill_tps", round_two(rate));
-            }
-        }
-        if !self.actual_model.is_empty() {
-            data.insert("model", self.actual_model.as_str());
-            if !same_model(&self.actual_model, self.model) {
-                data.insert("requested_model", self.model);
-            }
-        }
-        let mut payload = JsonObject::with_capacity(2);
-        payload.insert("type", "usage");
-        payload.insert("data", data);
-        Some(Self::frame(payload))
+        let usage_value = chunk.get("usage")?;
+        let prompt = crate::stream::shared::count_field(usage_value, "prompt_tokens")?;
+        let completion = crate::stream::shared::count_field(usage_value, "completion_tokens")?;
+        let timings = chunk.get("timings").and_then(Value::as_object);
+        let gen_tps = timings
+            .and_then(|t| t.get("predicted_per_second"))
+            .and_then(Value::as_f64);
+        let prefill_tps = timings
+            .and_then(|t| t.get("prompt_per_second"))
+            .and_then(Value::as_f64);
+        Some(usage(
+            prompt,
+            completion,
+            gen_tps,
+            prefill_tps,
+            &self.actual_model,
+            self.model,
+        ))
     }
 
-    fn error_event(error: &Value) -> String {
-        let text = error
+    fn error_event(error_value: &Value) -> String {
+        let text = error_value
             .get("message")
             .and_then(Value::as_str)
-            .map_or_else(|| python_string(error), str::to_owned);
-        let status = provider_error_status(error, 400);
-        let mut payload = JsonObject::with_capacity(2);
-        payload.insert("error", text);
-        payload.insert("status", i64::from(status));
-        format!(
-            "event: error\ndata: {}\n\n",
-            to_python_json(&JsonValue::Object(payload))
-        )
+            .map_or_else(|| python_string(error_value), str::to_owned);
+        error(text, provider_error_status(error_value, 400))
     }
 
     fn announce_model(&mut self, chunk: &Value, out: &mut Vec<String>) {
@@ -165,16 +101,12 @@ impl<'a> Parser<'a> {
         reported.clone_into(&mut self.actual_model);
         if !self.model_announced && !same_model(reported, self.model) {
             self.model_announced = true;
-            let mut payload = JsonObject::with_capacity(3);
-            payload.insert("type", "model_actual");
-            payload.insert("requested_model", self.model);
-            payload.insert("model", reported);
-            out.push(Self::frame(payload));
+            out.push(model_actual(self.model, reported));
         }
     }
 
-    fn accumulate_tool_calls(&mut self, delta: &Value, out: &mut Vec<String>) {
-        let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) else {
+    fn accumulate_tool_calls(&mut self, delta_value: &Value, out: &mut Vec<String>) {
+        let Some(calls) = delta_value.get("tool_calls").and_then(Value::as_array) else {
             return;
         };
         for call in calls {
@@ -192,7 +124,7 @@ impl<'a> Parser<'a> {
                 id.clone_into(&mut state.id);
             }
             if let Some(extra) = call.get("extra_content") {
-                state.extra_content = Some(extra.clone());
+                state.extra_content = Some(as_json_value(extra));
             }
             let Some(function) = function.and_then(Value::as_object) else {
                 continue;
@@ -205,12 +137,13 @@ impl<'a> Parser<'a> {
                     state.arguments.push_str(arguments);
                 }
                 if is_document_tool(&state.name) && !arguments.is_empty() {
+                    use odysseus_domain::events::JsonObject;
                     let mut payload = JsonObject::with_capacity(4);
                     payload.insert("type", "tool_call_delta");
                     payload.insert("index", index);
                     payload.insert("name", state.name.as_str());
                     payload.insert("arg_delta", arguments);
-                    out.push(Self::frame(payload));
+                    out.push(crate::stream::shared::frame(payload));
                 }
             }
         }
@@ -220,13 +153,13 @@ impl<'a> Parser<'a> {
         self.announce_model(chunk, out);
 
         let choices = chunk.get("choices").and_then(Value::as_array);
-        let delta = choices
+        let delta_value = choices
             .and_then(|list| list.first())
             .and_then(Value::as_object)
             .and_then(|first| first.get("delta"))
             .and_then(Value::as_object);
 
-        let has_output = delta.is_some_and(|d| {
+        let has_output = delta_value.is_some_and(|d| {
             [
                 "content",
                 "reasoning_content",
@@ -247,31 +180,30 @@ impl<'a> Parser<'a> {
             return;
         }
 
-        if let Some(delta) = delta {
+        if let Some(delta_value) = delta_value {
             for key in ["reasoning_content", "reasoning", "thinking"] {
-                if let Some(text) = delta.get(key).and_then(Value::as_str)
+                if let Some(text) = delta_value.get(key).and_then(Value::as_str)
                     && !text.is_empty()
                 {
-                    out.push(Self::delta(text, true));
+                    out.push(delta(text, true));
                     break;
                 }
             }
-            if let Some(content) = delta.get("content").and_then(Value::as_str)
+            if let Some(content) = delta_value.get("content").and_then(Value::as_str)
                 && !content.is_empty()
             {
-                out.push(Self::delta(content, false));
+                out.push(delta(content, false));
             }
-            self.accumulate_tool_calls(&Value::Object(delta.clone()), out);
+            self.accumulate_tool_calls(&Value::Object(delta_value.clone()), out);
             return;
         }
 
-        // A bare `{"text": …}` chunk is the Ollama/legacy shape; the Python
-        // feeds it through the harmony router, which emits a plain delta for
-        // ordinary (non-marker) text.
+        // A bare `{"text": …}` chunk is the legacy/Ollama-compatible shape;
+        // the harmony router emits a plain delta for ordinary text.
         if let Some(text) = chunk.get("text").and_then(Value::as_str)
             && !text.is_empty()
         {
-            out.push(Self::delta(text, false));
+            out.push(delta(text, false));
         }
     }
 
@@ -297,8 +229,8 @@ impl<'a> Parser<'a> {
             let Ok(chunk) = serde_json::from_str::<Value>(data) else {
                 continue;
             };
-            if let Some(error) = chunk.get("error") {
-                out.push(Self::error_event(error));
+            if let Some(error_value) = chunk.get("error") {
+                out.push(Self::error_event(error_value));
                 return out;
             }
             self.handle_chunk(&chunk, &mut out);
@@ -308,81 +240,11 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Convert a parsed `serde_json::Value` into the ordered domain value used
-/// for byte-exact Python-style rendering.
-fn as_json_value(value: &Value) -> JsonValue {
-    match value {
-        Value::Null => JsonValue::Null,
-        Value::Bool(flag) => JsonValue::Bool(*flag),
-        Value::Number(number) => number.as_i64().map_or_else(
-            || JsonValue::Float(number.as_f64().unwrap_or(0.0)),
-            JsonValue::Int,
-        ),
-        Value::String(text) => JsonValue::Str(text.clone()),
-        Value::Array(items) => JsonValue::Array(items.iter().map(as_json_value).collect()),
-        Value::Object(fields) => {
-            let mut object = JsonObject::with_capacity(fields.len());
-            for (key, value) in fields {
-                object.insert(key.as_str(), as_json_value(value));
-            }
-            JsonValue::Object(object)
-        }
-    }
-}
-
-fn is_empty(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.is_empty(),
-        Value::Array(items) => items.is_empty(),
-        Value::Object(fields) => fields.is_empty(),
-        _ => false,
-    }
-}
-
-fn count_field(usage: &Value, key: &str) -> Option<i64> {
-    match usage.get(key) {
-        Some(Value::Number(number)) if number.is_u64() => i64::try_from(number.as_u64()?).ok(),
-        Some(Value::Number(number)) if number.is_i64() && number.as_i64()? >= 0 => number.as_i64(),
-        Some(Value::Number(number)) if number.is_f64() => {
-            let value = number.as_f64()?;
-            if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value < 2f64.powi(63) {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "the value was just checked to be integral, finite and within i64 range"
-                )]
-                let count = value as i64;
-                Some(count)
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
-
-fn same_model(left: &str, right: &str) -> bool {
-    left.trim().eq_ignore_ascii_case(right.trim())
-}
-
-fn round_two(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
-}
-
 fn is_document_tool(name: &str) -> bool {
     matches!(
         name,
         "create_document" | "update_document" | "edit_document"
     )
-}
-
-fn python_string(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Null => String::from("None"),
-        Value::Bool(true) => String::from("True"),
-        Value::Bool(false) => String::from("False"),
-        other => other.to_string(),
-    }
 }
 
 /// Parse the provider's SSE lines into the exact chunks the Python yields.

@@ -3,4 +3,7 @@
 //! Each parser turns provider SSE/NDJSON lines into the exact chunk strings
 //! the Python yields, without touching the network or the agent loop.
 
+pub(crate) mod shared;
+
+pub mod ollama;
 pub mod openai;

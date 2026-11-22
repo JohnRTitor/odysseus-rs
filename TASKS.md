@@ -223,7 +223,7 @@ vertical slice.
 - [x] T0502 OpenAI-compatible stream parser; accept `data:` and `data: ` — `crates/llm/src/stream/openai.rs`, driven by the REAL `llm_core._stream_llm_inner` through the adapter in ADR-005; 33 recorded cases, `diff` 33/33, `gate` pass. Harmony routing (T0507), the degenerate guard (T0508), the Gemini omitted-index fix (T0503) and `<think>` handling (T0509) are deliberately out of this unit
 - [ ] T0503 **Gemini omitted-`index` fix** — allocate a fresh slot on each `function.name`, else all parallel calls collapse into slot 0
 - [ ] T0504 Anthropic block-stream parser + cache token accounting
-- [ ] T0505 Ollama NDJSON parser
+- [x] T0505 Ollama NDJSON parser — `crates/llm/src/stream/ollama.rs`, real upstream oracle via ADR-005, 26 recorded cases, `diff` 26/26, `gate` pass. Shares the byte-exact wire helpers with T0502 in `stream/shared.rs`
 - [ ] T0506 ChatGPT Responses `event:`-named parser
 - [ ] T0507 `_HarmonyStreamRouter` — suffix-hold guard prevents partial-marker leakage
 - [ ] T0508 `_DegenerateStreamGuard` — ≥28 same-token / 4-gram ×10 / dominant ≥78% of 96
