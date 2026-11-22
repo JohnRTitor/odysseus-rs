@@ -467,7 +467,7 @@ impl<'conn> NoteStore<'conn> {
         }
         let position = usize::try_from(index).map_err(|_| NoteError::ItemIndex { index, len })?;
         let slot = &mut items[position];
-        let done = slot.get("done").and_then(Value::as_bool).unwrap_or(false);
+        let done = Self::py_truthy(slot.get("done"));
         if let Some(object) = slot.as_object_mut() {
             object.insert(String::from("done"), Value::Bool(!done));
         } else {
@@ -479,6 +479,17 @@ impl<'conn> NoteStore<'conn> {
             rusqlite::params![serialised, id],
         )?;
         Ok(items)
+    }
+
+    fn py_truthy(value: Option<&Value>) -> bool {
+        match value {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
+            Some(Value::String(text)) => !text.is_empty(),
+            Some(Value::Array(items)) => !items.is_empty(),
+            Some(Value::Object(fields)) => !fields.is_empty(),
+        }
     }
 
     /// Sets `sort_order = i` for each id in the order supplied, ignoring ids the
@@ -647,7 +658,11 @@ fn parse_json_field(raw: Option<&str>) -> Value {
 /// the Python handler emits. A `None` timestamp stays `null`.
 fn isoformat(raw: Option<&str>) -> Value {
     raw.map_or(Value::Null, |text| {
-        Value::String(text.replacen(' ', "T", 1))
+        let text = text.replacen(' ', "T", 1);
+        // Python's `datetime.isoformat()` omits the fractional part when the
+        // microseconds are zero.
+        let text = text.strip_suffix(".000000").unwrap_or(&text).to_owned();
+        Value::String(text)
     })
 }
 
@@ -871,6 +886,46 @@ mod tests {
 
         // Single-user mode has no owner filter.
         assert_eq!(notes.list(None, None, None).expect("all").len(), 3);
+    }
+
+    #[test]
+    fn toggle_item_uses_python_truthiness_and_isoformat_omits_zero_fraction() {
+        let (_dir, store) = store();
+        let conn = store.connect().expect("connect");
+        let notes = NoteStore::new(&conn);
+        let mut note = new_note("items");
+        note.items = Some(json!([{"text":"x","done":1}]));
+        let created = notes.create(Some("alice"), &note, NOW).expect("create");
+        let after = notes
+            .toggle_item(Some("alice"), &created.id, 0)
+            .expect("toggle");
+        assert_eq!(after[0]["done"], Value::Bool(false));
+        let view = created.to_json();
+        assert!(
+            view["created_at"]
+                .as_str()
+                .is_some_and(|text| !text.contains(".000000"))
+        );
+    }
+
+    #[test]
+    fn list_order_is_pinned_then_sort_order_then_recency() {
+        let (_dir, store) = store();
+        let conn = store.connect().expect("connect");
+        let notes = NoteStore::new(&conn);
+        let mut plain = new_note("plain");
+        plain.sort_order = 5;
+        let mut early = new_note("early");
+        early.sort_order = 1;
+        let mut pinned = new_note("pinned");
+        pinned.pinned = true;
+        pinned.sort_order = 9;
+        for new in [plain, early, pinned] {
+            notes.create(Some("alice"), &new, NOW).expect("create");
+        }
+        let listed = notes.list(Some("alice"), None, None).expect("list");
+        let titles: Vec<&str> = listed.iter().map(|note| note.title.as_str()).collect();
+        assert_eq!(titles, vec!["pinned", "early", "plain"]);
     }
 
     #[test]

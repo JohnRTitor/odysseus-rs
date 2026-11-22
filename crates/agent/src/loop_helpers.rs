@@ -205,6 +205,28 @@ pub fn looks_like_notes_list_request(text: &str) -> bool {
 }
 
 /// `^\s*-\s+\[[^\]]+\]\s+\*\*(.*?)\*\*(.*)$`, shared by parse and count.
+/// `^\s*-\s+\[[^\]]+\]\s+\*\*` — the note-line prefix Python counts.
+fn note_item_prefix(line: &str) -> bool {
+    let Some(after_dash) = line.trim_start().strip_prefix('-') else {
+        return false;
+    };
+    if !after_dash.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let Some(after_bracket) = after_dash.trim_start().strip_prefix('[') else {
+        return false;
+    };
+    let Some(close) = after_bracket.find(']') else {
+        return false;
+    };
+    if close == 0 {
+        return false;
+    }
+    let tail = &after_bracket[close + 1..];
+    let trimmed = tail.trim_start();
+    trimmed.len() != tail.len() && trimmed.starts_with("**")
+}
+
 fn note_item_line(line: &str) -> Option<(String, String)> {
     let after_dash = line.trim_start().strip_prefix('-')?;
     if !after_dash.starts_with(char::is_whitespace) {
@@ -251,10 +273,10 @@ pub fn note_list_summary_from_tool_output(raw: &str, max_items: usize) -> String
             String::new()
         };
     }
-    let total = raw
-        .lines()
-        .filter(|line| note_item_line(line).is_some())
-        .count();
+    // Python counts lines carrying the note prefix, not only lines whose
+    // title/body both parse: an unterminated `**` still counts towards the
+    // heading and the "...and N more" suffix (`agent_loop.py:129`).
+    let total = raw.lines().filter(|line| note_item_prefix(line)).count();
     let heading_count = if total == 0 { titles.len() } else { total };
     let mut lines = vec![format!("Here are your notes ({heading_count}):")];
     lines.extend(titles.iter().map(|title| format!("- {title}")));
@@ -1184,6 +1206,7 @@ const CASUAL_OPENERS: &[&str] = &[
     "haha",
     "hehe",
     "thanks",
+    "thank",
     "thank you",
     "ty",
     "idk",
@@ -1270,7 +1293,16 @@ pub fn is_casual_low_signal(text: &str) -> bool {
     let lower = trimmed.to_lowercase();
     let Some(opener) = CASUAL_OPENERS
         .iter()
-        .filter(|opener| lower.starts_with(**opener))
+        .filter(|opener| {
+            if !lower.starts_with(**opener) {
+                return false;
+            }
+            // Python's `\b` after the opener: `hithere` is not a greeting.
+            lower[opener.len()..]
+                .chars()
+                .next()
+                .is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_'))
+        })
         .max_by_key(|opener| opener.len())
     else {
         return false;
@@ -1368,6 +1400,11 @@ const COOKBOOK_CONTEXT: &[&str] = &[
     "llamacpp",
     "ollama",
     "download",
+    "downloading",
+    "pull",
+    "what model",
+    "what models",
+    "model picker",
     "cached model",
     "cached models",
     "model server",
@@ -2030,5 +2067,32 @@ mod tests {
             Some("bash")
         );
         assert!(should_break_loop(0, runaway.as_ref()));
+    }
+    #[test]
+    fn a_note_line_without_a_closing_bold_marker_still_counts() {
+        let raw = "- [a] **Keep** ok\n- [b] **Unclosed\n";
+        assert_eq!(
+            super::note_list_summary_from_tool_output(raw, 20),
+            "Here are your notes (2):\n- Keep ok\n- ...and 1 more"
+        );
+    }
+
+    #[test]
+    fn cookbook_vocabulary_includes_running_and_pulling_models() {
+        for text in [
+            "what models are running",
+            "pull the qwen model",
+            "downloading llama",
+        ] {
+            let result = super::classify_agent_request(&[], text);
+            assert!(result.domains.contains("cookbook"), "{text} -> {result:?}");
+        }
+    }
+
+    #[test]
+    fn casual_openers_honour_python_word_boundaries() {
+        assert!(super::is_casual_low_signal("thank"));
+        assert!(!super::is_casual_low_signal("hithere"));
+        assert!(!super::is_casual_low_signal("hellothere"));
     }
 }

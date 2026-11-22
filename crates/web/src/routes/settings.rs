@@ -97,7 +97,9 @@ async fn get_settings(State(state): State<AppState>, headers: HeaderMap) -> AppR
 /// `POST /api/auth/settings` — admin-only update with numeric clamping.
 ///
 /// The whole read-modify-write runs in one blocking task: two concurrent saves
-/// must not interleave, and the atomic write must not block the async runtime.
+/// runs in one blocking task, and the atomic write must not block the async
+/// runtime. Concurrent admin saves may race on read-modify-write (as in
+/// Python); the atomic write prevents torn files, not lost updates.
 async fn set_settings(
     State(state): State<AppState>,
     headers: HeaderMap,

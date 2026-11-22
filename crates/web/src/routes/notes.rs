@@ -33,7 +33,7 @@ use {
 use crate::{
     AppState,
     error::{AppError, AppResult},
-    identity::AuthContext,
+    identity::{AuthContext, BypassConfig},
     routes::Outbound,
 };
 
@@ -64,8 +64,27 @@ fn context_of(auth: Option<&Extension<AuthContext>>) -> AppResult<&AuthContext> 
 }
 
 /// The owner to scope rows to. `None` is the documented single-user mode.
-fn owner_of(context: &AuthContext) -> Option<&str> {
-    context.effective_user().filter(|user| !user.is_empty())
+///
+/// A bearer token is refused outright: `require_user` is the Python route's
+/// contract (`note_routes.py:588-598` → `auth_helpers.py:132-133`). A token
+/// resolves to its owner via `effective_user`, and accepting that here would
+/// silently hand a narrowly scoped credential full interactive note CRUD.
+/// Token callers need a dedicated scope-aware API; none exists for notes yet.
+async fn owner_of<'a>(
+    state: &AppState,
+    context: &'a AuthContext,
+    peer: Option<&Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+) -> AppResult<Option<&'a str>> {
+    let bypass = BypassConfig {
+        auth_disabled: false,
+        localhost_bypass: state.localhost_bypass,
+        is_configured: state.is_configured().await,
+    };
+    let is_loopback = peer
+        .map(|extension| &extension.0)
+        .is_some_and(|info| info.0.ip().is_loopback());
+    let user = context.require_user(bypass, is_loopback)?;
+    Ok((!user.is_empty()).then_some(user))
 }
 
 /// Wall-clock seconds from the injected clock, as an `i64` for timestamps.
@@ -232,11 +251,14 @@ struct ListQuery {
 /// `GET /api/notes` — the caller's active (or archived) notes.
 async fn list(
     State(state): State<AppState>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     auth: Option<Extension<AuthContext>>,
     Query(query): Query<ListQuery>,
 ) -> AppResult<Json<Value>> {
     let context = context_of(auth.as_ref())?;
-    let owner = owner_of(context).map(str::to_owned);
+    let owner = owner_of(&state, context, peer.as_ref())
+        .await?
+        .map(str::to_owned);
     let label = query.label.filter(|value| !value.is_empty());
     let archived = query.archived;
     let notes: Vec<Note> = blocking::with_conn((*state.store).clone(), move |conn| {
@@ -252,12 +274,15 @@ async fn list(
 /// `POST /api/notes` — create a note owned by the caller.
 async fn create(
     State(state): State<AppState>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     Extension(outbound): Extension<Outbound>,
     auth: Option<Extension<AuthContext>>,
     Json(body): Json<NoteCreateBody>,
 ) -> AppResult<Json<Value>> {
     let context = context_of(auth.as_ref())?;
-    let owner = owner_of(context).map(str::to_owned);
+    let owner = owner_of(&state, context, peer.as_ref())
+        .await?
+        .map(str::to_owned);
     let new = body.into_new_note()?;
     let now = now_secs(&outbound);
     let note = blocking::with_conn((*state.store).clone(), move |conn| {
@@ -271,11 +296,14 @@ async fn create(
 /// `GET /api/notes/{id}` — read one note the caller owns.
 async fn get_one(
     State(state): State<AppState>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     auth: Option<Extension<AuthContext>>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let context = context_of(auth.as_ref())?;
-    let owner = owner_of(context).map(str::to_owned);
+    let owner = owner_of(&state, context, peer.as_ref())
+        .await?
+        .map(str::to_owned);
     let note = blocking::with_conn((*state.store).clone(), move |conn| {
         NoteStore::new(conn).get(owner.as_deref(), &id)
     })
@@ -287,13 +315,16 @@ async fn get_one(
 /// `PUT /api/notes/{id}` — update only the supplied fields.
 async fn update(
     State(state): State<AppState>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     Extension(outbound): Extension<Outbound>,
     auth: Option<Extension<AuthContext>>,
     Path(id): Path<String>,
     Json(body): Json<NoteUpdateBody>,
 ) -> AppResult<Json<Value>> {
     let context = context_of(auth.as_ref())?;
-    let owner = owner_of(context).map(str::to_owned);
+    let owner = owner_of(&state, context, peer.as_ref())
+        .await?
+        .map(str::to_owned);
     let patch = body.into_patch()?;
     let now = now_secs(&outbound);
     let note = blocking::with_conn((*state.store).clone(), move |conn| {
@@ -307,11 +338,14 @@ async fn update(
 /// `DELETE /api/notes/{id}` — remove one note the caller owns.
 async fn delete_one(
     State(state): State<AppState>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     auth: Option<Extension<AuthContext>>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let context = context_of(auth.as_ref())?;
-    let owner = owner_of(context).map(str::to_owned);
+    let owner = owner_of(&state, context, peer.as_ref())
+        .await?
+        .map(str::to_owned);
     blocking::with_conn((*state.store).clone(), move |conn| {
         NoteStore::new(conn).delete(owner.as_deref(), &id)
     })
@@ -323,11 +357,14 @@ async fn delete_one(
 /// `POST /api/notes/{id}/pin` — flip the pinned flag.
 async fn toggle_pin(
     State(state): State<AppState>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     auth: Option<Extension<AuthContext>>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let context = context_of(auth.as_ref())?;
-    let owner = owner_of(context).map(str::to_owned);
+    let owner = owner_of(&state, context, peer.as_ref())
+        .await?
+        .map(str::to_owned);
     let pinned = blocking::with_conn((*state.store).clone(), move |conn| {
         NoteStore::new(conn).toggle_pin(owner.as_deref(), &id)
     })
@@ -339,11 +376,14 @@ async fn toggle_pin(
 /// `POST /api/notes/{id}/archive` — flip the archived flag.
 async fn toggle_archive(
     State(state): State<AppState>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     auth: Option<Extension<AuthContext>>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     let context = context_of(auth.as_ref())?;
-    let owner = owner_of(context).map(str::to_owned);
+    let owner = owner_of(&state, context, peer.as_ref())
+        .await?
+        .map(str::to_owned);
     let archived = blocking::with_conn((*state.store).clone(), move |conn| {
         NoteStore::new(conn).toggle_archive(owner.as_deref(), &id)
     })
@@ -355,11 +395,14 @@ async fn toggle_archive(
 /// `POST /api/notes/{id}/items/{index}/toggle` — flip one checklist item.
 async fn toggle_item(
     State(state): State<AppState>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     auth: Option<Extension<AuthContext>>,
     Path((id, index)): Path<(String, i64)>,
 ) -> AppResult<Json<Value>> {
     let context = context_of(auth.as_ref())?;
-    let owner = owner_of(context).map(str::to_owned);
+    let owner = owner_of(&state, context, peer.as_ref())
+        .await?
+        .map(str::to_owned);
     let items = blocking::with_conn((*state.store).clone(), move |conn| {
         NoteStore::new(conn).toggle_item(owner.as_deref(), &id, index)
     })
@@ -374,35 +417,40 @@ async fn toggle_item(
 /// the Python's 400 instead of axum's extractor-specific 422.
 async fn reorder(
     State(state): State<AppState>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     auth: Option<Extension<AuthContext>>,
     Json(body): Json<Value>,
 ) -> AppResult<Json<Value>> {
     let context = context_of(auth.as_ref())?;
-    let owner = owner_of(context).map(str::to_owned);
-    let ids_value = body
-        .get("ids")
-        .ok_or_else(|| AppError::BadRequest(String::from("ids must be a list")))?;
-    let array = ids_value
-        .as_array()
-        .ok_or_else(|| AppError::BadRequest(String::from("ids must be a list")))?;
-    let ids: Vec<String> = array
-        .iter()
-        .map(|value| {
-            value
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| AppError::BadRequest(String::from("ids must be strings")))
-        })
-        .collect::<AppResult<_>>()?;
+    let owner = owner_of(&state, context, peer.as_ref())
+        .await?
+        .map(str::to_owned);
+    // Python uses `body.get("ids", [])` and ignores non-string elements:
+    // `{}` is an accepted zero-length reorder, `[1, 2]` is accepted with
+    // count 2 while no rows match.
+    let raw_ids = body.get("ids").and_then(Value::as_array);
+    let ignored = raw_ids
+        .into_iter()
+        .flatten()
+        .filter(|value| value.as_str().is_none())
+        .count();
+    let ids: Vec<String> = raw_ids
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
 
     // Python admits legacy NULL-owner rows to an authenticated reorder only in
     // an unconfigured (single-user) deployment.
     let allow_null_owner = !state.is_configured().await;
-    let count = blocking::with_conn((*state.store).clone(), move |conn| {
+    let changed = blocking::with_conn((*state.store).clone(), move |conn| {
         NoteStore::new(conn).reorder(owner.as_deref(), &ids, allow_null_owner)
     })
     .await
     .map_err(to_app_error)?;
+    // Python's `count` is `len(ids)` including elements it silently ignores.
+    let count = changed + ignored;
     Ok(Json(json!({"ok": true, "count": count})))
 }
 
@@ -487,6 +535,45 @@ mod tests {
             .expect("body");
         let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         (status, value)
+    }
+
+    #[tokio::test]
+    async fn a_bearer_token_cannot_use_the_interactive_notes_routes() {
+        let (state, _dir) = test_state();
+        let router = router(&state);
+        let mut request = Request::builder()
+            .method("GET")
+            .uri("/api/notes")
+            .body(Body::empty())
+            .expect("request");
+        request
+            .extensions_mut()
+            .insert(AuthContext::bearer("tok", "alice", Box::new([])));
+        request.extensions_mut().insert(Outbound::production());
+        let (status, _) = send(router, request).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_loopback_caller_without_a_session_uses_single_user_mode() {
+        let (mut state, _dir) = test_state();
+        state.localhost_bypass = true;
+        let router = router(&state);
+        let mut request = Request::builder()
+            .method("GET")
+            .uri("/api/notes")
+            .body(Body::empty())
+            .expect("request");
+        request.extensions_mut().insert(AuthContext::default());
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                40_000,
+            ))));
+        request.extensions_mut().insert(Outbound::production());
+        let (status, body) = send(router, request).await;
+        assert_eq!(status, StatusCode::OK, "body: {body}");
     }
 
     #[tokio::test]
@@ -666,6 +753,32 @@ mod tests {
         // A 5xx body is deliberately redacted to "Internal error" by the
         // transport layer; the reason is traced, not sent to the caller.
         assert_eq!(disabled["message"], json!("Internal error"));
+    }
+
+    #[tokio::test]
+    async fn reorder_accepts_python_shape_with_missing_or_non_string_ids() {
+        let (state, _dir) = test_state();
+        let router = router(&state);
+        let (status, body) = send(
+            router.clone(),
+            request("POST", "/api/notes/reorder", Some(&json!({})), "alice"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["count"], json!(0));
+
+        let (status, body) = send(
+            router,
+            request(
+                "POST",
+                "/api/notes/reorder",
+                Some(&json!({"ids": [1, 2]})),
+                "alice",
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["count"], json!(2));
     }
 
     #[tokio::test]
