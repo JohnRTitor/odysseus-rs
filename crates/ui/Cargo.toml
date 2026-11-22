@@ -67,6 +67,24 @@ serde = { workspace = true, features = ["derive"] }
 # see AGENTS.md §12.3.
 serde_json = { workspace = true }
 
+# Markdown rendering (T0530-T0532, `UI_MIGRATION.md` §5).
+#
+# `pulldown-cmark` supplies the shared HTML escaper used by every pass of the
+# ported pipeline (`pulldown_cmark::html::push_html` on a text event) and the
+# standard-CommonMark base parser behind `common_markdown_to_html`. The `html`
+# feature is required for both; `getopts` is the CLI binary and is deliberately
+# left out (AGENTS.md §12.3 — enable only what is used).
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+# `ammonia` is the SECURITY boundary for the raw-HTML fragments the renderer
+# preserves (`sanitizeAllowedHtml`). It parses as HTML5 and uses an allowlist,
+# which is the Rust equivalent of the inert `<template>` walk in markdown.js.
+ammonia = "4.2"
+# The Python renderer is a deliberately ordered regex pipeline. `regex` is
+# already in the workspace graph (pulled in by the test tooling); declaring it
+# directly lets us port those passes byte-for-byte instead of approximating
+# them with CommonMark parsing, which would break the deep-link contract.
+regex = "1"
+
 console_error_panic_hook = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 

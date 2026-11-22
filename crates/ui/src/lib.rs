@@ -8,6 +8,7 @@
 #![deny(missing_docs)]
 
 pub mod app;
+pub mod markdown;
 pub mod models;
 pub mod pwa;
 pub mod sessions;
@@ -18,6 +19,13 @@ mod hydrate;
 
 pub use {
     app::{App, Head, Nonce, PREPAINT_SCRIPT},
+    markdown::{
+        BrowserOnlyHelper, ContentBlock, ENSURE_KATEX, ENSURE_MERMAID, MODEL_ENDPOINT_BUTTON,
+        RENDER_MATH, RENDER_MERMAID, SVGIFY_EMOJI, THINKING_EXPANSION, ThinkingBlocks,
+        common_markdown_to_html, create_collapsible, extract_thinking_blocks,
+        has_unclosed_think_tag, md_to_html, normalize_thinking_markup, process_with_thinking,
+        render_content, sanitize_allowed_html, squash_outside_code, starts_with_reasoning_prefix,
+    },
     models::{
         FAVOURITES_STORAGE_KEY, Favourites, MODEL_PICKER_DISABLED_REASON, ModelEntry, ModelId,
         ModelPicker, NOT_BUILT_MODELS, favourites_from_json, favourites_to_json,
