@@ -9,3 +9,6 @@
 
 /// Server-side mirror of the built-in reminder-synthesis personas.
 pub mod reminder_personas;
+
+/// Shared directory-walk pruning for personal-document indexing.
+pub mod walk;
