@@ -26,6 +26,7 @@ pub mod model_endpoints_capabilities;
 pub mod model_endpoints_discovery_scan;
 pub mod model_endpoints_resolver;
 pub mod msg_content;
+pub mod notes;
 pub mod oauth_device_flow;
 pub mod oauth_secret;
 pub mod pool;

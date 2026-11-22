@@ -46,8 +46,10 @@
 pub mod auth;
 pub mod chat;
 pub mod model_endpoints;
+pub mod notes;
 pub mod oauth;
 pub mod sessions;
+pub mod settings;
 pub mod system;
 
 use std::{
