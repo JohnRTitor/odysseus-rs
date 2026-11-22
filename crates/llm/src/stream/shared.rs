@@ -115,6 +115,21 @@ pub(crate) fn error_status_text(status: u16, text: String) -> String {
     )
 }
 
+/// The degenerate-stream guard's terminal error frame. Its key order is
+/// `status`, `text`, `error`, `fallback_eligible` and it is deliberately not
+/// fallback-eligible: a wedged local model is not availability evidence.
+pub(crate) fn guard_error(message: &str) -> String {
+    let mut payload = JsonObject::with_capacity(4);
+    payload.insert("status", 502);
+    payload.insert("text", message);
+    payload.insert("error", message);
+    payload.insert("fallback_eligible", false);
+    format!(
+        "event: error\ndata: {}\n\n",
+        to_python_json(&JsonValue::Object(payload))
+    )
+}
+
 /// `{"type": "model_actual", "requested_model": …, "model": …}`
 pub(crate) fn model_actual(requested: &str, actual: &str) -> String {
     let mut payload = JsonObject::with_capacity(3);

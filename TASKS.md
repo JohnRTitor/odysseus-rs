@@ -226,7 +226,7 @@ vertical slice.
 - [x] T0505 Ollama NDJSON parser — `crates/llm/src/stream/ollama.rs`, real upstream oracle via ADR-005, 26 recorded cases, `diff` 26/26, `gate` pass. Shares the byte-exact wire helpers with T0502 in `stream/shared.rs`
 - [x] T0506 ChatGPT Responses `event:`-named parser — `crates/llm/src/stream/chatgpt.rs`, 25 real-oracle cases, `diff` 25/25, `gate` pass. Event-name fallback, all four usage-key spellings, model provenance and the distinct `status`/`text` error shape are pinned
 - [ ] T0507 `_HarmonyStreamRouter` — suffix-hold guard prevents partial-marker leakage
-- [ ] T0508 `_DegenerateStreamGuard` — ≥28 same-token / 4-gram ×10 / dominant ≥78% of 96
+- [x] T0508 `_DegenerateStreamGuard` — ≥28 same-token / 4-gram ×10 / dominant ≥78% of 96 — `crates/llm/src/stream/guard.rs`, 19 real-oracle cases, `diff` 19/19, `gate` pass. A tie-heavy phrase case was removed from the recording because CPython breaks `max(set(grams), …)` ties by hash order and gives different answers across runs; the port resolves ties deterministically
 - [ ] T0509 `<think>` auto-detect + stray-closing-tag repair — **the pure helper is ported and gated** (225 recorded Python cases, `odysseus-domain/src/thinking.rs`); it stays unticked because its caller, the streaming renderer (T0525), does not exist yet
 - [ ] T0510 Fallback chain with the **metadata-commit rule**
 - [ ] T0511 `fallback` notice event

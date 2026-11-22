@@ -64,7 +64,8 @@ crate and task box in `TASKS.md` are both identifiable, then claim it here with
    lookahead and `\b`. Either port via `fancy-regex` (research required) or
    hand-roll; do not silently substitute `regex`, whose lookaround support and
    Unicode classes differ from CPython's.
-3. **Scope.** The source has 149 rust-anything units and 489 checklist tasks;
+3. **Guard wiring.** T0508's `DegenerateGuard` is ported and gated but the five wire parsers do not call it yet; wire it when the SSE route (T0522) is built, before exposing streaming.
+4. **Scope.** The source has 149 rust-anything units and 489 checklist tasks;
    one session ports a small number of components. Continue in `TASKS.md` order.
 
 ## Out of scope
