@@ -64,6 +64,18 @@ fn python_str(value: &Value) -> String {
     }
 }
 
+/// Python truthiness for the JSON values a provider may put in `status`.
+fn json_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Bool(true) => true,
+        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(fields) => !fields.is_empty(),
+    }
+}
+
 fn chars_take(text: &str, count: usize) -> &str {
     match text.char_indices().nth(count) {
         Some((byte, _)) => &text[..byte],
@@ -89,7 +101,7 @@ pub fn summarize_stream_error(chunk: Option<&str>) -> String {
                 .filter(|value| !value.is_null() && value.as_str().is_some_and(|s| !s.is_empty()))
         })
         .map_or_else(String::new, python_str);
-    let status = payload.get("status").filter(|value| !value.is_null());
+    let status = payload.get("status").filter(|value| json_truthy(value));
     let mut message = match status {
         Some(status) => format!("HTTP {}: ", python_str(status)),
         None => String::new(),

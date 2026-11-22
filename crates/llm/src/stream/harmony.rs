@@ -10,7 +10,7 @@
 //! markers are ASCII literals.
 
 /// The markers the suffix-hold guard considers.
-const MARKERS: [&str; 11] = [
+const MARKERS: [&str; 12] = [
     "<|channel|>analysis",
     "<|channel|>commentary",
     "<|channel|>final",
@@ -22,6 +22,7 @@ const MARKERS: [&str; 11] = [
     "<|message|>",
     "<|end|>",
     "<|return|>",
+    "<|call|>",
 ];
 
 /// A recognised marker and the channel name it carries, if any.
@@ -36,6 +37,9 @@ enum Marker {
 }
 
 /// The first marker in `text`, with its byte span.
+///
+/// Literals are static and ordered longest-first so a prefixed marker such as
+/// `<|start|>assistant` wins over bare `<|start|>` without allocating.
 fn first_marker(text: &str) -> Option<(usize, usize, Marker)> {
     let bytes = text.as_bytes();
     let mut at = 0;
@@ -44,20 +48,14 @@ fn first_marker(text: &str) -> Option<(usize, usize, Marker)> {
             at += 1;
             continue;
         }
-        // Longest match wins, mirroring the regex's ordered alternatives.
-        for channel in ["analysis", "commentary", "final"] {
-            let marker = format!("<|channel|>{channel}");
-            if text[at..].starts_with(&marker) {
-                return Some((at, at + marker.len(), Marker::Channel(channel)));
-            }
-        }
-        for name in ["assistant", "system", "user", "tool"] {
-            let marker = format!("<|start|>{name}");
-            if text[at..].starts_with(&marker) {
-                return Some((at, at + marker.len(), Marker::Start));
-            }
-        }
         for (literal, marker) in [
+            ("<|channel|>analysis", Marker::Channel("analysis")),
+            ("<|channel|>commentary", Marker::Channel("commentary")),
+            ("<|channel|>final", Marker::Channel("final")),
+            ("<|start|>assistant", Marker::Start),
+            ("<|start|>system", Marker::Start),
+            ("<|start|>user", Marker::Start),
+            ("<|start|>tool", Marker::Start),
             ("<|message|>", Marker::Message),
             ("<|end|>", Marker::End),
             ("<|return|>", Marker::Return),
@@ -162,10 +160,11 @@ impl HarmonyRouter {
     fn drain(&mut self, final_call: bool) -> Vec<Part> {
         let mut out = Vec::new();
         while let Some((start, end, marker)) = first_marker(&self.buffer) {
-            let before = self.buffer[..start].to_owned();
+            let before: String = self.buffer.drain(..start).collect();
             self.append(&mut out, &before);
+            let consumed: String = self.buffer.drain(..end - start).collect();
+            debug_assert!(consumed.starts_with("<|"));
             self.handle(marker);
-            self.buffer = self.buffer[end..].to_owned();
         }
         let hold = if final_call {
             0
@@ -173,8 +172,7 @@ impl HarmonyRouter {
             suffix_hold(&self.buffer)
         };
         let cut = self.buffer.len() - hold;
-        let emit = self.buffer[..cut].to_owned();
-        self.buffer = self.buffer[cut..].to_owned();
+        let emit: String = self.buffer.drain(..cut).collect();
         self.append(&mut out, &emit);
         out
     }
@@ -191,6 +189,17 @@ pub fn route(chunks: &[String]) -> Vec<Vec<Part>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_split_call_marker_is_held_not_leaked() {
+        let parts = route(&[
+            String::from("<|ca"),
+            String::from("ll|>assistant<|message|>hi"),
+        ]);
+        assert_eq!(parts[0], vec![]);
+        assert_eq!(parts[1], vec![(String::from("hi"), false)]);
+        assert_eq!(parts[2], vec![]);
+    }
+
     use super::*;
 
     #[test]

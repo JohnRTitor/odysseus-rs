@@ -9,7 +9,7 @@ Status: accepted (2026-11-22)
 
 Context: `rust-anything`'s whole-app flow puts a Rust front door before the
 live Python app and uses PyO3 shadows per unit. This repository already has a
-mature hand-built Axum/Leptos workspace (60+ commits, 1282 tests), and D1 says
+mature hand-built Axum/Leptos workspace (60+ commits at the time (1453 tests after the final validation)), and D1 says
 Rust owns `:7000` with no proxy to Python. This host also has no Python
 dependency environment: `python3` is a bare 3.14.7 without fastapi, httpx or
 sqlalchemy. Static `analyze`, `bridge`, `record`, `diff` and `gate` do work for

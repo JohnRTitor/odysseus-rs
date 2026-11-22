@@ -477,12 +477,22 @@ fn not_allowed_to_gap_then_use(text: &str) -> bool {
             if text[gap_start..].starts_with(':') {
                 gap_start += 1;
             }
-            let gap_chars = text[gap_start..]
+            // Python's `.{0,120}` counts gap characters before the `use`
+            // token, so index 120 is still a valid start. Search a little past
+            // it to fit the token itself, then gate on the counted gap.
+            let max_gap = text[gap_start..]
                 .char_indices()
                 .nth(120)
                 .map_or(text.len() - gap_start, |(byte, _)| byte);
-            let window = &text[gap_start..gap_start + gap_chars];
+            let search_end = text[gap_start..]
+                .char_indices()
+                .nth(136)
+                .map_or(text.len() - gap_start, |(byte, _)| byte);
+            let window = &text[gap_start..gap_start + search_end];
             for gap_rel in window.match_indices("use ").map(|(index, _)| index) {
+                if gap_rel > max_gap {
+                    continue;
+                }
                 let use_at = gap_start + gap_rel;
                 if !boundary_before(text, use_at) {
                     continue;

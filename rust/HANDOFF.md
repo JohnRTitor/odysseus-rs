@@ -5,22 +5,22 @@
 
 ## Where the port stands
 
-- The hand-built workspace is the app. Four commits landed this session:
-  - `6bb00c6` non-streaming chat route (T0408–T0411) plus prior in-flight
-    store/LLM alignment and the dependency upgrades;
-  - `c37fe62` `src/text_helpers.py` → `odysseus-domain/src/thinking.rs`;
-  - `c346972` `src/settings_scrub.py` → `odysseus-store/src/settings.rs`;
-  - `ed6f2d4` `src/prompt_security.py` → `odysseus-agent/src/prompt_security.rs`;
-  - next commit: `src/context_budget.py` → `odysseus-agent/src/budget.rs`.
-- rust-anything ground truth: **2736 recorded cases**, each
-  `diff` N/N and `gate` passed. The bridge crates live in `/tmp/opencode/probe_*`;
-  they are not committed and will disappear on reboot. `rust/PORT_MAP.md` is
-  the generated, measured state (regenerate with `rust-anything map . --crates
-  <each probe dir> --write` from the Python repo).
-- The three new helpers have **no production caller yet** — their consumer
-  tasks (T0525 streaming renderer, T2100/T2101 settings API, T0803 context
-  preface) do not exist. Their task boxes are deliberately still open; notes
-  under those boxes explain why.
+- The hand-built workspace is the app; no Python proxy or fallback exists.
+- Phase 4 wire parsing is complete: five provider parsers, the degenerate
+  guard, Harmony router, fallback chain/notice/eligibility — all gated from
+  the real Python via the ADR-005 adapters. The guard and router are wired
+  into the parsers that use them upstream (OpenAI-compatible, Ollama,
+  Responses); Anthropic and native Ollama deliberately do not use all of them.
+- Several parallel waves added SSRF policy, identity/time, TLS decision,
+  approval scopes, presets, compaction helpers, tool policy/security, request
+  models, exception payloads, topic analysis, attachment refs, reminder
+  personas, index-walk pruning and the goal prompt. Every port has recorded
+  cases, `diff` N/N and `gate` pass.
+- **2716 recorded Python cases across 27 gated ports.** All helpers are
+  unwired until T0522 (SSE route) and the agent loop; no Python dependency in
+  any workspace manifest.
+- Bridge crates live in `/tmp/opencode/probe_*`; they are not committed and
+  will disappear on reboot. `rust/PORT_MAP.md` is the generated measured state.
 
 ## Validation recipe (this host)
 
@@ -39,7 +39,7 @@ cargo deny check advisories licenses bans && cargo audit
 git diff --exit-code
 ```
 
-Last full run: clippy clean, **1453/1453 tests**, native-licence check OK,
+Last full run: clippy clean, **1460/1460 tests**, native-licence check OK,
 deny OK, audit passes with 2 allowed unmaintained warnings.
 
 To record an httpx-coupled unit (ADR-005), export before calling `record`:
@@ -68,7 +68,7 @@ Wave A is complete: five provider wire parsers (T0502–T0506), the degenerate
 guard (T0508), Harmony router (T0507), fallback chain + notice + eligibility
 (T0510–T0512). Subsequent parallel waves landed identity/time, TLS decisions,
 approval scopes, SSRF policy, presets, compaction helpers, tool policy/security
-and request models — 2736 recorded cases total. The guard and router are now
+and request models — 2716 recorded cases total. The guard and router are now
 wired into the five parsers. Next: T0522 (SSE route), where the fallback chain
 and `<think>` helper get wired in. Do not expose streaming before then.
 
@@ -76,8 +76,7 @@ Parallel-work rule: workers own only their implementation file plus their
 crate's `lib.rs`; never shared docs/manifests/git. Run the full validation
 once, serially, after all workers finish. ADR-006 covers in-place-mutating
 functions, whose mutations must be returned through a tiny adapter or a stub
-passes the gate. Defer `src/user_time.py`
-(IANA tz decision) and `src/action_intents.py` (regex strategy) until ADRs exist.
+passes the gate. The remaining deferral is `src/action_intents.py` (regex strategy).
 
 ## Known risks
 

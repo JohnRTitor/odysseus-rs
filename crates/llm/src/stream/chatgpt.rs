@@ -178,6 +178,17 @@ fn error_frame(event: &Value, kind: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wiring_degenerate_run_stops_the_stream() {
+        let line = String::from(
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat \"}\n\n",
+        );
+        let out = parse_chatgpt_stream(&[line], "m");
+        assert_eq!(out.len(), 1);
+        assert!(out[0].contains("repeated 'repeat' 30 times"));
+    }
+
     use super::*;
 
     #[test]

@@ -28,6 +28,7 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | ADR-003 | Hand-rolled linear scanners instead of a regex crate for think-markup cleanup |
 | ADR-004 | Dependency advisories are fixed by upgrading, with two documented informational ignores |
 | ADR-005 | httpx-coupled units are recorded from the real `llm_core` through a transport-only adapter |
+| ADR-006 | in-place-mutating functions need an adapter that returns the mutation, or a stub passes the gate |
 
 ## Units claimed and done
 
@@ -41,8 +42,8 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `src/llm_core.py` (Ollama NDJSON parser) | pass | 26/26 | `crates/llm/src/stream/ollama.rs` | Yes — T0505; SSE route T0522 will call it |
 | `src/llm_core.py` (Anthropic block parser) | pass | 27/27 | `crates/llm/src/stream/anthropic.rs` | Yes — T0504; SSE route T0522 will call it |
 | `src/llm_core.py` (ChatGPT Responses parser) | pass | 25/25 | `crates/llm/src/stream/chatgpt.rs` | Yes — T0506; SSE route T0522 will call it |
-| `src/llm_core.py` (degenerate guard) | pass | 19/19 | `crates/llm/src/stream/guard.rs` | No — parsers do not call it yet (see §Open questions) |
-| `src/llm_core.py` (Harmony router) | pass | 18/18 | `crates/llm/src/stream/harmony.rs` | No — parsers do not call it yet (see §Open questions) |
+| `src/llm_core.py` (degenerate guard) | pass | 19/19 | `crates/llm/src/stream/guard.rs` | Yes — wired into the four provider parsers (`9aba4d9`) |
+| `src/llm_core.py` (Harmony router) | pass | 18/18 | `crates/llm/src/stream/harmony.rs` | Yes — wired into the four provider parsers (`9aba4d9`) |
 | `src/llm_core.py` (fallback chain + notice + eligibility) | pass | 71/71 (51+20) | `crates/llm/src/stream/fallback.rs` | Yes — T0510/T0511/T0512; SSE route T0522 will call it |
 | `src/attachment_refs.py` | pass | 41/41 | `crates/domain/src/attachments.rs` | No — attachment routes not built |
 | `src/reminder_personas.py` | pass | 43/43 | `crates/services/src/reminder_personas.rs` | No — reminder dispatch T1301 not built |
@@ -73,10 +74,9 @@ crate and task box in `TASKS.md` are both identifiable, then claim it here with
 
 ## Open questions
 
-1. **IANA timezones.** `src/user_time.py` uses `zoneinfo`; the current chat route
-   uses a browser-supplied UTC offset instead. Choosing `jiff`/tzdb is a
-   dependency decision (and a compatibility decision) that must be ADR'd before
-   porting that unit.
+1. **IANA timezones (closed for the port).** `src/user_time.py` is ported and
+   gated with a 19-zone table and disclosed DST limits. Choosing `jiff`/tzdb is
+   now a future dependency/compatibility decision, not a precondition.
 2. **Regex-heavy units.** `src/action_intents.py` has ~60 patterns with
    lookahead and `\b`. Either port via `fancy-regex` (research required) or
    hand-roll; do not silently substitute `regex`, whose lookaround support and

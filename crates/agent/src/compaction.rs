@@ -190,50 +190,51 @@ pub fn content_as_text(content: &Value) -> String {
 /// This mirrors `src.model_context.estimate_tokens` exactly: four tokens per
 /// message plus `int(len(text) * 0.3)` for string/list text and four more per
 /// tool call plus `int((len(name) + len(args)) * 0.3)`.
+fn message_tokens(msg: &Value) -> i64 {
+    let mut total = 4_i64;
+    let content = msg.get("content").unwrap_or(&Value::Null);
+    match content {
+        Value::String(s) => total += count_times(s.chars().count(), 0.3),
+        Value::Array(items) => {
+            for item in items {
+                if item.get("type").and_then(Value::as_str) == Some("text") {
+                    let text = item.get("text").and_then(Value::as_str).unwrap_or("");
+                    total += count_times(text.chars().count(), 0.3);
+                }
+            }
+        }
+        _ => {}
+    }
+    if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
+        for call in calls {
+            let Some(call_obj) = call.as_object() else {
+                continue;
+            };
+            let function = call_obj
+                .get("function")
+                .and_then(Value::as_object)
+                .unwrap_or(call_obj);
+            let name = match function.get("name") {
+                Some(Value::String(s)) => s.clone(),
+                Some(v) if is_truthy(v) => py_str(v),
+                _ => String::new(),
+            };
+            let args = match function.get("arguments") {
+                Some(Value::String(s)) => s.clone(),
+                Some(v) if is_truthy(v) => py_str(v),
+                _ => String::new(),
+            };
+            total += 4;
+            total += count_times(name.chars().count() + args.chars().count(), 0.3);
+        }
+    }
+    total
+}
+
+/// `estimate_tokens` is additive over messages, so callers can maintain a
+/// running total instead of re-scanning the whole history on every removal.
 fn estimate_tokens(messages: &[Value]) -> i64 {
-    messages
-        .iter()
-        .map(|msg| {
-            let mut total = 4_i64;
-            let content = msg.get("content").unwrap_or(&Value::Null);
-            match content {
-                Value::String(s) => total += count_times(s.chars().count(), 0.3),
-                Value::Array(items) => {
-                    for item in items {
-                        if item.get("type").and_then(Value::as_str) == Some("text") {
-                            let text = item.get("text").and_then(Value::as_str).unwrap_or("");
-                            total += count_times(text.chars().count(), 0.3);
-                        }
-                    }
-                }
-                _ => {}
-            }
-            if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
-                for call in calls {
-                    let Some(call_obj) = call.as_object() else {
-                        continue;
-                    };
-                    let function = call_obj
-                        .get("function")
-                        .and_then(Value::as_object)
-                        .unwrap_or(call_obj);
-                    let name = match function.get("name") {
-                        Some(Value::String(s)) => s.clone(),
-                        Some(v) if is_truthy(v) => py_str(v),
-                        _ => String::new(),
-                    };
-                    let args = match function.get("arguments") {
-                        Some(Value::String(s)) => s.clone(),
-                        Some(v) if is_truthy(v) => py_str(v),
-                        _ => String::new(),
-                    };
-                    total += 4;
-                    total += count_times(name.chars().count() + args.chars().count(), 0.3);
-                }
-            }
-            total
-        })
-        .sum()
+    messages.iter().map(message_tokens).sum()
 }
 
 /// Drop orphaned `tool` messages and strip dangling assistant `tool_calls`,
@@ -506,11 +507,12 @@ fn try_system_fit(
     }
 
     let mut result = essential.to_vec();
+    let mut used: i64 = result.iter().map(message_tokens).sum::<i64>()
+        + convo.iter().map(message_tokens).sum::<i64>();
     for msg in extras {
-        let mut candidate = result.clone();
-        candidate.push(msg.clone());
-        candidate.extend_from_slice(convo);
-        if estimate_tokens(&candidate) <= budget {
+        let additional = message_tokens(msg);
+        if used + additional <= budget {
+            used += additional;
             result.push(msg.clone());
         } else {
             break;
@@ -534,33 +536,29 @@ fn drop_old_turns(essential: &[Value], convo: &[Value], budget: i64) -> Vec<Valu
 
     if prior.len() >= PROTECT_RECENT {
         let split = prior.len() - (PROTECT_RECENT - 1);
-        let mut old = prior[..split].to_vec();
+        let mut old: std::collections::VecDeque<Value> = prior[..split].iter().cloned().collect();
         let mut recent = prior[split..].to_vec();
         recent.extend_from_slice(&current);
-        while !old.is_empty() {
-            let mut candidate = essential.to_vec();
-            candidate.extend_from_slice(&old);
-            candidate.extend_from_slice(&recent);
-            if estimate_tokens(&candidate) <= budget {
-                break;
-            }
-            old.remove(0);
+        let mut used: i64 = essential.iter().map(message_tokens).sum::<i64>()
+            + recent.iter().map(message_tokens).sum::<i64>()
+            + old.iter().map(message_tokens).sum::<i64>();
+        while used > budget
+            && let Some(dropped) = old.pop_front()
+        {
+            used -= message_tokens(&dropped);
         }
-        old.extend(recent);
-        old
+        old.into_iter().chain(recent).collect()
     } else {
-        let mut kept = prior;
-        while !kept.is_empty() {
-            let mut candidate = essential.to_vec();
-            candidate.extend_from_slice(&kept);
-            candidate.extend_from_slice(&current);
-            if estimate_tokens(&candidate) <= budget {
-                break;
-            }
-            kept.remove(0);
+        let mut kept: std::collections::VecDeque<Value> = prior.into();
+        let mut used: i64 = essential.iter().map(message_tokens).sum::<i64>()
+            + current.iter().map(message_tokens).sum::<i64>()
+            + kept.iter().map(message_tokens).sum::<i64>();
+        while used > budget
+            && let Some(dropped) = kept.pop_front()
+        {
+            used -= message_tokens(&dropped);
         }
-        kept.extend(current);
-        kept
+        kept.into_iter().chain(current).collect()
     }
 }
 

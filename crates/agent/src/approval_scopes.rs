@@ -33,26 +33,6 @@ pub const CHAT_SESSION_APPROVAL_CONTEXT_MARKER: &str = "_tool_approval_chat_sess
 /// Message-metadata field holding the server's grant signature.
 pub const CHAT_SESSION_APPROVAL_SIGNATURE_FIELD: &str = "_server_grant";
 
-/// Environment variable carrying the persistent application key used for
-/// grant signatures. Absent or empty means no key is available (fail closed).
-const GRANT_KEY_ENV: &str = "ODYSSEUS_APP_KEY";
-
-/// Holds the raw key bytes, deliberately redacted in `Debug`.
-#[derive(Clone)]
-struct GrantKey(Vec<u8>);
-
-impl std::fmt::Debug for GrantKey {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("GrantKey([REDACTED])")
-    }
-}
-
-/// Read the signing key from the environment, or `None` when unavailable.
-fn grant_key() -> Option<GrantKey> {
-    let raw = std::env::var(GRANT_KEY_ENV).ok()?;
-    (!raw.is_empty()).then(|| GrantKey(raw.into_bytes()))
-}
-
 /// Python's `str(value or "")` for the JSON types crossed by this protocol.
 ///
 /// Falsy JSON values (`null`, `false`, numeric zero, empty arrays/objects and
@@ -143,25 +123,6 @@ pub fn sign_chat_session_grant_with_key(
     to_hex(&hmac_sha256(key, payload.as_bytes()))
 }
 
-/// Return the server's signature for one resolved chat-session grant.
-///
-/// Returns `None` when the signing key is unavailable, so a missing key never
-/// produces a signature a caller could persist.
-#[must_use]
-pub fn sign_chat_session_grant(
-    session_id: &Value,
-    approval_id: &Value,
-    decision: &Value,
-) -> Option<String> {
-    let key = grant_key()?;
-    Some(sign_chat_session_grant_with_key(
-        session_id,
-        approval_id,
-        decision,
-        &key.0,
-    ))
-}
-
 /// Whether *signature* is this server's grant for that exact approval, using
 /// an explicit key.
 ///
@@ -188,25 +149,8 @@ pub fn verify_chat_session_grant_with_key(
     constant_time_eq(signature.as_bytes(), expected.as_bytes())
 }
 
-/// Whether *signature* is this server's grant for that exact approval.
-///
-/// Fails closed when the signing key is unavailable as well as on any bad
-/// signature.
-#[must_use]
-pub fn verify_chat_session_grant(
-    signature: &Value,
-    session_id: &Value,
-    approval_id: &Value,
-    decision: &Value,
-) -> bool {
-    let Some(key) = grant_key() else {
-        return false;
-    };
-    verify_chat_session_grant_with_key(signature, session_id, approval_id, decision, &key.0)
-}
-
 /// Common implementation of the two stamping entry points.
-fn stamp_impl(ask_user: &mut Value, session_id: &Value, decision: &Value, key: Option<&[u8]>) {
+fn stamp_impl(ask_user: &mut Value, session_id: &Value, decision: &Value, key: &[u8]) {
     let Value::Object(fields) = ask_user else {
         return;
     };
@@ -214,11 +158,8 @@ fn stamp_impl(ask_user: &mut Value, session_id: &Value, decision: &Value, key: O
         fields.remove(CHAT_SESSION_APPROVAL_SIGNATURE_FIELD);
         return;
     }
-    // The source signs only when a key is present; a non-approve decision has
-    // already stripped the field above, so a downgrade cannot reuse a stamp.
-    let Some(key) = key else {
-        return;
-    };
+    // A non-approve decision already stripped the field above, so a downgrade
+    // cannot reuse a stamp.
     let approval_id = fields.get("approval_id").cloned().unwrap_or(Value::Null);
     let signature = sign_chat_session_grant_with_key(
         session_id,
@@ -244,21 +185,7 @@ pub fn stamp_chat_session_grant_with_key(
     decision: &Value,
     key: &[u8],
 ) {
-    stamp_impl(ask_user, session_id, decision, Some(key));
-}
-
-/// Record the server's grant on a card it has just resolved.
-///
-/// A missing key leaves the card unstamped; a non-approve decision removes any
-/// signature already present.
-pub fn stamp_chat_session_grant(ask_user: &mut Value, session_id: &Value, decision: &Value) {
-    let key = grant_key();
-    stamp_impl(
-        ask_user,
-        session_id,
-        decision,
-        key.as_ref().map(|k| k.0.as_slice()),
-    );
+    stamp_impl(ask_user, session_id, decision, key);
 }
 
 /// Drop server-owned keys from a caller-supplied message metadata blob.
@@ -753,9 +680,19 @@ mod tests {
     }
 
     #[test]
-    fn debug_output_never_contains_the_key() {
-        let key = GrantKey(key());
-        assert!(!format!("{key:?}").contains(KEY));
+    fn signatures_never_contain_the_key() {
+        let signature = sign_chat_session_grant_with_key(
+            &s("session"),
+            &s("approval"),
+            &s("chat_session_grant"),
+            &key(),
+        );
+        assert!(!signature.contains(KEY));
+        assert!(
+            signature
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        );
     }
 
     #[test]

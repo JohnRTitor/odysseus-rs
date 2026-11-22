@@ -85,10 +85,10 @@ impl DegenerateGuard {
                 self.same_run = 1;
             }
             self.recent.push(token);
-        }
-        if self.recent.len() > 96 {
-            let from = self.recent.len() - 96;
-            self.recent.drain(..from);
+            if self.recent.len() > 96 {
+                let from = self.recent.len() - 96;
+                self.recent.drain(..from);
+            }
         }
 
         let reason = self.reason()?;

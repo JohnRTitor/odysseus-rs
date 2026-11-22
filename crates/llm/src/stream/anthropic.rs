@@ -8,18 +8,16 @@
 //! Covered here: text deltas with and without a space after `data:`, model
 //! provenance, input/output usage with prompt-cache counters, `tool_use`
 //! blocks accumulated across `input_json_delta`s, and terminal errors.
-//! Harmony channel routing (T0507) is a separate unit.
+//! Neither the Harmony router nor the degenerate guard is applied here: the
+//! Python Anthropic branch emits a plain text delta directly.
 
 use {odysseus_domain::events::JsonObject, serde_json::Value, std::collections::BTreeMap};
 
 use crate::{
     llm_call::provider_error_status,
-    stream::{
-        harmony::HarmonyRouter,
-        shared::{
-            ToolCallWire, count_from, delta, done, error, frame, model_actual, python_string,
-            same_model, tool_calls, usage,
-        },
+    stream::shared::{
+        ToolCallWire, count_from, delta, done, error, frame, model_actual, python_string,
+        same_model, tool_calls, usage,
     },
 };
 
@@ -102,12 +100,7 @@ fn block_start(event: &Value, state: &mut StreamState) {
     );
 }
 
-fn block_delta(
-    event: &Value,
-    state: &mut StreamState,
-    router: &mut HarmonyRouter,
-    out: &mut Vec<String>,
-) {
+fn block_delta(event: &Value, state: &mut StreamState, out: &mut Vec<String>) {
     let Some(value) = event.get("delta") else {
         return;
     };
@@ -116,9 +109,7 @@ fn block_delta(
             if let Some(text) = value.get("text").and_then(Value::as_str)
                 && !text.is_empty()
             {
-                for (part, thinking) in router.feed(text) {
-                    out.push(delta(&part, thinking));
-                }
+                out.push(delta(text, false));
             }
         }
         Some("input_json_delta") => {
@@ -182,15 +173,7 @@ fn error_event(value: &Value) -> String {
     error(text, provider_error_status(value, 400))
 }
 
-fn finish_message(
-    state: &StreamState,
-    router: &mut HarmonyRouter,
-    model: &str,
-    out: &mut Vec<String>,
-) {
-    for (part, thinking) in router.flush() {
-        out.push(delta(&part, thinking));
-    }
+fn finish_message(state: &StreamState, model: &str, out: &mut Vec<String>) {
     let calls: Vec<ToolCallWire> = state.blocks.values().cloned().collect();
     if let Some(event) = tool_calls(&calls) {
         out.push(event);
@@ -208,7 +191,6 @@ fn finish_message(
 pub fn parse_anthropic_stream(lines: &[String], model: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut state = StreamState::new();
-    let mut router = HarmonyRouter::new();
 
     for line in lines {
         if !line.starts_with("data:") {
@@ -226,11 +208,11 @@ pub fn parse_anthropic_stream(lines: &[String], model: &str) -> Vec<String> {
         };
         match kind {
             "content_block_start" => block_start(&event, &mut state),
-            "content_block_delta" => block_delta(&event, &mut state, &mut router, &mut out),
+            "content_block_delta" => block_delta(&event, &mut state, &mut out),
             "message_start" => message_start(&event, model, &mut state, &mut out),
             "message_delta" => set_counter(&mut state, event.get("usage"), "output_tokens", true),
             "message_stop" => {
-                finish_message(&state, &mut router, model, &mut out);
+                finish_message(&state, model, &mut out);
                 return out;
             }
             "error" => {
@@ -240,9 +222,6 @@ pub fn parse_anthropic_stream(lines: &[String], model: &str) -> Vec<String> {
             }
             _ => {}
         }
-    }
-    for (part, thinking) in router.flush() {
-        out.push(delta(&part, thinking));
     }
     out.push(done());
     out
@@ -257,6 +236,20 @@ fn is_document_tool(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wiring_emits_plain_text_for_harmony_markers() {
+        let event = String::from(
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"<|channel|>analysis<|message|>secret<|end|>\"}}\n\n",
+        );
+        let stop = String::from("data: {\"type\":\"message_stop\"}\n\n");
+        // Upstream's Anthropic branch emits the marker text verbatim: no router.
+        assert_eq!(
+            parse_anthropic_stream(&[event, stop], "m")[0],
+            "data: {\"delta\": \"<|channel|>analysis<|message|>secret<|end|>\"}\n\n"
+        );
+    }
+
     use super::*;
 
     fn line(json: &str) -> String {

@@ -14,9 +14,9 @@
 //! * content and reasoning deltas, provider model announcements, usage chunks;
 //! * native tool-call accumulation with explicit indices.
 //!
-//! Harmony channel routing (T0507), the degenerate-stream guard (T0508), the
-//! omitted-`index` Gemini fix (T0503) and `<think>`-markup handling (T0509)
-//! are separate units and are deliberately not folded in here.
+//! The Harmony router (T0507), degenerate-stream guard (T0508) and omitted-
+//! `index` Gemini fix (T0503) are wired into this parser. `<think>`-markup
+//! handling (T0509) stays in the renderer until the chat UI is built.
 
 use {serde_json::Value, std::collections::BTreeMap};
 
@@ -116,7 +116,11 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn accumulate_tool_calls(&mut self, delta_value: &Value, out: &mut Vec<String>) {
+    fn accumulate_tool_calls(
+        &mut self,
+        delta_value: &serde_json::Map<String, Value>,
+        out: &mut Vec<String>,
+    ) {
         let Some(calls) = delta_value.get("tool_calls").and_then(Value::as_array) else {
             return;
         };
@@ -231,7 +235,7 @@ impl<'a> Parser<'a> {
                     out.push(delta(&part, thinking));
                 }
             }
-            self.accumulate_tool_calls(&Value::Object(delta_value.clone()), out);
+            self.accumulate_tool_calls(delta_value, out);
             return false;
         }
 
@@ -327,6 +331,36 @@ pub fn delta_text(chunks: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wiring_degenerate_run_stops_the_stream() {
+        let line = format!(
+            "data: {}\n\n",
+            r#"{"choices":[{"delta":{"content":"repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat repeat "}}]}"#
+        );
+        let out = parse_openai_stream(&[line], "m");
+        assert_eq!(out.len(), 1);
+        assert!(out[0].starts_with("event: error\ndata: {\"status\": 502"));
+        assert!(out[0].contains("repeated 'repeat' 30 times"));
+    }
+
+    #[test]
+    fn wiring_harmony_markers_route_to_thinking() {
+        let lines = vec![
+            String::from(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"<|channel|>analysis<|message|>secret<|end|>\"}}]}\n\n",
+            ),
+            String::from("data: [DONE]\n\n"),
+        ];
+        assert_eq!(
+            parse_openai_stream(&lines, "m"),
+            vec![
+                String::from("data: {\"delta\": \"secret\", \"thinking\": true}\n\n"),
+                String::from("data: [DONE]\n\n"),
+            ]
+        );
+    }
+
     use super::*;
 
     #[test]

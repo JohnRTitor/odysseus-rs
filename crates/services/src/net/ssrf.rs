@@ -982,6 +982,20 @@ mod tests {
     }
 
     #[test]
+    fn length_cap_boundary_is_exact() {
+        let entries = [("example.com", &["93.184.216.34"][..])];
+        let prefix = "https://example.com/";
+        let exact = format!("{prefix}{}", "a".repeat(2048 - prefix.len()));
+        let one_more = format!("{exact}a");
+        assert_eq!(exact.chars().count(), 2048);
+        assert_eq!(ok(&exact, &Policy::public_only(), &entries).url, exact);
+        assert_eq!(
+            reason(&one_more, &Policy::public_only(), &entries),
+            "URL is too long"
+        );
+    }
+
+    #[test]
     fn python_ipaddress_classification_exceptions_are_preserved() {
         // CPython 3.14 marks these as globally reachable even though they sit
         // inside otherwise-private blocks.

@@ -6,14 +6,15 @@
 //!
 //! Covered here: content and `thinking` deltas, model provenance, error
 //! payloads, native tool calls and the terminal `done` chunk with usage.
-//! Harmony channel routing (T0507) is a separate unit.
+//! The Harmony router is wired in, matching the Python native branch. The
+//! degenerate guard is deliberately NOT used here: upstream applies it only
+//! to the OpenAI-compatible and Responses branches.
 
 use serde_json::Value;
 
 use crate::{
     llm_call::provider_error_status,
     stream::{
-        guard::DegenerateGuard,
         harmony::HarmonyRouter,
         shared::{
             ToolCallWire, as_json_value, count_field, delta, done, error, model_actual,
@@ -121,7 +122,6 @@ pub fn parse_ollama_stream(lines: &[String], model: &str) -> Vec<String> {
     let mut calls: Vec<ToolCallWire> = Vec::new();
     let mut actual_model = String::new();
     let mut model_announced = false;
-    let mut guard = DegenerateGuard::new(model);
     let mut router = HarmonyRouter::new();
 
     for line in lines {
@@ -149,10 +149,6 @@ pub fn parse_ollama_stream(lines: &[String], model: &str) -> Vec<String> {
             .and_then(Value::as_str)
             && !thinking.is_empty()
         {
-            if let Some(error) = guard.check(thinking) {
-                out.push(error);
-                return out;
-            }
             out.push(delta(thinking, true));
         }
         if let Some(content) = message
@@ -160,10 +156,6 @@ pub fn parse_ollama_stream(lines: &[String], model: &str) -> Vec<String> {
             .and_then(Value::as_str)
             && !content.is_empty()
         {
-            if let Some(error) = guard.check(content) {
-                out.push(error);
-                return out;
-            }
             for (part, thinking) in router.feed(content) {
                 out.push(delta(&part, thinking));
             }
@@ -204,6 +196,28 @@ fn usage_counts(chunk: &Value) -> Option<(i64, i64)> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wiring_has_no_guard_but_does_route_harmony() {
+        let degenerate = format!(
+            r#"{{"message":{{"content":"{}"}},"done":true}}"#,
+            "repeat ".repeat(30)
+        );
+        let out = parse_ollama_stream(&[degenerate], "m");
+        // Upstream's native Ollama branch has no degenerate guard.
+        assert_eq!(out.len(), 2);
+        assert!(out[0].contains("repeat "));
+        let harmony =
+            r#"{"message":{"content":"<|channel|>analysis<|message|>secret<|end|>"},"done":true}"#;
+        assert_eq!(
+            parse_ollama_stream(&[String::from(harmony)], "m"),
+            vec![
+                String::from("data: {\"delta\": \"secret\", \"thinking\": true}\n\n"),
+                String::from("data: [DONE]\n\n"),
+            ]
+        );
+    }
+
     use super::*;
 
     #[test]

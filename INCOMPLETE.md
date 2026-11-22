@@ -6,8 +6,9 @@
 **A feature must not be removed from this file until it satisfies all 11 criteria in
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
-**Last updated:** planning complete, implementation not started.
-**Implementation progress:** 0 of 24 phases.
+**Last updated:** 2026-11-22 — implementation in progress (Phase 4).
+**Implementation progress:** 125 / 489 checklist tasks complete, 4 blocked
+(`TASKS.md`); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
 
 ---
 
@@ -31,19 +32,15 @@
 
 | Metric | Count |
 |---|---|
-| Total features inventoried | 300 |
-| **IMPLEMENTED** | **0** |
-| **PARTIAL** | **1** |
-| **UNIMPLEMENTED** | **285** |
-| **REMOVED** | 10 |
-| **REPLACED** | 6 |
-| Phases complete | 0 of 24 |
-| Blocked by a failed spike | 4 (conditional) |
-| Spikes resolved | 2 of 11 (S1/S2, S7) — see `SPIKE_RESULTS.md` |
+| Total features inventoried | 300 (per-feature status: `FEATURE_INVENTORY.md`) |
+| Checklist tasks complete | 125 / 489 (`TASKS.md`) |
+| Blocked tasks | 4 |
+| Spikes resolved | 11 / 11 (`SPIKE_RESULTS.md`) |
+| rust-anything gated ports | 27 units / 2716 recorded Python cases |
 
-**No feature is IMPLEMENTED.** One feature is PARTIAL (F118, blocked on the S11 golden
-set) and the remaining 285 are UNIMPLEMENTED, because implementation has only just
-begun. This file shrinks as phases land.
+Porting is in progress: many pure components are recorded and gated but have no
+production caller yet, so no feature is marked IMPLEMENTED before its full
+Definition-of-Done slice is wired and exposed. This file shrinks as phases land.
 
 ---
 
@@ -437,8 +434,8 @@ reach zero.** That inverts the whole point of this file.
 | 2 | `PRAGMA table_info` matches for all 27 tables + FTS5 | **MET** — 28 tables created, 5 FTS5 shadows auto-created = 33 in `sqlite_master` |
 | 3 | `PRAGMA index_list` matches for every table | **MET** — 81 explicit indexes |
 | 4 | `PRAGMA foreign_key_check` returns zero rows | **MET** |
-| 5 | Sessions, messages, documents, memories, notes, tasks, calendar readable and owner-scoped | **PARTIAL** — column-shape round-trip proven; owner-scoping queries land in Phase 1 |
-| 6 | Login works against the real `auth.json` + `sessions.json` | **PARTIAL** — the store reads, verifies and prunes both files: `crates/store/src/auth.rs` + `crates/store/tests/auth_compat.rs` (11 fixtures pinned to `core/auth.py`, incl. legacy migration, reserved-name purge, orphan-token pruning). The HTTP login endpoint does not exist yet — T0064/T0087 |
+| 5 | Sessions, messages, documents, memories, notes, tasks, calendar readable and owner-scoped | **PARTIAL** — owner-scoped session queries landed in Phase 1 (`T0205`, 32 integration tests); remaining domains are still unported |
+| 6 | Login works against the real `auth.json` + `sessions.json` | **MET** — the store reads, verifies and prunes both files (`crates/store/src/auth.rs`, 11 fixtures pinned to `core/auth.py`), and the HTTP login endpoint landed in `crates/web/src/routes/auth.rs` with 19 tests (T0064) |
 | 7 | A previously-encrypted column decrypts with the real `.app_key` | **MET for the key** — the install's real `.app_key` loads and round-trips. The install currently holds **0 encrypted rows**, so decrypting a stored value is untested against real data |
 | 8 | `data/settings.json` keys are honoured | UNIMPLEMENTED (Phase 20) |
 | 9 | Golden-set vector agreement at chosen thresholds | UNIMPLEMENTED (spike S11) |
@@ -539,3 +536,5 @@ against a populated install before release.
 | Phase 5 | `src/tool_policy.py` + `src/tool_security.py` ported into `odysseus-tools/src/policy.rs`: 149 + 148 recorded cases, both `diff` N/N and both gates pass. Toggle/web-search/guide-only decisions, the both-spellings email denylist invariant, plan-mode disablement, owner admin/single-user checks and delegated-credential blocking are pinned. The fail-closed static tool-name set is used because this crate has no dynamic schema registry. |
 
 | Phase 3 | `src/request_models.py`'s seven pydantic models ported into `odysseus-web/src/request_models.rs`: 179 recorded cases, `diff` 179/179, `gate` pass. Accept/reject decisions, pydantic-lax coercions, default values and validator corner cases are pinned; pydantic's error *text* is deliberately replaced by a field-scoped error. Extra keys are accepted, matching pydantic. **No route caller wired yet.** |
+
+| Phase 4 | Post-review fixes from correctness/test/performance/security/architecture/docs critics: the Harmony router now holds split `<|call|>` markers and copies each byte once per drain; the per-token deep clone in the OpenAI parser is gone; compaction trimming uses additive token counts and a `VecDeque` instead of O(n²) rescans; fallback error summaries honour Python truthiness; the tool-policy gap window accepts the 120th character; degenerate guard/router wiring now matches each upstream branch and has per-parser tests; approval grants no longer read process env. All affected recorded suites re-gated (2736 cases total across 28 gates including re-checks), no Python dependency added. |
