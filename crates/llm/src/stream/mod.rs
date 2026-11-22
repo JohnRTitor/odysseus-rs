@@ -8,5 +8,6 @@ pub(crate) mod shared;
 pub mod anthropic;
 pub mod chatgpt;
 pub mod guard;
+pub mod harmony;
 pub mod ollama;
 pub mod openai;
