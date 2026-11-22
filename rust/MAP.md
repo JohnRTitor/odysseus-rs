@@ -43,7 +43,7 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `src/llm_core.py` (ChatGPT Responses parser) | pass | 25/25 | `crates/llm/src/stream/chatgpt.rs` | Yes — T0506; SSE route T0522 will call it |
 | `src/llm_core.py` (degenerate guard) | pass | 19/19 | `crates/llm/src/stream/guard.rs` | No — parsers do not call it yet (see §Open questions) |
 | `src/llm_core.py` (Harmony router) | pass | 18/18 | `crates/llm/src/stream/harmony.rs` | No — parsers do not call it yet (see §Open questions) |
-| `src/llm_core.py` (fallback notice + eligibility) | pass | 51/51 | `crates/llm/src/stream/fallback.rs` | Yes — T0511/T0512; chain T0510 still open |
+| `src/llm_core.py` (fallback chain + notice + eligibility) | pass | 71/71 (51+20) | `crates/llm/src/stream/fallback.rs` | Yes — T0510/T0511/T0512; SSE route T0522 will call it |
 | `src/attachment_refs.py` | pass | 41/41 | `crates/domain/src/attachments.rs` | No — attachment routes not built |
 | `src/reminder_personas.py` | pass | 43/43 | `crates/services/src/reminder_personas.rs` | No — reminder dispatch T1301 not built |
 | `src/index_walk.py` | pass | 43/43 | `crates/services/src/walk.rs` | No — indexing callers not built |

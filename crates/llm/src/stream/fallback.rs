@@ -252,3 +252,254 @@ mod tests {
         );
     }
 }
+
+/// One candidate in the ordered fallback chain.
+#[derive(Debug, Clone)]
+pub struct FallbackCandidate {
+    /// The model name reported in the notice when this candidate answers.
+    pub model: String,
+    /// The provider chunks this candidate would emit, in order.
+    pub chunks: Vec<String>,
+}
+
+fn not_configured_error() -> String {
+    let mut payload = JsonObject::with_capacity(3);
+    payload.insert("error", "Selected model endpoint is not configured");
+    payload.insert("status", 400);
+    payload.insert("fallback_eligible", false);
+    format!(
+        "event: error\ndata: {}\n\n",
+        odysseus_domain::events::to_python_json(&JsonValue::Object(payload))
+    )
+}
+
+fn plain_error(message: &str, status: i64) -> String {
+    let mut payload = JsonObject::with_capacity(2);
+    payload.insert("error", message);
+    payload.insert("status", status);
+    format!(
+        "event: error\ndata: {}\n\n",
+        odysseus_domain::events::to_python_json(&JsonValue::Object(payload))
+    )
+}
+
+fn is_substantive(event: Option<&Value>) -> bool {
+    let Some(event) = event else {
+        return false;
+    };
+    let delta = event.get("delta").and_then(Value::as_str);
+    let text = delta.is_some_and(|text| !text.trim().is_empty());
+    let calls = event
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kind == "tool_calls")
+        && event
+            .get("calls")
+            .and_then(Value::as_array)
+            .is_some_and(|calls| !calls.is_empty());
+    text || calls
+}
+
+struct Chain<'a> {
+    candidates: &'a [FallbackCandidate],
+    statuses: Option<&'a [i64]>,
+    on_empty: bool,
+    out: Vec<String>,
+    failures: Vec<(Failure, String)>,
+    last_error: Option<String>,
+}
+
+impl Chain<'_> {
+    fn notice(&self, index: usize, model: &str) -> String {
+        let reason = self.failures.first().map_or_else(
+            || summarize_stream_error(self.last_error.as_deref()),
+            |(_, reason)| reason.clone(),
+        );
+        let failures: Vec<Failure> = self
+            .failures
+            .iter()
+            .map(|(failure, _)| failure.clone())
+            .collect();
+        fallback_notice(
+            &self.candidates[0].model,
+            model,
+            i64::try_from(index).unwrap_or(i64::MAX),
+            &reason,
+            &failures,
+        )
+    }
+
+    fn record_failure(
+        &mut self,
+        index: usize,
+        model: &str,
+        status: Option<i64>,
+        reason: String,
+        chunk: String,
+    ) {
+        self.last_error = Some(chunk);
+        self.failures.push((
+            Failure {
+                candidate_index: i64::try_from(index).unwrap_or(i64::MAX),
+                model: model.to_owned(),
+                status,
+            },
+            reason,
+        ));
+    }
+
+    fn run_candidate(&mut self, index: usize) -> bool {
+        let candidate = &self.candidates[index];
+        let is_last = index == self.candidates.len() - 1;
+        let mut emitted = false;
+        let mut pending: Vec<String> = Vec::new();
+
+        for chunk in &candidate.chunks {
+            if chunk.starts_with("event: error") {
+                let status = stream_error_status(Some(chunk));
+                let decision = decide(Some(chunk), self.statuses);
+                if !emitted && !is_last && decision.eligible {
+                    self.record_failure(
+                        index,
+                        &candidate.model,
+                        status,
+                        decision.summary,
+                        chunk.clone(),
+                    );
+                    return false;
+                }
+                self.out.push(chunk.clone());
+                return true;
+            }
+
+            let is_done = chunk == "data: [DONE]\n\n" || chunk.starts_with("data: [DONE]");
+            let event = chunk
+                .strip_prefix("data: ")
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+            let substantive = is_substantive(event.as_ref());
+
+            if substantive && !emitted {
+                if index > 0 {
+                    self.out.push(self.notice(index, &candidate.model));
+                }
+                self.out.append(&mut pending);
+                emitted = true;
+            }
+            if substantive || emitted {
+                self.out.push(chunk.clone());
+            } else if !is_done {
+                pending.push(chunk.clone());
+            }
+        }
+        if emitted {
+            return true;
+        }
+        if is_last || !self.on_empty {
+            // The last candidate's terminal result is the chain-level message,
+            // even when earlier candidates failed; a non-last candidate with
+            // empty-fallback disabled reports its own name instead.
+            let message = if is_last {
+                String::from("All model candidates returned no substantive output")
+            } else {
+                format!("Model {} returned no substantive output", candidate.model)
+            };
+            self.out.push(plain_error(&message, 502));
+            return true;
+        }
+        let chunk = plain_error(
+            &format!("Model {} returned no substantive output", candidate.model),
+            502,
+        );
+        self.record_failure(
+            index,
+            &candidate.model,
+            Some(502),
+            summarize_stream_error(Some(&chunk)),
+            chunk,
+        );
+        false
+    }
+}
+
+/// Walk the candidate list, applying the metadata-commit rule.
+///
+/// Metadata (model announcements, usage) is held until a candidate produces
+/// substantive output. Once output has been emitted the candidate is
+/// committed: later errors pass through rather than duplicating tokens by
+/// switching to another candidate.
+#[must_use]
+pub fn run_fallback_chain(
+    candidates: &[FallbackCandidate],
+    statuses: Option<&[i64]>,
+    fallback_on_empty: bool,
+) -> Vec<String> {
+    if candidates.is_empty() {
+        return vec![not_configured_error()];
+    }
+    let mut chain = Chain {
+        candidates,
+        statuses,
+        on_empty: fallback_on_empty,
+        out: Vec::new(),
+        failures: Vec::new(),
+        last_error: None,
+    };
+    for index in 0..candidates.len() {
+        if chain.run_candidate(index) {
+            return chain.out;
+        }
+    }
+    chain.out.push(plain_error(
+        "All model candidates returned no substantive output",
+        502,
+    ));
+    chain.out
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+
+    fn candidate(model: &str, chunks: &[&str]) -> FallbackCandidate {
+        FallbackCandidate {
+            model: model.to_owned(),
+            chunks: chunks.iter().map(|chunk| (*chunk).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn an_eligible_pre_content_failure_switches_and_notices() {
+        let error = "event: error\ndata: {\"status\": 429, \"text\": \"rate limited\"}\n\n";
+        let answer = "data: {\"delta\": \"backup\"}\n\n";
+        let out = run_fallback_chain(
+            &[
+                candidate("primary", &[error]),
+                candidate("backup", &[answer, "data: [DONE]\n\n"]),
+            ],
+            Some(&DEFAULT_ELIGIBLE_STATUSES),
+            true,
+        );
+        assert_eq!(out.len(), 3);
+        assert!(out[0].contains("\"type\": \"fallback\""));
+        assert!(out[0].contains("\"answered_by\": \"backup\""));
+        assert_eq!(out[1], answer);
+    }
+
+    #[test]
+    fn output_commits_the_candidate_even_if_it_later_errors() {
+        let later = "event: error\ndata: {\"status\": 500, \"text\": \"late\"}\n\n";
+        let out = run_fallback_chain(
+            &[
+                candidate("primary", &["data: {\"delta\": \"partial\"}\n\n", later]),
+                candidate("backup", &["data: {\"delta\": \"never\"}\n\n"]),
+            ],
+            Some(&DEFAULT_ELIGIBLE_STATUSES),
+            true,
+        );
+        assert!(out.iter().any(|chunk| *chunk == later));
+        assert!(
+            !out.iter()
+                .any(|chunk| chunk.contains("\"type\": \"fallback\""))
+        );
+    }
+}

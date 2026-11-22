@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 124 / 489 complete · 4 blocked · Phase 4 in progress
+**Status:** 125 / 489 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F140 PDF rasterisation is licence-blocked (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -228,7 +228,7 @@ vertical slice.
 - [x] T0507 `_HarmonyStreamRouter` — suffix-hold guard prevents partial-marker leakage — `crates/llm/src/stream/harmony.rs`, 18 real-oracle cases, `diff` 18/18, `gate` pass. Markers split across chunks are held, not leaked; analysis/commentary route to thinking and only final is visible
 - [x] T0508 `_DegenerateStreamGuard` — ≥28 same-token / 4-gram ×10 / dominant ≥78% of 96 — `crates/llm/src/stream/guard.rs`, 19 real-oracle cases, `diff` 19/19, `gate` pass. A tie-heavy phrase case was removed from the recording because CPython breaks `max(set(grams), …)` ties by hash order and gives different answers across runs; the port resolves ties deterministically
 - [ ] T0509 `<think>` auto-detect + stray-closing-tag repair — **the pure helper is ported and gated** (225 recorded Python cases, `odysseus-domain/src/thinking.rs`); it stays unticked because its caller, the streaming renderer (T0525), does not exist yet
-- [ ] T0510 Fallback chain with the **metadata-commit rule** — the pure decisions are ported and gated (`odysseus-llm/src/stream/fallback.rs`, 51 recorded cases), but the candidate walk itself needs transport/route state and stays open until the SSE route (T0522)
+- [x] T0510 Fallback chain with the **metadata-commit rule** — `crates/llm/src/stream/fallback.rs::run_fallback_chain`, 20 recorded cases from the real `stream_llm_with_fallback`, `diff` 20/20, `gate` pass. Metadata is held until substantive output; after output commits a candidate, later errors pass through instead of duplicating tokens
 - [x] T0511 `fallback` notice event — byte-exact notice frame in `crates/llm/src/stream/fallback.rs`, pinned by the real upstream producer (51 recorded cases, gate pass)
 - [x] T0512 Eligibility: status set `{408,425,429,500,502,503,504,507,508,529}` **and** `fallback_eligible` — `eligible()` / `normalize_http_status()` in `crates/llm/src/stream/fallback.rs`; an explicit provider override wins, otherwise a non-eligible status fails closed
 - [ ] T0513 Agent loop: security assembly → classification → selection → route state → approval replay → round loop → finalize
