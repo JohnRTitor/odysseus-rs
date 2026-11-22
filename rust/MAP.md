@@ -47,6 +47,9 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `src/attachment_refs.py` | pass | 41/41 | `crates/domain/src/attachments.rs` | No — attachment routes not built |
 | `src/reminder_personas.py` | pass | 43/43 | `crates/services/src/reminder_personas.rs` | No — reminder dispatch T1301 not built |
 | `src/index_walk.py` | pass | 43/43 | `crates/services/src/walk.rs` | No — indexing callers not built |
+| `core/exceptions.py` | pass | 28/28 | `crates/domain/src/error.rs` | No — HTTP status mapping not wired |
+| `src/topic_analyzer.py` | pass | 41/41 | `crates/services/src/topic.rs` | No — topics route not built |
+| `src/goal_based_extractor.py` | pass | 20/20 | `crates/agent/src/goal.rs` | No — deep research not built |
 
 The bridge crates used to record and gate these are **outside the repository**
 (`/tmp/opencode/probe_*`). They are reproducible with

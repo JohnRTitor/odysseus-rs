@@ -12,7 +12,7 @@
   - `c346972` `src/settings_scrub.py` → `odysseus-store/src/settings.rs`;
   - `ed6f2d4` `src/prompt_security.py` → `odysseus-agent/src/prompt_security.rs`;
   - next commit: `src/context_budget.py` → `odysseus-agent/src/budget.rs`.
-- rust-anything ground truth: 225 + 290 + 350 + 129 + 39 + 26 + 27 + 25 + 19 + 18 + 51 + 41 + 43 + 43 + 20 = **1346 recorded cases**, each
+- rust-anything ground truth: ... = **1435 recorded cases**, each
   `diff` N/N and `gate` passed. The bridge crates live in `/tmp/opencode/probe_*`;
   they are not committed and will disappear on reboot. `rust/PORT_MAP.md` is
   the generated, measured state (regenerate with `rust-anything map . --crates
@@ -39,7 +39,7 @@ cargo deny check advisories licenses bans && cargo audit
 git diff --exit-code
 ```
 
-Last full run: clippy clean, **1343/1343 tests**, native-licence check OK,
+Last full run: clippy clean, **1368/1368 tests**, native-licence check OK,
 deny OK, audit passes with 2 allowed unmaintained warnings.
 
 To record an httpx-coupled unit (ADR-005), export before calling `record`:
