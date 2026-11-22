@@ -9,5 +9,6 @@
 
 pub mod approval_scopes;
 pub mod budget;
+pub mod compaction;
 pub mod goal;
 pub mod prompt_security;
