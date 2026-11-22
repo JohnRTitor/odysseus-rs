@@ -116,3 +116,26 @@ The adapter and PYTHONPATH are ephemeral `/tmp` setup, documented in
 `HANDOFF.md` and reproducible. Generated no-op cases were disabled with
 `--count 0` for this unit because the adapter's own test helper (`delta_text`)
 raises on non-string traps; every recorded case is a real SSE vector.
+
+## ADR-006: Mutating functions need an adapter that returns their mutation
+
+Status: accepted (2026-11-22)
+
+Context: `src/index_walk.py::prune_index_dirs(dirs)` mutates its argument in
+place and returns `None`. When rust-anything recorded the direct function, all
+four generated cases had `ok: null` — an implementation that did nothing
+would have matched them and passed `gate`. A recorded case set that a stub can
+satisfy is not a specification.
+
+Decision: when a source function communicates through mutation (in-place list
+edits, filling an output parameter, callbacks), write a tiny adapter in the
+throwaway oracle repo that copies the input, calls the real function, and
+returns the mutated value. Bridge and record the adapter, not the mutating
+function. State this in the unit's report so the next session knows why the
+adapter exists.
+
+Consequences: every recorded case for such functions now observes the
+mutation. The adapter contains no parsing/policy logic — only the mutation
+observation — so the oracle is still the upstream function. The same rule
+applies to any future `set_*`/`sort`/`populate` style API encountered during
+the port.

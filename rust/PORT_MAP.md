@@ -2,14 +2,16 @@
 
 The `/tmp/opencode/probe_*` crate paths are disposable bridge crates, not committed code. The shipped Rust lives in `crates/*` (see `MAP.md`). Regenerate this file from the Python repo with `rust-anything map . --crates <each probe dir> --write`. Adapter-based units are recorded in `MAP.md` because their source is the `/tmp` adapter, not a file in the Python repo.
 
-4 of 149 units have a Rust port; no original changed since it was recorded.
+6 of 149 units have a Rust port; no original changed since it was recorded.
 
 ## Ports
 
 | Unit | Crate | In Rust | Kept in the original | Cases | Last diff | Original |
 | --- | --- | --- | --- | ---: | ---: | --- |
+| `src/attachment_refs.py` | `/tmp/opencode/probe_attachments_worker` | `strip_inline_data_urls`, `attachment_ref`, `attachment_refs_from_metadata`, `persistable_message_content`, `search_index_text` | - | 41 | 41/41 | unchanged |
 | `src/context_budget.py` | `/tmp/opencode/probe_context_budget` | `compute_input_token_budget`, `budget_is_explicit` | - | 129 | 129/129 | unchanged |
 | `src/prompt_security.py` | `/tmp/opencode/probe_prompt_security` | `untrusted_context_message` | - | 350 | 350/350 | unchanged |
+| `src/reminder_personas.py` | `/tmp/opencode/probe_reminder_worker` | `synthesis_system_prompt` | - | 43 | 43/43 | unchanged |
 | `src/settings_scrub.py` | `/tmp/opencode/probe_settings_scrub` | `is_secret_key`, `scrub_settings` | - | 290 | 290/290 | unchanged |
 | `src/text_helpers.py` | `/tmp/opencode/probe_text_helpers` | `normalize_thinking_markup`, `strip_think`, `strip_thinking` | - | 225 | 225/225 | unchanged |
 
@@ -22,7 +24,6 @@ In the order `analyze` suggests.
 | `src/topic_analyzer.py` | 90 | 1 | 79 |
 | `src/url_security.py` | 77 | 2 | 100 |
 | `src/action_intents.py` | 142 | 3 | 100 |
-| `src/attachment_refs.py` | 143 | 5 | 89 |
 | `src/copilot.py` | 209 | 11 | 92 |
 | `src/app_initializer.py` | 140 | 2 | 100 |
 | `src/session_image_cleanup.py` | 109 | 2 | 87 |
@@ -86,7 +87,6 @@ In the order `analyze` suggests.
 | `src/youtube_handler.py` | 18 | 0 | 100 |
 | `src/office_doc.py` | 65 | 1 | 100 |
 | `src/personal_docs.py` | 417 | 10 | 57 |
-| `src/reminder_personas.py` | 70 | 1 | 99 |
 | `src/tool_approvals.py` | 469 | 4 | 70 |
 | `integrations/claude/skills/odysseus/scripts/` | 203 | 1 | 89 |
 | `integrations/codex/scripts/` | 203 | 1 | 89 |
