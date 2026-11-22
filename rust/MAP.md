@@ -42,8 +42,8 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `src/llm_core.py` (Ollama NDJSON parser) | pass | 26/26 | `crates/llm/src/stream/ollama.rs` | Yes — T0505; SSE route T0522 will call it |
 | `src/llm_core.py` (Anthropic block parser) | pass | 27/27 | `crates/llm/src/stream/anthropic.rs` | Yes — T0504; SSE route T0522 will call it |
 | `src/llm_core.py` (ChatGPT Responses parser) | pass | 25/25 | `crates/llm/src/stream/chatgpt.rs` | Yes — T0506; SSE route T0522 will call it |
-| `src/llm_core.py` (degenerate guard) | pass | 19/19 | `crates/llm/src/stream/guard.rs` | Yes — wired into the four provider parsers (`9aba4d9`) |
-| `src/llm_core.py` (Harmony router) | pass | 18/18 | `crates/llm/src/stream/harmony.rs` | Yes — wired into the four provider parsers (`9aba4d9`) |
+| `src/llm_core.py` (degenerate guard) | pass | 19/19 | `crates/llm/src/stream/guard.rs` | Yes — OpenAI-compatible + Responses parsers (`68f55a3`) |
+| `src/llm_core.py` (Harmony router) | pass | 18/18 | `crates/llm/src/stream/harmony.rs` | Yes — OpenAI-compatible + native Ollama parsers (`68f55a3`) |
 | `src/llm_core.py` (fallback chain + notice + eligibility) | pass | 71/71 (51+20) | `crates/llm/src/stream/fallback.rs` | Yes — T0510/T0511/T0512; SSE route T0522 will call it |
 | `src/attachment_refs.py` | pass | 41/41 | `crates/domain/src/attachments.rs` | No — attachment routes not built |
 | `src/reminder_personas.py` | pass | 43/43 | `crates/services/src/reminder_personas.rs` | No — reminder dispatch T1301 not built |
@@ -82,8 +82,7 @@ crate and task box in `TASKS.md` are both identifiable, then claim it here with
    hand-roll; do not silently substitute `regex`, whose lookaround support and
    Unicode classes differ from CPython's.
 3. **Parallel-port workflow.** Leaf units with disjoint file ownership are ported by parallel workers (each owns its implementation file + crate `lib.rs`, never shared docs/manifests/git); the orchestrator integrates and commits serially, then runs one full validation. ADR-006 applies to mutating functions.
-4. **Guard/router wiring.** T0508's `DegenerateGuard` and T0507's `HarmonyRouter` are ported and gated but the five wire parsers do not call them yet; wire both when the SSE route (T0522) is built, before exposing streaming.
-5. **Scope.** The source has 149 rust-anything units and 489 checklist tasks;
+4. **Scope.** The source has 149 rust-anything units and 489 checklist tasks;
    one session ports a small number of components. Continue in `TASKS.md` order.
 
 ## Out of scope
