@@ -298,30 +298,57 @@ pub fn skeleton_bubble_count(height_px: u32) -> usize {
 /// marker is plain text so it needs no inline styling and survives CSP.
 #[must_use]
 pub fn clip_history(text: &str) -> String {
-    if text.len() <= HISTORY_DISPLAY_CHAR_LIMIT {
+    let units = text.encode_utf16().count();
+    if units <= HISTORY_DISPLAY_CHAR_LIMIT {
         return text.to_owned();
     }
-    let head_len = HISTORY_DISPLAY_CHAR_LIMIT - HISTORY_DISPLAY_TAIL_CHARS;
-    // Slice on character boundaries: the limit counts characters in the JS
-    // source, and cutting a multi-byte UTF-8 code point in half would produce
-    // invalid markup.
-    let mut head_end = head_len.min(text.len());
-    while !text.is_char_boundary(head_end) {
-        head_end -= 1;
-    }
-    let mut tail_start = text.len().saturating_sub(HISTORY_DISPLAY_TAIL_CHARS);
-    while !text.is_char_boundary(tail_start) {
-        tail_start += 1;
-    }
-    let omitted = text
-        .len()
-        .saturating_sub(head_end)
-        .saturating_sub(text.len() - tail_start);
+    let head_units = HISTORY_DISPLAY_CHAR_LIMIT - HISTORY_DISPLAY_TAIL_CHARS;
+    let head_end = byte_for_utf16_unit(text, head_units);
+    let tail_units = HISTORY_DISPLAY_TAIL_CHARS;
+    let tail_start = byte_for_utf16_unit(text, units.saturating_sub(tail_units));
+    let omitted = units
+        .saturating_sub(count_utf16(&text[..head_end]))
+        .saturating_sub(count_utf16(&text[tail_start..]));
+    let omitted = group_thousands(omitted);
     format!(
         "> Large message display clipped ({omitted} characters omitted). Full content remains stored in chat history/export.\n\n{}\n\n```text\n[... {omitted} characters omitted from on-screen history render ...]\n```\n\n{}",
         &text[..head_end],
         &text[tail_start..]
     )
+}
+
+/// Byte offset of a UTF-16 code-unit index, rounded down to a char boundary.
+/// JS counts `String.length` in UTF-16 units; a boundary inside a surrogate
+/// pair cannot be represented in a Rust `String`, so we use the char start.
+fn byte_for_utf16_unit(text: &str, unit: usize) -> usize {
+    let mut seen = 0;
+    for (byte, ch) in text.char_indices() {
+        if seen == unit {
+            return byte;
+        }
+        seen += ch.len_utf16();
+        if seen > unit {
+            return byte;
+        }
+    }
+    text.len()
+}
+
+fn count_utf16(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// JS `toLocaleString()` for the default (en-US) locale used by the source.
+fn group_thousands(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// Parses the JSON list of incognito session ids kept in `sessionStorage`.
@@ -1068,6 +1095,17 @@ mod tests {
         assert_eq!(skeleton_bubble_count(86 * 8), 8);
         assert_eq!(skeleton_bubble_count(86 * 12), 12);
         assert_eq!(skeleton_bubble_count(86 * 40), 16);
+    }
+
+    #[test]
+    fn clip_history_counts_utf16_units_and_groups_the_omitted_count() {
+        let long = format!("{}{}{}", "a".repeat(200_000), "b".repeat(19_990), "😀");
+        let clipped = clip_history(&long);
+        assert!(clipped.contains("59,992 characters omitted"), "{clipped}");
+        assert!(
+            clipped.contains("😀"),
+            "the tail must survive the UTF-16 boundary"
+        );
     }
 
     #[test]
