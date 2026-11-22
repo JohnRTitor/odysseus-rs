@@ -114,10 +114,25 @@ impl<'a> Parser<'a> {
                 continue;
             };
             let function = call.get("function");
+            // Gemini's OpenAI-compatible layer omits `index` on parallel
+            // calls. A function name starts a new call, so allocate the next
+            // free slot *above* any explicit index; an argument-only
+            // continuation attaches to the most recently touched slot.
             let index = call
                 .get("index")
                 .and_then(Value::as_i64)
-                .unwrap_or(self.last_index);
+                .unwrap_or_else(|| {
+                    let starts_call = function
+                        .and_then(Value::as_object)
+                        .and_then(|f| f.get("name"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| !name.is_empty());
+                    if starts_call || self.last_index < 0 {
+                        self.calls.keys().max().copied().map_or(0, |max| max + 1)
+                    } else {
+                        self.last_index
+                    }
+                });
             self.last_index = index;
             let state = self.calls.entry(index).or_default();
             if let Some(id) = call.get("id").and_then(Value::as_str) {

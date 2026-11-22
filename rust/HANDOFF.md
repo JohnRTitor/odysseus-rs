@@ -12,7 +12,7 @@
   - `c346972` `src/settings_scrub.py` → `odysseus-store/src/settings.rs`;
   - `ed6f2d4` `src/prompt_security.py` → `odysseus-agent/src/prompt_security.rs`;
   - next commit: `src/context_budget.py` → `odysseus-agent/src/budget.rs`.
-- rust-anything ground truth: 225 + 290 + 350 + 129 + 33 + 26 = **1053 recorded cases**, each
+- rust-anything ground truth: 225 + 290 + 350 + 129 + 39 + 26 = **1059 recorded cases**, each
   `diff` N/N and `gate` passed. The bridge crates live in `/tmp/opencode/probe_*`;
   they are not committed and will disappear on reboot. `rust/PORT_MAP.md` is
   the generated, measured state (regenerate with `rust-anything map . --crates
