@@ -224,7 +224,7 @@ vertical slice.
 - [x] T0503 **Gemini omitted-`index` fix** — allocate a fresh slot on each `function.name`, else all parallel calls collapse into slot 0 — six real-oracle cases added to the OpenAI parser recording (39/39, gate pass); a fresh slot goes above any explicit index, and arg-only fragments attach to the last slot. The first recording exposed a collision bug in the -1 fallback, now fixed
 - [x] T0504 Anthropic block-stream parser + cache token accounting — `crates/llm/src/stream/anthropic.rs`, 27 real-oracle cases, `diff` 27/27, `gate` pass. Typed block events, `tool_use` argument accumulation and prompt-cache-aware usage framing are pinned; the recording caught two port defects (shared counter validity and passing the nested `error` object)
 - [x] T0505 Ollama NDJSON parser — `crates/llm/src/stream/ollama.rs`, real upstream oracle via ADR-005, 26 recorded cases, `diff` 26/26, `gate` pass. Shares the byte-exact wire helpers with T0502 in `stream/shared.rs`
-- [ ] T0506 ChatGPT Responses `event:`-named parser
+- [x] T0506 ChatGPT Responses `event:`-named parser — `crates/llm/src/stream/chatgpt.rs`, 25 real-oracle cases, `diff` 25/25, `gate` pass. Event-name fallback, all four usage-key spellings, model provenance and the distinct `status`/`text` error shape are pinned
 - [ ] T0507 `_HarmonyStreamRouter` — suffix-hold guard prevents partial-marker leakage
 - [ ] T0508 `_DegenerateStreamGuard` — ≥28 same-token / 4-gram ×10 / dominant ≥78% of 96
 - [ ] T0509 `<think>` auto-detect + stray-closing-tag repair — **the pure helper is ported and gated** (225 recorded Python cases, `odysseus-domain/src/thinking.rs`); it stays unticked because its caller, the streaming renderer (T0525), does not exist yet

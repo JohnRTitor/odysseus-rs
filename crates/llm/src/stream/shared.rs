@@ -103,6 +103,18 @@ pub(crate) fn error(text: String, status: u16) -> String {
     )
 }
 
+/// The terminal error shape of the `ChatGPT` Responses producer, whose key
+/// order is `status` then `text` (not the other producers' `error` first).
+pub(crate) fn error_status_text(status: u16, text: String) -> String {
+    let mut payload = JsonObject::with_capacity(2);
+    payload.insert("status", i64::from(status));
+    payload.insert("text", text);
+    format!(
+        "event: error\ndata: {}\n\n",
+        to_python_json(&JsonValue::Object(payload))
+    )
+}
+
 /// `{"type": "model_actual", "requested_model": …, "model": …}`
 pub(crate) fn model_actual(requested: &str, actual: &str) -> String {
     let mut payload = JsonObject::with_capacity(3);

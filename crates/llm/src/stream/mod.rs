@@ -6,5 +6,6 @@
 pub(crate) mod shared;
 
 pub mod anthropic;
+pub mod chatgpt;
 pub mod ollama;
 pub mod openai;
