@@ -410,12 +410,36 @@ fn unknown_capabilities() -> ToolCapabilities {
     }
 }
 
+/// Browser MCP read tools are qualified names. They are safe read-only
+/// network observers, but their output remains external and untrusted.
+fn browser_read_capabilities(name: &str) -> Option<ToolCapabilities> {
+    matches!(
+        name,
+        "browser_console_messages"
+            | "browser_network_requests"
+            | "browser_snapshot"
+            | "browser_take_screenshot"
+    )
+    .then(|| ToolCapabilities {
+        effects: ToolEffects::BROKERED_NETWORK_READ,
+        result_integrity: ResultIntegrity::ExternalUntrusted,
+        known: true,
+    })
+}
+
 /// Static capabilities for a tool name, before action-level refinement.
 ///
 /// Unknown, empty, and `mcp__` names fail high and are never treated as safe.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the capability table is a direct 90-entry transcription of tool_capabilities.py"
+)]
 pub fn capabilities_for_tool(name: &str) -> ToolCapabilities {
-    let bare = name.strip_prefix("mcp__email__").unwrap_or(name);
+    let bare = name
+        .strip_prefix("mcp__email__")
+        .or_else(|| name.strip_prefix("mcp__builtin_browser__"))
+        .unwrap_or(name);
     if bare.is_empty() || (!is_known_tool_type(bare) && !policy::known_tool_names().contains(bare))
     {
         return unknown_capabilities();
@@ -425,6 +449,9 @@ pub fn capabilities_for_tool(name: &str) -> ToolCapabilities {
         result_integrity,
         known: true,
     };
+    if let Some(browser) = browser_read_capabilities(bare) {
+        return browser;
+    }
     match bare {
         "ask_user" | "update_plan" => caps(ToolEffects::USER_INTERACTION, ResultIntegrity::System),
         "list_cached_models"
@@ -513,7 +540,10 @@ pub fn capabilities_for_tool(name: &str) -> ToolCapabilities {
             ToolEffects::ADMIN_CHANGE,
             ResultIntegrity::ExternalUntrusted,
         ),
-        _ => caps(ToolEffects::NONE, ResultIntegrity::System),
+        // A policy-known name with no explicit capability mapping is still
+        // unclassified. Treat it as unknown rather than safe (T2005 will
+        // expose more names through MCP namespaces).
+        _ => unknown_capabilities(),
     }
 }
 
@@ -643,10 +673,17 @@ pub fn should_arm_gate(result: &ToolResult, capabilities: ToolCapabilities) -> b
     if result.is_successful() {
         return true;
     }
-    result
-        .content
-        .as_ref()
-        .is_some_and(|content| !content.is_empty())
+    // Python's observe_tool_result treats every field except its explicit
+    // control keys as producer content. `error` and `description` therefore
+    // arm the gate too: an HTTP error body or provider exception is exactly
+    // the attacker-controlled text this guard exists to contain.
+    [
+        result.error.as_ref(),
+        Some(&result.description),
+        result.content.as_ref(),
+    ]
+    .into_iter()
+    .any(|field| field.is_some_and(|text| !text.is_empty()))
 }
 
 /// Who is driving this run, as an explicit state rather than loose flags.
@@ -921,7 +958,10 @@ fn authorization_blocked(context: &SecurityContext, policy_names: &BTreeSet<Stri
 
 fn planning_blocked(name: &str) -> bool {
     let mutators = policy::plan_mode_disabled_tools();
-    let bare = name.strip_prefix("mcp__email__").unwrap_or(name);
+    let bare = name
+        .strip_prefix("mcp__email__")
+        .or_else(|| name.strip_prefix("mcp__builtin_browser__"))
+        .unwrap_or(name);
     mutators.contains(bare) || mutators.contains(name)
 }
 
@@ -1216,15 +1256,20 @@ mod tests {
     #[test]
     fn failed_results_do_not_become_trusted_content() {
         let caps = capabilities_for_action("web_fetch", "payload");
+        let error_only_failure = ToolOutput::failure("bad", "boom").result;
+        assert!(should_arm_gate(&error_only_failure, caps));
+        assert_eq!(error_only_failure.integrity(), ContentIntegrity::Untrusted);
+
         let content_free_failure = ToolResult {
             exit_code: Some(1),
-            error: Some("boom".to_owned()),
+            error: None,
+            description: String::new(),
             success: Some(false),
-            ..ToolOutput::failure("bad", "boom").result
+            ..ToolOutput::failure("", "").result
         };
         assert!(!should_arm_gate(&content_free_failure, caps));
 
-        let mut with_content = content_free_failure.clone();
+        let mut with_content = error_only_failure.clone();
         with_content.content = Some("remote text".to_owned());
         assert!(should_arm_gate(&with_content, caps));
         assert_eq!(with_content.integrity(), ContentIntegrity::Untrusted);
@@ -1240,7 +1285,7 @@ mod tests {
     }
 
     #[test]
-    fn a_content_free_failure_does_not_arm_the_gate() {
+    fn a_failed_result_with_error_text_arms_the_gate() {
         let (registry, calls) = registry_with("web_fetch", Payload::Failure);
         let ctx = SecurityContext::builder().admin("root").build();
         let output = execute_tool(
@@ -1252,8 +1297,41 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert!(!output.result.blocked);
         assert!(!output.result.is_successful());
-        assert!(!ctx.external_untrusted_context_seen());
+        // Python: an HTTP error body / provider exception in `error` is
+        // attacker-controlled producer content and arms the gate.
+        assert!(ctx.external_untrusted_context_seen());
         assert_eq!(output.result.integrity(), ContentIntegrity::Untrusted);
+    }
+
+    #[test]
+    fn source_derived_capabilities_are_pinned() {
+        assert!(
+            capabilities_for_tool("delete_email")
+                .effects
+                .intersects(ToolEffects::DESTRUCTIVE)
+        );
+        let fetch = capabilities_for_tool("web_fetch");
+        assert!(fetch.effects.intersects(ToolEffects::NETWORK_EGRESS));
+        assert_eq!(fetch.result_integrity, ResultIntegrity::ExternalUntrusted);
+        assert!(
+            capabilities_for_tool("vault_get")
+                .effects
+                .intersects(ToolEffects::READ_PRIVATE)
+        );
+        assert!(
+            capabilities_for_tool("manage_tokens")
+                .effects
+                .intersects(ToolEffects::ADMIN_CHANGE)
+        );
+    }
+
+    #[test]
+    fn approval_bypass_does_not_grant_delegated_public_blocked_tools() {
+        let ctx = SecurityContext::builder()
+            .delegated_credential()
+            .approval_gate_bypassed(true)
+            .build();
+        assert!(!ctx.decision_for("bash", "payload").allowed);
     }
 
     #[test]
@@ -1345,7 +1423,13 @@ mod tests {
 
     #[test]
     fn unknown_names_fail_high_in_capability_lookup() {
-        for name in ["", "not_a_tool", "mcp__evil__run", "mcp__email__not_a_tool"] {
+        for name in [
+            "",
+            "not_a_tool",
+            "mcp__evil__run",
+            "mcp__email__not_a_tool",
+            "builtin_browser",
+        ] {
             let caps = capabilities_for_tool(name);
             assert!(!caps.known, "{name}");
             assert!(

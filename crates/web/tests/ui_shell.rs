@@ -589,3 +589,56 @@ async fn production_shell_injects_the_session_gateway() {
         "the first SSR document must carry the real session; body was: {body}"
     );
 }
+
+/// A registered server function must execute with the handler-provided
+/// gateway context. A bogus function name only proves the route is mounted;
+/// this test would fail if the context closure stopped providing the gateway.
+#[tokio::test]
+async fn a_registered_server_fn_runs_with_the_gateway_context() {
+    leptos::server_fn::axum::register_explicit::<odysseus_ui::sessions::transport::ListSessions>();
+    let fn_path =
+        <odysseus_ui::sessions::transport::ListSessions as leptos::server_fn::ServerFn>::PATH
+            .to_owned();
+    let app_state = state();
+    app_state
+        .sessions
+        .create(odysseus_store::sessions::NewSession {
+            id: String::from("post-visible"),
+            name: String::from("POST Visible Session"),
+            endpoint_url: String::new(),
+            model: String::new(),
+            owner: String::from("alice"),
+            rag: false,
+            now: 0.0,
+        })
+        .await
+        .expect("session created");
+
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(fn_path)
+        .header("content-type", "application/json")
+        .body(Body::from("null"))
+        .expect("request");
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            40_000,
+        ))));
+    request
+        .extensions_mut()
+        .insert(odysseus_web::identity::AuthContext::cookie_session("alice"));
+
+    let response = odysseus_web::app::router(&app_state)
+        .oneshot(request)
+        .await
+        .expect("router responds");
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("body reads");
+    let body = String::from_utf8_lossy(&body).into_owned();
+    assert!(status.is_success(), "status={status} body={body}");
+    assert!(body.contains("POST Visible Session"), "body={body}");
+}

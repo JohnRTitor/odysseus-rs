@@ -130,8 +130,10 @@ pub async fn ui_shell(
             // The shell is reachable without auth (login/first-run). Only
             // provide the store gateway when a request identity exists; the
             // session UI fetches real sessions through this context.
-            if let Some(Extension(auth)) = &auth {
-                crate::server_fns::provide_session_gateway(auth, &state);
+            if let Some(Extension(auth)) = &auth
+                && let Err(error) = crate::server_fns::provide_session_gateway(auth, &state)
+            {
+                tracing::warn!(error = %error.message, "session gateway unavailable for SSR request");
             }
 
             // Leptos's own nonce, replaced with ours.

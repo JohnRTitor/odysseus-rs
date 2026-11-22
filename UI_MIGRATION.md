@@ -552,7 +552,7 @@ from the theme's HSL. Port the derivation exactly (the `h2hsl`/`hsl2hsl` pair in
 | Agent transcript | UNIMPLEMENTED | 4 | |
 | Approval cards | UNIMPLEMENTED | 6 | |
 | Slash commands | UNIMPLEMENTED | 14 | |
-| Sessions | UNIMPLEMENTED | 1 | |
+| Sessions | PARTIAL (session list landed; history renderer pending) | 1 | |
 | Document editor | UNIMPLEMENTED | 8 | |
 | Markdown renderer | UNIMPLEMENTED | 8 | |
 | Email UI | UNIMPLEMENTED | 15 | Blocked by 15 |

@@ -65,7 +65,7 @@ impl WebSessionGateway {
         clock: Arc<dyn RouteClock>,
     ) -> Result<Self, SessionError> {
         auth.require_api_token_scope_named(CHAT_SCOPE)
-            .map_err(|e| SessionError::new(e.to_string()))?;
+            .map_err(store_error)?;
         Ok(Self {
             sessions,
             owner: auth.effective_user().unwrap_or_default().to_owned(),
@@ -99,7 +99,7 @@ impl WebSessionGateway {
             .sessions
             .get(id)
             .await
-            .map_err(|e| SessionError::new(e.to_string()))?
+            .map_err(store_error)?
             .ok_or_else(|| SessionError::new("session not found"))?;
         if !owner_matches(Some(meta.owner.as_ref()), &self.owner) {
             return Err(SessionError::new("session not found"));
@@ -150,7 +150,7 @@ impl WebSessionGateway {
             .sessions
             .get(id)
             .await
-            .map_err(|e| SessionError::new(e.to_string()))?
+            .map_err(store_error)?
             .ok_or_else(|| SessionError::new("session not found"))?;
         Ok(Self::to_view(meta))
     }
@@ -163,7 +163,7 @@ impl SessionGateway for WebSessionGateway {
                 .sessions
                 .list_enriched(&self.owner)
                 .await
-                .map_err(|e| SessionError::new(e.to_string()))?;
+                .map_err(store_error)?;
             Ok(items
                 .into_iter()
                 .map(|item| Self::to_view(item.meta))
@@ -174,7 +174,7 @@ impl SessionGateway for WebSessionGateway {
 
     fn create(&self, name: String, folder: String) -> GatewayFuture<'_, SessionView> {
         Box::pin(async move {
-            let id = crate::routes::new_uuid().map_err(|e| SessionError::new(e.to_string()))?;
+            let id = crate::routes::new_uuid().map_err(store_error)?;
             let new = NewSession {
                 id: id.clone(),
                 name,
@@ -184,16 +184,13 @@ impl SessionGateway for WebSessionGateway {
                 rag: false,
                 now: self.now(),
             };
-            self.sessions
-                .create(new)
-                .await
-                .map_err(|e| SessionError::new(e.to_string()))?;
+            self.sessions.create(new).await.map_err(store_error)?;
             if !folder.is_empty() {
                 let changed = self
                     .sessions
                     .set_folder(&id, &self.owner, Some(&folder), self.now())
                     .await
-                    .map_err(|e| SessionError::new(e.to_string()))?;
+                    .map_err(store_error)?;
                 if changed == 0 {
                     return Err(SessionError::new("session not found"));
                 }
@@ -208,7 +205,7 @@ impl SessionGateway for WebSessionGateway {
             self.sessions
                 .rename(&id, &name, self.now())
                 .await
-                .map_err(|e| SessionError::new(e.to_string()))
+                .map_err(store_error)
         })
     }
 
@@ -218,18 +215,14 @@ impl SessionGateway for WebSessionGateway {
             self.sessions
                 .set_archived(&id, archived, self.now())
                 .await
-                .map_err(|e| SessionError::new(e.to_string()))
+                .map_err(store_error)
         })
     }
 
     fn delete(&self, id: String) -> GatewayFuture<'_, ()> {
         Box::pin(async move {
             self.ensure_owner(&id).await?;
-            let removed = self
-                .sessions
-                .delete(&id)
-                .await
-                .map_err(|e| SessionError::new(e.to_string()))?;
+            let removed = self.sessions.delete(&id).await.map_err(store_error)?;
             if removed == 0 {
                 return Err(SessionError::new("session not found"));
             }
@@ -243,7 +236,7 @@ impl SessionGateway for WebSessionGateway {
             self.sessions
                 .set_important(&id, important, self.now())
                 .await
-                .map_err(|e| SessionError::new(e.to_string()))
+                .map_err(store_error)
         })
     }
 
@@ -258,7 +251,7 @@ impl SessionGateway for WebSessionGateway {
                 .sessions
                 .set_folder(&id, &self.owner, value, self.now())
                 .await
-                .map_err(|e| SessionError::new(e.to_string()))?;
+                .map_err(store_error)?;
             if changed == 0 {
                 return Err(SessionError::new("session not found"));
             }
@@ -267,16 +260,32 @@ impl SessionGateway for WebSessionGateway {
     }
 }
 
+/// Keep store internals (SQLite text, absolute paths) out of browser errors.
+///
+/// `StoreError::Io` renders an absolute filesystem path, so forwarding
+/// `to_string()` to a client would disclose the install layout. The detail
+/// stays in the server log; the client gets a fixed, actionable message.
+fn store_error(error: impl std::fmt::Display) -> SessionError {
+    tracing::error!(error = %error, "session store operation failed");
+    SessionError::new("the session operation could not be completed")
+}
+
 /// Provides a request's gateway in Leptos context so the UI's `#[server]`
 /// function bodies can reach it.
 ///
 /// Called from both handlers that need it — the SSR renderer and the
 /// server-function handler — with the same request identity, exactly as
 /// `leptos_axum` documents for context-provided server functions.
-pub fn provide_session_gateway(auth: &AuthContext, state: &AppState) {
-    if let Ok(gateway) = WebSessionGateway::from_state(auth, state) {
-        provide_context(Arc::new(gateway) as Arc<dyn SessionGateway>);
-    }
+///
+/// # Errors
+///
+/// Returns the authorization failure when the request identity cannot use
+/// the session store. Callers must log it; dropping it would make a missing
+/// gateway look like a build/configuration error to the client.
+pub fn provide_session_gateway(auth: &AuthContext, state: &AppState) -> Result<(), SessionError> {
+    let gateway = WebSessionGateway::from_state(auth, state)?;
+    provide_context(Arc::new(gateway) as Arc<dyn SessionGateway>);
+    Ok(())
 }
 
 /// The Axum routes for the UI's Leptos server functions.
@@ -295,10 +304,15 @@ async fn server_fn_handler(
     axum::extract::Extension(auth): axum::extract::Extension<AuthContext>,
     request: Request<axum::body::Body>,
 ) -> Response {
-    let gateway = WebSessionGateway::from_state(&auth, &state)
-        .map(|gateway| Arc::new(gateway) as Arc<dyn SessionGateway>);
+    let gateway = match WebSessionGateway::from_state(&auth, &state) {
+        Ok(gateway) => Some(Arc::new(gateway) as Arc<dyn SessionGateway>),
+        Err(error) => {
+            tracing::warn!(error = %error.message, "session server fn denied by gateway policy");
+            None
+        }
+    };
     let context = move || {
-        if let Ok(gateway) = &gateway {
+        if let Some(gateway) = &gateway {
             provide_context(Arc::clone(gateway));
         }
     };
@@ -385,6 +399,8 @@ mod tests {
             bob.set_archived(created.id.clone(), true).await,
             bob.delete(created.id.clone()).await,
             bob.set_important(created.id.clone(), true).await,
+            bob.set_folder(created.id.clone(), String::from("stolen"))
+                .await,
         ] {
             assert_eq!(result.unwrap_err().message, "session not found");
         }
@@ -392,6 +408,7 @@ mod tests {
         let still = alice.list().await.expect("alice list");
         assert_eq!(still.len(), 1);
         assert_eq!(still[0].name, "Alice only");
+        assert_eq!(still[0].folder, "");
         assert!(!still[0].archived);
         assert!(!still[0].important);
     }

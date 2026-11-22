@@ -7,7 +7,7 @@
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
 **Last updated:** 2026-11-22 — implementation in progress (Phase 4).
-**Implementation progress:** 125 / 489 checklist tasks complete, 4 blocked
+**Implementation progress:** 132 / 489 checklist tasks complete, 4 blocked
 (`TASKS.md`); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
 
 ---
@@ -533,7 +533,7 @@ against a populated install before release.
 
 | Phase 7 | Deterministic compaction helpers from `src/context_compactor.py` ported into `odysseus-agent/src/compaction.rs`: 128 recorded cases, `diff` 128/128, `gate` pass. Summary normalisation, tool-message sanitation, token estimation, truncation budgets and `trim_for_context` ordering are pinned. The LLM-calling compaction functions (`maybe_compact`, state application) are deliberately NOT ported or faked — they belong to the agent-loop task. |
 
-| Phase 5 | `src/tool_policy.py` + `src/tool_security.py` ported into `odysseus-tools/src/policy.rs`: 149 + 148 recorded cases, both `diff` N/N and both gates pass. Toggle/web-search/guide-only decisions, the both-spellings email denylist invariant, plan-mode disablement, owner admin/single-user checks and delegated-credential blocking are pinned. The fail-closed static tool-name set is used because this crate has no dynamic schema registry. |
+| Phase 5 | `src/tool_policy.py` + `src/tool_security.py` ported into `odysseus-tools/src/policy.rs`: 149 + 148 recorded cases, both `diff` N/N and both gates pass. Toggle/web-search/guide-only decisions, the both-spellings email denylist invariant, plan-mode disablement, owner admin/single-user checks and delegated-credential blocking are pinned. The fail-closed static tool-name set is kept separate from the registry so policy inputs stay deterministic and cannot widen when a tool is registered. |
 
 | Phase 3 | `src/request_models.py`'s seven pydantic models ported into `odysseus-web/src/request_models.rs`: 179 recorded cases, `diff` 179/179, `gate` pass. Accept/reject decisions, pydantic-lax coercions, default values and validator corner cases are pinned; pydantic's error *text* is deliberately replaced by a field-scoped error. Extra keys are accepted, matching pydantic. **No route caller wired yet.** |
 
@@ -543,4 +543,4 @@ against a populated install before release.
 
 | Phase 7 | Vector persistence and personal-document helpers ported by a parallel worker: `odysseus-store/src/vectors.rs` owns two real `vec0` tables with owner constraints inside the KNN query, injected embeddings only (no fabricated vectors), explicit distance metrics and no threshold claim (F118 still gated); `odysseus-services/src/personal_docs.rs` ports doc-id/path/hybrid-score/chunking helpers with oracle-derived tests. 18 new tests pass. **Follow-ups**: the forward-only DDL runs at `VectorStore::connect` rather than as a numbered migration wired into `schema.rs`; `VectorRAG` orchestration and embedding generation need a store dependency in `odysseus-services` and an embedding provider; empty-owner legacy vectors are intentionally rejected in the store. |
 
-| Phase 1 | Session-list UI slice ported by a parallel worker: `odysseus-ui/src/sessions.rs` (pure shaping helpers from sessions.js, SSR + hydration, working favorite/rename/archive/delete, honest disabled export) and `odysseus-web/src/server_fns/sessions.rs` (real store gateway with owner isolation via `effective_user`). 354 tests pass. **Orchestrator follow-up**: mount `session_server_fn_routes()` and provide the gateway in the production `ui_shell` context — without those two lines hydrated mutations would fall through to the shell. History paging policy is ported but has no transcript renderer yet. |
+| Phase 1 | Session-list UI slice ported by a parallel worker: `odysseus-ui/src/sessions.rs` (pure shaping helpers from sessions.js, SSR + hydration, working favorite/rename/archive/delete, honest disabled export) and `odysseus-web/src/server_fns/sessions.rs` (real store gateway with owner isolation via `effective_user`). all touched-crate suites pass. Both production wires (the `/api/ui` mount and the `ui_shell` gateway context) were added in the follow-up commit with two router-level tests. History paging policy is ported but has no transcript renderer yet. |

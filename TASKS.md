@@ -23,9 +23,9 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 132 / 489 complete · 4 blocked · Phase 4 in progress
+**Status:** 135 / 489 complete · 4 blocked · Phase 4 in progress
 
-**Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F140 PDF rasterisation is licence-blocked (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
+**Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
 
 
@@ -260,8 +260,8 @@ vertical slice.
 
 ## Phase 5 — Tool system
 
-- [ ] T0600 Unified registry: one `Tool` trait — schemas + tags + `execute`. **Removes the 3-surface inconsistency**
-- [ ] T0601 71 native function schemas as static data
+- [x] T0600 Unified registry: one `Tool` trait — schemas + tags + `execute`. **Removes the 3-surface inconsistency**
+- [x] T0601 71 native function schemas as static data
 - [ ] T0602 ~65 fenced tags
 - [ ] T0603 Fenced-tag parse/format — `_fenced_tool_call` shared by parse and strip so they cannot disagree
 - [ ] T0604 8 ordered parser patterns, first-match-wins
@@ -269,7 +269,7 @@ vertical slice.
 - [ ] T0606 `strip_tool_blocks` mirrors parse decisions
 - [ ] T0607 ~140 tool-name aliases
 - [ ] T0608 Native→text bridge — flatten JSON args to each tool's legacy format
-- [ ] T0609 Execution envelope — **refuses to run without an explicit security context, enforced by the type system**
+- [x] T0609 Execution envelope — **refuses to run without an explicit security context, enforced by the type system**
 - [ ] T0610 Path confinement: sensitive denylist → app-state denylist → hardlink check → `commonpath` containment
 - [ ] T0611 `vet_workspace` refuses filesystem roots
 - [ ] T0612 Filesystem tools; `_EmptyBodyWouldTruncate` guard; hard-link staging for new files

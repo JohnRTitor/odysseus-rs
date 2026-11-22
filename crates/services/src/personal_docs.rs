@@ -448,11 +448,11 @@ fn join_sentences(sentences: &[Vec<char>]) -> String {
 /// hard-split loop.
 #[must_use]
 pub fn split_into_chunks(text: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
-    let characters: Vec<char> = text.chars().collect();
-    if characters.is_empty() {
+    let length = text.chars().count();
+    if length == 0 {
         return Vec::new();
     }
-    if chunk_size == 0 || overlap >= chunk_size || characters.len() <= chunk_size {
+    if chunk_size == 0 || overlap >= chunk_size || length <= chunk_size {
         return vec![text.to_owned()];
     }
 
