@@ -228,9 +228,9 @@ vertical slice.
 - [x] T0507 `_HarmonyStreamRouter` — suffix-hold guard prevents partial-marker leakage — `crates/llm/src/stream/harmony.rs`, 18 real-oracle cases, `diff` 18/18, `gate` pass. Markers split across chunks are held, not leaked; analysis/commentary route to thinking and only final is visible
 - [x] T0508 `_DegenerateStreamGuard` — ≥28 same-token / 4-gram ×10 / dominant ≥78% of 96 — `crates/llm/src/stream/guard.rs`, 19 real-oracle cases, `diff` 19/19, `gate` pass. A tie-heavy phrase case was removed from the recording because CPython breaks `max(set(grams), …)` ties by hash order and gives different answers across runs; the port resolves ties deterministically
 - [ ] T0509 `<think>` auto-detect + stray-closing-tag repair — **the pure helper is ported and gated** (225 recorded Python cases, `odysseus-domain/src/thinking.rs`); it stays unticked because its caller, the streaming renderer (T0525), does not exist yet
-- [ ] T0510 Fallback chain with the **metadata-commit rule**
-- [ ] T0511 `fallback` notice event
-- [ ] T0512 Eligibility: status set `{408,425,429,500,502,503,504,507,508,529}` **and** `fallback_eligible`
+- [ ] T0510 Fallback chain with the **metadata-commit rule** — the pure decisions are ported and gated (`odysseus-llm/src/stream/fallback.rs`, 51 recorded cases), but the candidate walk itself needs transport/route state and stays open until the SSE route (T0522)
+- [x] T0511 `fallback` notice event — byte-exact notice frame in `crates/llm/src/stream/fallback.rs`, pinned by the real upstream producer (51 recorded cases, gate pass)
+- [x] T0512 Eligibility: status set `{408,425,429,500,502,503,504,507,508,529}` **and** `fallback_eligible` — `eligible()` / `normalize_http_status()` in `crates/llm/src/stream/fallback.rs`; an explicit provider override wins, otherwise a non-eligible status fails closed
 - [ ] T0513 Agent loop: security assembly → classification → selection → route state → approval replay → round loop → finalize
 - [ ] T0514 Turn classification; low-signal fast path (no tools, no prompt assembly)
 - [ ] T0515 Per-route request state — **speculative compaction per candidate**
@@ -420,7 +420,7 @@ vertical slice.
 ## Phase 12 — Notes & todos
 
 - [ ] T1300 Notes CRUD, checklist, colour, label, pin, archive, due date, repeat, image, sort order
-- [ ] T1301 Reminder dispatch; `note_id` starting `test-` is admin-only
+- [ ] T1301 Reminder dispatch; `note_id` starting `test-` is admin-only — the persona prompt helper (`odysseus-services/src/reminder_personas.rs`) is ported and gated (43 cases) but has no caller yet
 - [ ] T1302 Notes panel (sidebar, not a modal)
 - [ ] T1303 AI-generated notes — headless background agent, SSE drained to EOF without rendering
 - [ ] T1304 Confetti, reminder-state keys, fullscreen toggle
