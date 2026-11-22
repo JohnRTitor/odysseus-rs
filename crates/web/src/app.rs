@@ -481,6 +481,7 @@ pub fn router(state: &AppState) -> Router {
 /// silently unauthenticated endpoint.
 fn base(state: &AppState) -> Router {
     Router::new()
+        .merge(crate::routes::api_tokens::routes())
         .merge(crate::routes::auth::routes())
         .merge(crate::routes::chat::routes())
         .merge(crate::routes::model_endpoints::routes())

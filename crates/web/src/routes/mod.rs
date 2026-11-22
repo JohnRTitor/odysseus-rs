@@ -43,6 +43,7 @@
 //! connection pool, and a client per request would throw the pool away every
 //! time.
 
+pub mod api_tokens;
 pub mod auth;
 pub mod chat;
 pub mod model_endpoints;
