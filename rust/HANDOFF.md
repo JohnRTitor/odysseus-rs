@@ -12,7 +12,7 @@
   - `c346972` `src/settings_scrub.py` → `odysseus-store/src/settings.rs`;
   - `ed6f2d4` `src/prompt_security.py` → `odysseus-agent/src/prompt_security.rs`;
   - next commit: `src/context_budget.py` → `odysseus-agent/src/budget.rs`.
-- rust-anything ground truth: ... = **1435 recorded cases**, each
+- rust-anything ground truth: **2736 recorded cases**, each
   `diff` N/N and `gate` passed. The bridge crates live in `/tmp/opencode/probe_*`;
   they are not committed and will disappear on reboot. `rust/PORT_MAP.md` is
   the generated, measured state (regenerate with `rust-anything map . --crates
@@ -39,7 +39,7 @@ cargo deny check advisories licenses bans && cargo audit
 git diff --exit-code
 ```
 
-Last full run: clippy clean, **1368/1368 tests**, native-licence check OK,
+Last full run: clippy clean, **1453/1453 tests**, native-licence check OK,
 deny OK, audit passes with 2 allowed unmaintained warnings.
 
 To record an httpx-coupled unit (ADR-005), export before calling `record`:
@@ -65,12 +65,12 @@ a stdlib-only Python source, then repeat: `bridge` into `/tmp`, `record` with
 crate, point `port.rs` at it, `diff`/`gate`, update `TASKS.md` + `INCOMPLETE.md`,
 commit. All five provider wire parsers are done (T0502, T0503, T0504, T0505, T0506).
 Wave A is complete: five provider wire parsers (T0502–T0506), the degenerate
-guard (T0508) and Harmony router (T0507), plus fallback notice/eligibility
-(T0511/T0512). A first parallel wave also landed attachment references,
-reminder personas and index-walk pruning — each with its own recorded oracle
-and gate, integrated serially. Next: T0510 (candidate walk), then T0522 (SSE
-route), where the guard, router and `<think>` helper get wired into the
-parsers. Do not expose streaming before that wiring exists.
+guard (T0508), Harmony router (T0507), fallback chain + notice + eligibility
+(T0510–T0512). Subsequent parallel waves landed identity/time, TLS decisions,
+approval scopes, SSRF policy, presets, compaction helpers, tool policy/security
+and request models — 2736 recorded cases total. The guard and router are now
+wired into the five parsers. Next: T0522 (SSE route), where the fallback chain
+and `<think>` helper get wired in. Do not expose streaming before then.
 
 Parallel-work rule: workers own only their implementation file plus their
 crate's `lib.rs`; never shared docs/manifests/git. Run the full validation
