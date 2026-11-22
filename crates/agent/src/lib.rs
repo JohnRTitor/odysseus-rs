@@ -8,4 +8,5 @@
 #![deny(missing_docs)]
 
 pub mod budget;
+pub mod goal;
 pub mod prompt_security;
