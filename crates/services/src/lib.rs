@@ -12,3 +12,6 @@ pub mod reminder_personas;
 
 /// Shared directory-walk pruning for personal-document indexing.
 pub mod walk;
+
+/// Owner-scoped topic keyword analysis for conversation histories.
+pub mod topic;
