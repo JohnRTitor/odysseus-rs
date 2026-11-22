@@ -123,7 +123,12 @@ fn round_two(value: f64) -> f64 {
 
 /// A safe integer token count, mirroring `_normalize_usage_counts`.
 pub(crate) fn count_field(holder: &Value, key: &str) -> Option<i64> {
-    match holder.get(key) {
+    count_from(holder.get(key))
+}
+
+/// The same count rule applied to an already-looked-up JSON value.
+pub(crate) fn count_from(value: Option<&Value>) -> Option<i64> {
+    match value {
         Some(Value::Number(number)) if number.is_u64() => i64::try_from(number.as_u64()?).ok(),
         Some(Value::Number(number)) if number.is_i64() && number.as_i64()? >= 0 => number.as_i64(),
         Some(Value::Number(number)) if number.is_f64() => {

@@ -39,6 +39,7 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `src/context_budget.py` | pass | 129/129 | `crates/agent/src/budget.rs` | No — agent loop T0800 does not exist |
 | `src/llm_core.py` (OpenAI wire parser) | pass | 39/39 | `crates/llm/src/stream/openai.rs` | Yes — T0502; SSE route T0522 will call it |
 | `src/llm_core.py` (Ollama NDJSON parser) | pass | 26/26 | `crates/llm/src/stream/ollama.rs` | Yes — T0505; SSE route T0522 will call it |
+| `src/llm_core.py` (Anthropic block parser) | pass | 27/27 | `crates/llm/src/stream/anthropic.rs` | Yes — T0504; SSE route T0522 will call it |
 
 The bridge crates used to record and gate these are **outside the repository**
 (`/tmp/opencode/probe_*`). They are reproducible with
