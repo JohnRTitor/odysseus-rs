@@ -12,8 +12,8 @@
 //!   binds the session id, approval id and decision so a grant cannot be
 //!   replayed into another chat;
 //! * the key is never included in a log message, an error, or any `Debug`
-//!   output. It is read from the environment on demand and held only for the
-//!   duration of one operation.
+//!   output. Callers inject it explicitly from config; this module never
+//!   reads process-global state.
 //!
 //! HMAC-SHA256 is implemented here in `std` only: `hmac`/`sha2` are already in
 //! `Cargo.lock` but are not declared for this crate, and `Cargo.toml` is
@@ -104,9 +104,8 @@ fn normalized_decision(decision: &Value) -> String {
 /// Return the server's signature for one resolved chat-session grant, using an
 /// explicit key.
 ///
-/// This is the pure form used by the oracle bridge and by tests; production
-/// callers use [`sign_chat_session_grant`], which derives the key from the
-/// environment.
+/// Callers inject the key from the composition root (config/`AppState`); no
+/// environment lookup happens here.
 #[must_use]
 pub fn sign_chat_session_grant_with_key(
     session_id: &Value,
