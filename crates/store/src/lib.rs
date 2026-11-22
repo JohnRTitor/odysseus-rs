@@ -40,6 +40,7 @@ pub mod session_search;
 pub mod sessions;
 pub mod settings;
 pub mod totp;
+pub mod vectors;
 
 use std::path::{Path, PathBuf};
 

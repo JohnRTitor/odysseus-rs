@@ -18,3 +18,6 @@ pub mod walk;
 
 /// Owner-scoped topic keyword analysis for conversation histories.
 pub mod topic;
+
+/// Pure helpers for personal-document RAG, ported from `rag_vector.py`.
+pub mod personal_docs;
