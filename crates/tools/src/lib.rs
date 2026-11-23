@@ -8,6 +8,7 @@
 #![deny(missing_docs)]
 
 pub mod envelope;
+pub mod parsing;
 pub mod policy;
 pub mod registry;
 pub mod schemas;
