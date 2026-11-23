@@ -1,7 +1,19 @@
 # rust/HANDOFF.md — session handoff
 
-**Date:** 2026-11-22
+**Date:** 2026-11-24
 **Load next:** the `rust-anything` skill, then read `rust/MAP.md` and this file.
+
+**Reconciled 2026-11-24:** commit `415e6e5` ported `src/tool_parsing.py`
+manually into `crates/tools/src/parsing.rs` (all 8 ordered patterns, shared
+fence decision, forward-only scanners, 9 literal Python-derived tests; 45/45
+crate tests pass, clippy `-D warnings` clean). The orchestrator explicitly
+dropped rust-anything for that unit, so there is **no bridge crate, no
+`cases.jsonl` and no `gate` result** for it — the Rust tests are its proof.
+T0603–T0606 and T0620 are now ticked; TASKS.md/`INCOMPLETE.md`/
+`FEATURE_INVENTORY.md`/`MAP.md` were reconciled in the follow-up commit.
+F067/F068/F069 are **PARTIAL**, not IMPLEMENTED: no production caller exists
+(Python calls the parser from `agent_loop.py:2983` and strips in the cleanup
+paths; the Rust agent loop T0513 / SSE surface T0522 do not exist).
 
 ## Where the port stands
 
@@ -58,6 +70,15 @@ rust-anything gate /tmp/opencode/probe_<unit>
 ```
 
 ## Next unit
+
+Proposed next unit (2026-11-24, awaiting go-ahead): `src/tool_approvals.py` →
+T0706–T0710, the one-shot sealed approval digest and store. It has no Rust
+implementation yet, a real Python suite (`test_tool_approvals.py` plus the
+task/frontend scope suites), and is a §7 security invariant. It is the natural
+companion to the Phase 5 parser while Phase 6 ships atomically with Phase 5.
+`src/tool_utils.py` (`_truncate` / `_parse_tool_args`, near T0608) is a smaller
+fallback. `src/action_intents.py` stays deferred pending the `fancy-regex`
+decision in `MAP.md` §Open questions.
 
 Pick the lowest next item in `TASKS.md` whose dependencies exist and which has
 a stdlib-only Python source, then repeat: `bridge` into `/tmp`, `record` with

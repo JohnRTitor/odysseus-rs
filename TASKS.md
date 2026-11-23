@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 141 / 489 complete · 4 blocked · Phase 4 in progress
+**Status:** 146 / 489 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -263,10 +263,10 @@ vertical slice.
 - [x] T0600 Unified registry: one `Tool` trait — schemas + tags + `execute`. **Removes the 3-surface inconsistency**
 - [x] T0601 71 native function schemas as static data
 - [ ] T0602 ~65 fenced tags
-- [ ] T0603 Fenced-tag parse/format — `_fenced_tool_call` shared by parse and strip so they cannot disagree
-- [ ] T0604 8 ordered parser patterns, first-match-wins
-- [ ] T0605 ReDoS-safe linear scanning (structurally guaranteed: no backtracking regex)
-- [ ] T0606 `strip_tool_blocks` mirrors parse decisions
+- [x] T0603 Fenced-tag parse/format — `_fenced_tool_call` shared by parse and strip so they cannot disagree. `crates/tools/src/parsing.rs::fenced_call` is used by both `parse_tool_blocks` and `strip_tool_blocks`; a fence that executes is the fence that is stripped (literal tests, commit `415e6e5`)
+- [x] T0604 8 ordered parser patterns, first-match-wins — `parse_tool_blocks` gates each later pattern on `blocks.is_empty()` in Python order; 14 literal cases in `ordered_patterns_match_python_literals` (commit `415e6e5`)
+- [x] T0605 ReDoS-safe linear scanning (structurally guaranteed: no backtracking regex) — forward-only delimiter scanners; `opener_flood_is_linear` drives 6k/45k/14k opener floods under a 5 s bound (62 s → 0.03 s after fixing `consume_ci`), commit `415e6e5`
+- [x] T0606 `strip_tool_blocks` mirrors parse decisions — shared scanners plus literal parse/strip agreement tests, commit `415e6e5`
 - [ ] T0607 ~140 tool-name aliases
 - [ ] T0608 Native→text bridge — flatten JSON args to each tool's legacy format
 - [x] T0609 Execution envelope — **refuses to run without an explicit security context, enforced by the type system**
@@ -280,7 +280,7 @@ vertical slice.
 - [ ] T0617 Document, admin, session, subprocess, web, model, interaction, coding, bg-job tools
 - [ ] T0618 `src/tools/*` domain tools → `odysseus-tools/src/domains/*`
 - [ ] T0619 **TEST: all Group A tool-confined tests pass**
-- [ ] T0620 **TEST: 8 parser patterns each recognised**
+- [x] T0620 **TEST: 8 parser patterns each recognised** — `crates/tools/src/parsing.rs::tests` has 9 tests / 14 single-pattern literal cases covering fenced, `[TOOL_CALL]`, XML invoke/direct, StepFun, DSML, `<tool_code>`, Gemma, `<function_model>`, raw OpenAI JSON, bare web JSON and plain UI (commit `415e6e5`)
 - [ ] T0621 **TEST: envelope rejects execution with no security context**
 
 ---

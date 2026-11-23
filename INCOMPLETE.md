@@ -6,8 +6,8 @@
 **A feature must not be removed from this file until it satisfies all 11 criteria in
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
-**Last updated:** 2026-11-22 — implementation in progress (Phase 4).
-**Implementation progress:** 139 / 489 checklist tasks complete, 4 blocked
+**Last updated:** 2026-11-24 — implementation in progress (Phase 4).
+**Implementation progress:** 146 / 489 checklist tasks complete, 4 blocked
 (`TASKS.md`); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
 
 ---
@@ -33,7 +33,7 @@
 | Metric | Count |
 |---|---|
 | Total features inventoried | 300 (per-feature status: `FEATURE_INVENTORY.md`) |
-| Checklist tasks complete | 139 / 489 (`TASKS.md`) |
+| Checklist tasks complete | 146 / 489 (`TASKS.md`) |
 | Blocked tasks | 4 |
 | Spikes resolved | 11 / 11 (`SPIKE_RESULTS.md`) |
 | rust-anything gated ports | 27 units / 2716 recorded Python cases |
@@ -91,7 +91,7 @@ implementation has not started. Grouped by phase for planning convenience; see
 | 2 | F090, F091, F102, F103, F104, F105, F319 | 7 |
 | 3 | F040, F091, F092, F094, F097, F098, F101, F114, F115 | 9 |
 | 4 | F041, F042, F043, F044, F045, F047, F048, F049, F050, F051, F054, F055, F056, F058, F060, F061, F062, F063, F085, F093, F094, F096, F099, F344, F356 | 25 |
-| 5 | F064, F065, F066, F067, F068, F069, F070, F071, F072, F073, F083, F262b | 12 |
+| 5 | F064, F065, F066, F070, F071, F072, F073, F083, F262b | 9 |
 | 6 | F074, F075, F076, F077, F078, F079, F080, F081, F082 | 9 |
 | 7 | F110, F111, F112, F113, F116, F117, F118, F119, F120, F121, F122, F123, F124, F357 | 14 |
 | 8 | F130–F148, F345 | 20 |
@@ -111,6 +111,23 @@ implementation has not started. Grouped by phase for planning convenience; see
 | 22 | F005, F029b, F294, F295, F300, F301, F305, F330–F345, F357b | 20 |
 
 *(`*` = status REPLACED or REMOVED; see §3/§4.)*
+
+### 2.3a Phase 5 — tool-call text parsing: ported, not wired
+
+F067, F068 and F069 moved `UNIMPLEMENTED` → **`PARTIAL`** in commit `415e6e5`.
+`crates/tools/src/parsing.rs` ports `src/tool_parsing.py`: 8 ordered patterns,
+first-match-wins; shared `fenced_call` for execute/strip agreement; forward-only
+delimiter scanners (no backtracking regex) with an opener-flood regression; and
+9 Rust tests with literal Python-derived expectations (45 crate tests pass;
+`cargo clippy -p odysseus-tools --all-targets -- -D warnings` clean).
+
+They stay **PARTIAL** rather than leaving the register: no production caller
+exists yet. In Python the parser is called from `agent_loop.py:2983` (round
+response → tool blocks) and `strip_tool_blocks` from the message-cleanup paths
+(`:5007`, `:5425`, `:6328`, …). The Rust equivalent is the agent-loop round
+extraction (T0513) and the SSE/chat surface (T0522), neither of which exists.
+T0603–T0606 and T0620 are ticked; T0602 (fenced tag table), T0607 (~140 aliases;
+96 are present) and T0608 (native→text bridge) remain open.
 
 ### 2.4 Phase 0 UI shell — partial
 
@@ -556,3 +573,5 @@ against a populated install before release.
 | Phase 4 | Markdown renderer and HTML sanitizer ported by a parallel worker (`odysseus-ui/src/markdown/*`): full JS pass ordering, deep-link repair, `ammonia` allowlist sanitizer, thinking markup, XSS/deep-link literal tests. 96 UI unit tests pass; deny/audit clean. Added `pulldown-cmark`, `ammonia` and `regex` as direct UI dependencies (all already in the lock graph). **Hydrate-only DOM work** (KaTeX/Mermaid injection, thinking expansion, endpoint button) is enumerated in `disabled.rs` with reasons, not faked. |
 
 | Phase 0 | `src/constants.py`'s environment decisions ported manually into `odysseus-domain/src/constants.rs` (no rust-anything bridge): 4 literal tests pin loopback base resolution, the empty-`FASTEMBED_CACHE_PATH` fallback, host-list/cleanup coercions and data-path derivation. All env values are injected; no import-time globals. |
+
+| Phase 5 | Tool-call text parsing landed (`crates/tools/src/parsing.rs`, commit `415e6e5`): all 8 ordered patterns, shared fence decision, forward-only scanners, 9 literal Python-derived tests. T0603–T0606 + T0620 ticked. F067/F068/F069 are **PARTIAL**, not IMPLEMENTED — the agent-loop caller (T0513/T0522) does not exist yet, so `parse_tool_blocks`/`strip_tool_blocks` currently have no production caller. Checklist/status registers and `rust/MAP.md`/`rust/HANDOFF.md` reconciled in this commit. |

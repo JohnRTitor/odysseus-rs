@@ -2,6 +2,7 @@
 
 **Source:** `/home/masum/Dev-Environment/Python/odysseus` (APP_VERSION 1.0.3)
 **Target:** this workspace (`crates/*`, `apps/*`)
+**Last reconciled:** 2026-11-24 — T0603–T0606 + T0620 ticked; parsing port added below.
 
 This file is the port's index, not a second source of truth. The decisions,
 feature register and execution checklist already live in the repository root:
@@ -59,6 +60,7 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `src/context_compactor.py` (pure helpers) | pass | 128/128 | `crates/agent/src/compaction.rs` | No — LLM-calling parts left for agent loop |
 | `src/tool_policy.py` + `src/tool_security.py` | pass | 149/149 + 148/148 | `crates/tools/src/policy.rs` | No — tool execution not wired |
 | `src/request_models.py` | pass | 179/179 | `crates/web/src/request_models.rs` | No — route extractors not wired |
+| `src/tool_parsing.py` | **n/a — manual port** (the orchestrator dropped rust-anything for this unit on 2026-11-23) | n/a — 9 Rust unit tests; 45/45 crate tests pass; clippy `-D warnings` clean | `crates/tools/src/parsing.rs` | **No** — Python calls it from `agent_loop.py:2983` and strips at `:5007/:5425/:6328`; the Rust agent-loop round extraction (T0513) and SSE/chat surface (T0522) do not exist. F067/F068/F069 stay PARTIAL in `INCOMPLETE.md` §2.3a. |
 
 The bridge crates used to record and gate these are **outside the repository**
 (`/tmp/opencode/probe_*`). They are reproducible with
@@ -71,6 +73,12 @@ No unit is currently claimed by another session. The next units in the
 tool's suggested order are listed in `rust/PORT_MAP.md`; pick one whose target
 crate and task box in `TASKS.md` are both identifiable, then claim it here with
 `<session id> <date>` before starting.
+
+**`PORT_MAP.md` is stale** (generated before the parallel waves; it still says
+"6 of 149 units"). `MAP.md` and `HANDOFF.md` are the current human-readable
+state; regenerate the measured map with `rust-anything map . --crates <probe
+dirs> --write` before relying on its ordering. The parsing unit has no bridge
+crate or recorded cases by design — it is gated by Rust tests only.
 
 ## Open questions
 
