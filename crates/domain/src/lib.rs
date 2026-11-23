@@ -8,6 +8,7 @@
 #![deny(missing_docs)]
 
 pub mod attachments;
+pub mod constants;
 pub mod error;
 pub mod events;
 pub mod identity;
