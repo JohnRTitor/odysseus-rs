@@ -54,20 +54,89 @@ pub const MIN_SLEEP_SECS: f64 = 1.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NaiveDateTime {
     /// Four-digit year.
-    pub year: i32,
+    year: i32,
     /// Month, 1 through 12.
-    pub month: u32,
+    month: u32,
     /// Day of month, 1 through [`Self::days_in_month`].
-    pub day: u32,
+    day: u32,
     /// Hour, 0 through 23.
-    pub hour: u32,
+    hour: u32,
     /// Minute, 0 through 59.
-    pub minute: u32,
+    minute: u32,
     /// Second, 0 through 59.
-    pub second: u32,
+    second: u32,
 }
 
 impl NaiveDateTime {
+    /// Builds a validated date/time, rejecting out-of-range components.
+    ///
+    /// Fields are private so this is the only way to construct an arbitrary
+    /// value: a caller cannot build `month: 13` and hand a corrupt `next_run`
+    /// to the store, which writes the value verbatim.
+    #[must_use]
+    pub fn new(
+        year: i32,
+        month: u32,
+        day: u32,
+        hour: u32,
+        minute: u32,
+        second: u32,
+    ) -> Option<Self> {
+        if !(1..=12).contains(&month)
+            || day < 1
+            || day > Self::days_in_month(year, month)
+            || hour > 23
+            || minute > 59
+            || second > 59
+        {
+            return None;
+        }
+        Some(Self {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+        })
+    }
+
+    /// The four-digit year.
+    #[must_use]
+    pub const fn year(self) -> i32 {
+        self.year
+    }
+
+    /// The month, 1 through 12.
+    #[must_use]
+    pub const fn month(self) -> u32 {
+        self.month
+    }
+
+    /// The day of the month, 1 through [`Self::days_in_month`].
+    #[must_use]
+    pub const fn day(self) -> u32 {
+        self.day
+    }
+
+    /// The hour, 0 through 23.
+    #[must_use]
+    pub const fn hour(self) -> u32 {
+        self.hour
+    }
+
+    /// The minute, 0 through 59.
+    #[must_use]
+    pub const fn minute(self) -> u32 {
+        self.minute
+    }
+
+    /// The second, 0 through 59.
+    #[must_use]
+    pub const fn second(self) -> u32 {
+        self.second
+    }
+
     /// Parses the ISO shape (`YYYY-MM-DDTHH:MM:SS`) the scheduler records use.
     ///
     /// Like `datetime.fromisoformat`, a space separator, a fractional part and
@@ -433,6 +502,8 @@ pub enum TaskValidationError {
     MissingSchedule,
     /// Cron tasks need a non-empty expression.
     MissingCron,
+    /// A non-empty cron expression failed to parse.
+    InvalidCron,
     /// Event tasks need an event name.
     MissingEvent,
     /// Event tasks need a trigger count.
@@ -446,6 +517,7 @@ impl Display for TaskValidationError {
             Self::MissingAction => "Action name is required for action tasks",
             Self::MissingSchedule => "Schedule is required for schedule-triggered tasks",
             Self::MissingCron => "Cron expression is required for cron schedule",
+            Self::InvalidCron => "Invalid cron expression",
             Self::MissingEvent => "Event name is required for event-triggered tasks",
             Self::MissingTriggerCount => "Trigger count is required for event-triggered tasks",
         };
@@ -481,10 +553,17 @@ pub fn validate_task(fields: &TaskFields<'_>) -> Result<(), TaskValidationError>
             if fields.schedule.kind == ScheduleKind::Unscheduled {
                 return Err(TaskValidationError::MissingSchedule);
             }
-            if fields.schedule.kind == ScheduleKind::Cron
-                && fields.schedule.cron.is_none_or(str::is_empty)
-            {
-                return Err(TaskValidationError::MissingCron);
+            if fields.schedule.kind == ScheduleKind::Cron {
+                let Some(expression) = fields.schedule.cron.filter(|cron| !cron.is_empty()) else {
+                    return Err(TaskValidationError::MissingCron);
+                };
+                // Python's create route runs `croniter(...)` and rejects a
+                // malformed expression with 400. Without this check an invalid
+                // expression is stored, `compute_next_run` fails closed and the
+                // task silently never fires.
+                if parse_cron(expression).is_none() {
+                    return Err(TaskValidationError::InvalidCron);
+                }
             }
         }
         TriggerType::Event => {
@@ -1527,6 +1606,24 @@ mod tests {
         );
     }
 
+    /// A caller must not be able to build a corrupt instant and hand it to the
+    /// store, which writes `next_run` verbatim.
+    #[test]
+    fn naive_datetime_cannot_be_built_in_an_invalid_state() {
+        assert!(NaiveDateTime::new(2026, 2, 28, 9, 30, 0).is_some());
+        assert!(NaiveDateTime::new(2024, 2, 29, 9, 30, 0).is_some());
+        assert!(NaiveDateTime::new(2026, 2, 29, 9, 30, 0).is_none());
+        assert!(NaiveDateTime::new(2026, 13, 1, 9, 30, 0).is_none());
+        assert!(NaiveDateTime::new(2026, 0, 1, 9, 30, 0).is_none());
+        assert!(NaiveDateTime::new(2026, 1, 0, 9, 30, 0).is_none());
+        assert!(NaiveDateTime::new(2026, 1, 1, 24, 0, 0).is_none());
+        assert!(NaiveDateTime::new(2026, 1, 1, 9, 60, 0).is_none());
+        assert!(NaiveDateTime::new(2026, 1, 1, 9, 30, 60).is_none());
+        let value = NaiveDateTime::new(2026, 6, 5, 8, 7, 6).expect("valid");
+        assert_eq!((value.year(), value.month(), value.day()), (2026, 6, 5));
+        assert_eq!((value.hour(), value.minute(), value.second()), (8, 7, 6));
+    }
+
     #[test]
     fn stored_and_iso_shapes_round_trip() {
         let value = date("2026-02-28T09:00:00");
@@ -1646,11 +1743,59 @@ mod tests {
         assert!(boxed.to_string().contains("Cron"));
     }
 
+    /// Python's create route runs `croniter(...)` and rejects a malformed
+    /// expression with 400 "Invalid cron expression" instead of storing a task
+    /// whose `compute_next_run` fails closed and which therefore never fires.
     #[test]
+    fn create_validation_rejects_malformed_cron() {
+        let base = TaskFields {
+            task_type: TaskType::Llm,
+            prompt: Some("summarise"),
+            action: None,
+            trigger_type: TriggerType::Schedule,
+            trigger_event: None,
+            trigger_count: None,
+            schedule: schedule(ScheduleKind::Daily, Some("09:00"), None, None, None, None),
+        };
+        assert_eq!(
+            validate_task(&TaskFields {
+                schedule: schedule(
+                    ScheduleKind::Cron,
+                    None,
+                    None,
+                    None,
+                    Some("not a cron"),
+                    None,
+                ),
+                ..base
+            }),
+            Err(TaskValidationError::InvalidCron)
+        );
+        assert_eq!(
+            TaskValidationError::InvalidCron.to_string(),
+            "Invalid cron expression"
+        );
+        assert!(
+            validate_task(&TaskFields {
+                schedule: schedule(
+                    ScheduleKind::Cron,
+                    None,
+                    None,
+                    None,
+                    Some("0 9 * * 1-5"),
+                    None,
+                ),
+                ..base
+            })
+            .is_ok()
+        );
+    }
+
     #[expect(
         clippy::float_cmp,
         reason = "the timing policy clamps to exact constants; a tolerance would hide a changed bound"
     )]
+    #[test]
     fn timing_policy_is_pinned() {
         assert_eq!(adaptive_sleep_secs(None), DEFAULT_SLEEP_SECS);
         assert_eq!(adaptive_sleep_secs(Some(-100.0)), MIN_SLEEP_SECS);

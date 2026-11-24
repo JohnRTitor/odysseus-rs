@@ -949,6 +949,19 @@ pub struct NewToken {
     pub profile: Option<String>,
 }
 
+/// A partial update to a token's display fields.
+///
+/// `None` means "not present in the PATCH body" and leaves the stored value
+/// alone — recomputing scopes from an absent key would silently reset every
+/// renamed token to `["chat"]` (`api_token_routes.py:173-178`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TokenPatch<'a> {
+    /// New display name, if supplied.
+    pub name: Option<&'a str>,
+    /// New joined scope string, if supplied. Already normalised by the caller.
+    pub scopes: Option<&'a str>,
+}
+
 /// API token persistence and bearer verification.
 #[derive(Debug, Clone)]
 pub struct ApiTokenStore {
@@ -1110,6 +1123,67 @@ impl ApiTokenStore {
             .map_err(|_| TokenError::Interrupted)?
     }
 
+    /// Lists every token regardless of owner, newest first. **Blocking.**
+    ///
+    /// The admin listing is global in Python (`db.query(ApiToken).all()`). This
+    /// is a read-only view for a caller that has already passed an admin gate;
+    /// every mutating operation still checks ownership separately.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`TokenError::Store`].
+    pub fn list_all_blocking(&self) -> Result<Vec<ApiTokenRecord>, TokenError> {
+        let conn = self.store.connect()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, owner, name, token_prefix, scopes, is_active, last_used_at, created_at
+               FROM api_tokens
+              ORDER BY created_at DESC, id",
+        )?;
+        let rows = stmt.query_map([], row_to_record)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(TokenError::from)
+    }
+
+    /// Lists every token, on the blocking pool.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`TokenError::Store`].
+    pub async fn list_all(&self) -> Result<Vec<ApiTokenRecord>, TokenError> {
+        let this = self.clone();
+        spawn_blocking(move || this.list_all_blocking())
+            .await
+            .map_err(|_| TokenError::Interrupted)?
+    }
+
+    /// The stored owner of `token_id`, or `None` when no row exists. **Blocking.**
+    ///
+    /// A NULL owner collapses to `None` so a legacy ownerless row can never be
+    /// mistaken for an administrator's own token.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`TokenError::Store`].
+    pub fn owner_blocking(&self, token_id: &str) -> Result<Option<String>, TokenError> {
+        let conn = self.store.connect()?;
+        let mut stmt = conn.prepare("SELECT owner FROM api_tokens WHERE id = ?1")?;
+        let mut rows = stmt.query_map(params![token_id], |row| row.get::<_, Option<String>>(0))?;
+        Ok(rows.next().transpose()?.flatten())
+    }
+
+    /// The stored owner of `token_id`, on the blocking pool.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`TokenError::Store`].
+    pub async fn owner(&self, token_id: &str) -> Result<Option<String>, TokenError> {
+        let this = self.clone();
+        let token_id = token_id.to_owned();
+        spawn_blocking(move || this.owner_blocking(&token_id))
+            .await
+            .map_err(|_| TokenError::Interrupted)?
+    }
+
     /// Whether `token_id` grants `scope`. **Blocking.**
     ///
     /// Requires `is_active = 1`. A revoked token's scopes are stored unchanged, so a
@@ -1252,6 +1326,92 @@ impl ApiTokenStore {
         spawn_blocking(move || this.set_scopes_blocking(&token_id, &scopes))
             .await
             .map_err(|_| TokenError::Interrupted)?
+    }
+
+    /// Applies `patch` to a token owned by `owner`. **Blocking.**
+    ///
+    /// Returns `Ok(None)` when the row is absent or belongs to someone else, so
+    /// a caller cannot distinguish the two. Uses the store's injected clock for
+    /// `updated_at` rather than reading the wall clock in a route, and
+    /// invalidates the prefix cache after any successful ownership check.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`TokenError::Store`].
+    pub fn update_for_owner_blocking(
+        &self,
+        token_id: &str,
+        owner: &str,
+        patch: TokenPatch<'_>,
+    ) -> Result<Option<ApiTokenRecord>, TokenError> {
+        let conn = self.store.connect()?;
+        let stored_owner: Option<Option<String>> = conn
+            .query_row(
+                "SELECT owner FROM api_tokens WHERE id = ?1",
+                params![token_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(stored_owner) = stored_owner else {
+            return Ok(None);
+        };
+        if stored_owner.as_deref() != Some(owner) {
+            return Ok(None);
+        }
+
+        let stamp = format_timestamp(self.clock.now_secs());
+        if let Some(name) = patch.name {
+            conn.execute(
+                "UPDATE api_tokens SET name = ?2, updated_at = ?3 WHERE id = ?1",
+                params![token_id, name, stamp],
+            )?;
+        }
+        if let Some(scopes) = patch.scopes {
+            conn.execute(
+                "UPDATE api_tokens SET scopes = ?2, updated_at = ?3 WHERE id = ?1",
+                params![token_id, scopes, stamp],
+            )?;
+        }
+        let record = conn.query_row(
+            "SELECT id, owner, name, token_prefix, scopes, is_active, last_used_at, created_at
+               FROM api_tokens WHERE id = ?1",
+            params![token_id],
+            row_to_record,
+        )?;
+        self.cache.invalidate();
+        Ok(Some(record))
+    }
+
+    /// Applies `patch` to a token owned by `owner`, on the blocking pool.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`TokenError::Store`].
+    pub async fn update_for_owner(
+        &self,
+        token_id: &str,
+        owner: &str,
+        patch: TokenPatch<'_>,
+    ) -> Result<Option<ApiTokenRecord>, TokenError> {
+        let this = self.clone();
+        let (token_id, owner, name, scopes) = (
+            token_id.to_owned(),
+            owner.to_owned(),
+            patch.name.map(str::to_owned),
+            patch.scopes.map(str::to_owned),
+        );
+        spawn_blocking(move || {
+            this.update_for_owner_blocking(
+                &token_id,
+                &owner,
+                TokenPatch {
+                    name: name.as_deref(),
+                    scopes: scopes.as_deref(),
+                },
+            )
+        })
+        .await
+        .map_err(|_| TokenError::Interrupted)?
     }
 
     /// Deletes one token. **Blocking.**
@@ -1535,12 +1695,12 @@ fn normalise_name(raw: &str) -> Result<String, TokenError> {
 
 /// Maps a result row to [`ApiTokenRecord`].
 ///
-/// `is_active` arrives as an integer because the column is nullable with no
-/// `NOT NULL`: SQLAlchemy's `is_active == True` renders as `is_active = 1`, so
-/// `NULL` and `0` are both inactive. Decoding `NULL` as "active" would serve
-/// revoked tokens.
+/// `is_active` is nullable with no `NOT NULL`: SQLAlchemy's `is_active == True`
+/// renders as `is_active = 1`, so `NULL` and `0` are both inactive. It must be
+/// decoded as `Option<i64>`: reading a NULL row as `i64` errors and takes down
+/// the whole listing, while decoding it as "active" would serve revoked tokens.
 fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApiTokenRecord> {
-    let active: i64 = row.get(5)?;
+    let active: Option<i64> = row.get(5)?;
     let last_used: Option<String> = row.get(6)?;
     let created: Option<String> = row.get(7)?;
 
@@ -1550,7 +1710,7 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApiTokenRecord> {
         name: row.get(2)?,
         token_prefix: row.get(3)?,
         scopes: split_scopes(row.get::<_, Option<String>>(4)?.as_deref()).into_boxed_slice(),
-        is_active: active == 1,
+        is_active: active == Some(1),
         last_used_at: last_used.as_deref().and_then(parse_timestamp),
         created_at: created.as_deref().and_then(parse_timestamp).unwrap_or(0),
     })
@@ -1878,6 +2038,103 @@ mod tests {
                 .expect("verify")
                 .is_none(),
             "a NULL is_active must not authenticate"
+        );
+    }
+
+    /// A single NULL `is_active` row must not take down `list_blocking`: the
+    /// column is nullable, and `row_to_record` previously decoded it as `i64`,
+    /// erroring on NULL and hiding every other token from the admin list.
+    #[test]
+    fn a_null_is_active_row_is_listed_as_inactive() {
+        let (_dir, api) = store_with_clock();
+        let first = api
+            .create_blocking(new_token("n8n", "alice"), &owners(&tokens()))
+            .expect("create first");
+        let second = api
+            .create_blocking(new_token("release", "alice"), &owners(&tokens()))
+            .expect("create second");
+
+        {
+            let conn = api.store.connect().expect("conn");
+            conn.execute(
+                "UPDATE api_tokens SET is_active = NULL WHERE id = ?1",
+                params![first.record.id],
+            )
+            .expect("null it");
+        }
+
+        let listed = api.list_blocking("alice").expect("list");
+        assert_eq!(listed.len(), 2, "both rows must survive the NULL");
+        let nulled = listed
+            .iter()
+            .find(|record| record.id == first.record.id)
+            .expect("nulled row is listed");
+        assert!(
+            !nulled.is_active,
+            "NULL is inactive, not active and not an error"
+        );
+        let active = listed
+            .iter()
+            .find(|record| record.id == second.record.id)
+            .expect("other row is listed");
+        assert!(active.is_active);
+    }
+
+    /// The partial update keeps the injected clock and refuses another
+    /// owner's row without touching it. The route no longer owns either
+    /// concern (AGENTS.md §6/§8).
+    #[test]
+    fn update_for_owner_uses_the_injected_clock_and_checks_ownership() {
+        let (_dir, api) = store_with_clock();
+        let created = api
+            .create_blocking(new_token("before", "alice"), &owners(&tokens()))
+            .expect("create");
+
+        let renamed = api
+            .update_for_owner_blocking(
+                &created.record.id,
+                "alice",
+                TokenPatch {
+                    name: Some("after"),
+                    scopes: None,
+                },
+            )
+            .expect("update")
+            .expect("owned by alice");
+        assert_eq!(renamed.name, "after");
+        // A rename must not reset scopes to the default.
+        assert_eq!(renamed.scopes, created.record.scopes);
+        let conn = api.store.connect().expect("conn");
+        let stamp: String = conn
+            .query_row(
+                "SELECT updated_at FROM api_tokens WHERE id = ?1",
+                params![created.record.id],
+                |row| row.get(0),
+            )
+            .expect("updated_at");
+        assert_eq!(stamp, format_timestamp(1_758_000_000));
+        drop(conn);
+
+        assert!(
+            api.update_for_owner_blocking(
+                &created.record.id,
+                "bob",
+                TokenPatch {
+                    name: Some("stolen"),
+                    scopes: None,
+                },
+            )
+            .expect("update")
+            .is_none(),
+            "another owner must not even be able to rename"
+        );
+        let unchanged = api
+            .update_for_owner_blocking(&created.record.id, "alice", TokenPatch::default())
+            .expect("read back");
+        assert_eq!(
+            unchanged.expect("still owned").name,
+            "after",
+            "the refused update must not have written anything"
         );
     }
 

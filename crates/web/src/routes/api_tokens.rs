@@ -27,18 +27,10 @@
 //!   a redacting `Debug`, and the list reply has no field that could carry a
 //!   hash or a token.
 //!
-//! # Why some SQL lives here
-//!
-//! The store exposes create/delete/set-scopes but not "list all owners",
-//! "look up a row's owner", or "rename a row". Python's admin list is global
-//! (`db.query(ApiToken).all()`), and a rename must not reset scopes, so those
-//! three reads/writes are issued through [`blocking::with_conn`] — the one
-//! sanctioned path onto the blocking pool — reusing the store's public pure
-//! helpers (`split_scopes`, `parse_timestamp`, `format_timestamp`,
-//! `normalise_scopes`, `join_scopes`). Adding the missing methods to the store
-//! crate is the cleaner long-term home; that crate is outside this change's
-//! scope. Every mutation still invalidates the prefix cache, either through the
-//! store method (create/delete) or explicitly here (update).
+//! All persistence lives in [`odysseus_store::api_tokens::ApiTokenStore`],
+//! including the admin-wide listing, owner lookup and partial update. The
+//! store owns the injected clock and the prefix cache, so a route can neither
+//! read the wall clock nor forget to invalidate after a mutation.
 
 use {
     axum::{
@@ -48,11 +40,11 @@ use {
     },
     odysseus_store::{
         api_tokens::{
-            NewToken, OwnerResolver, Scope, ScopeRequest, TokenError, TokenProfile,
-            format_timestamp, join_scopes, normalise_scopes, parse_timestamp, split_scopes,
+            NewToken, OwnerResolver, Scope, ScopeRequest, TokenError,
+            TokenPatch as StoreTokenPatch, TokenProfile, format_timestamp, join_scopes,
+            normalise_scopes,
         },
         auth::{AuthOwners, AuthStore},
-        blocking,
     },
     serde::{Deserialize, Serialize},
     serde_json::Value,
@@ -295,6 +287,16 @@ async fn create(
 /// from an absent value would silently reset every token to `["chat"]`
 /// (`api_token_routes.py:173-178`).
 ///
+/// # Divergences from Python
+///
+/// * Syntactically malformed JSON is rejected by axum's extractor with 422.
+///   Python catches the parse error and treats the body as `{}`, replying 200
+///   with the unchanged token. Valid non-object JSON (`[]`, `null`) follows
+///   Python and is a no-op.
+/// * An existing token owned by another administrator returns 404, not
+///   Python's 403. This is deliberate: a distinguishable error would be a
+///   row-existence oracle (`AGENTS.md` §7).
+///
 /// # Errors
 ///
 /// 401 when the request carries no identity, 403 for a non-administrator or a
@@ -308,70 +310,34 @@ async fn update(
 ) -> Result<Json<UpdatedTokenView>, AppError> {
     let admin = require_admin(auth.as_ref(), &state).await?;
     let patch = parse_patch(&body)?;
-    let cache = Arc::clone(state.api_tokens.cache());
-    let store = (*state.store).clone();
-    let now = unix_seconds();
 
-    let updated = blocking::with_conn(
-        store,
-        move |conn| -> Result<Option<UpdatedTokenView>, TokenError> {
-            let (stored_owner, stored_name, prefix, stored_scopes) = {
-                let mut stmt = conn.prepare(
-                    "SELECT owner, name, token_prefix, scopes FROM api_tokens WHERE id = ?1",
-                )?;
-                let mut rows = stmt.query_map([token_id.as_str()], |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                    ))
-                })?;
-                let Some(found) = rows.next() else {
-                    return Ok(None);
-                };
-                found?
-            };
+    // The gate returned a real administrator name (no bypass), so an owner
+    // mismatch is always a denial — answered as 404 by the caller.
+    let updated = state
+        .api_tokens
+        .update_for_owner(
+            &token_id,
+            &admin,
+            StoreTokenPatch {
+                name: patch.name.as_deref(),
+                scopes: patch.scopes.as_deref(),
+            },
+        )
+        .await
+        .map_err(token_error)?;
 
-            // The gate returned a real administrator name (no bypass), so a
-            // mismatch is always a denial — answered as 404 by the caller.
-            if stored_owner.as_deref() != Some(admin.as_str()) {
-                return Ok(None);
-            }
-
-            let stamp = format_timestamp(now);
-            if let Some(name) = &patch.name {
-                conn.execute(
-                    "UPDATE api_tokens SET name = ?2, updated_at = ?3 WHERE id = ?1",
-                    (token_id.as_str(), name.as_str(), stamp.as_str()),
-                )?;
-            }
-            if let Some(scopes) = &patch.scopes {
-                conn.execute(
-                    "UPDATE api_tokens SET scopes = ?2, updated_at = ?3 WHERE id = ?1",
-                    (token_id.as_str(), scopes.as_str(), stamp.as_str()),
-                )?;
-            }
-
-            let final_name = patch.name.unwrap_or(stored_name);
-            let final_scopes = patch
-                .scopes
-                .unwrap_or_else(|| stored_scopes.unwrap_or_default());
-            Ok(Some(UpdatedTokenView {
-                id: token_id,
-                name: final_name,
-                owner: stored_owner,
-                token_prefix: prefix,
-                scopes: scope_strings(&split_scopes(Some(&final_scopes))),
-            }))
+    let record = updated.ok_or_else(|| AppError::NotFound(String::from("Token not found")))?;
+    Ok(Json(UpdatedTokenView {
+        id: record.id,
+        name: record.name,
+        owner: if record.owner.is_empty() {
+            None
+        } else {
+            Some(record.owner)
         },
-    )
-    .await
-    .map_err(token_error)?;
-
-    let view = updated.ok_or_else(|| AppError::NotFound(String::from("Token not found")))?;
-    cache.invalidate();
-    Ok(Json(view))
+        token_prefix: record.token_prefix,
+        scopes: scope_strings(&record.scopes),
+    }))
 }
 
 /// `DELETE /api/tokens/{id}` — revoke a token by deleting its row.
@@ -425,49 +391,29 @@ async fn require_admin(
 
 /// Lists every token row, newest first, on the blocking pool.
 async fn list_all(state: &AppState) -> Result<Vec<TokenView>, AppError> {
-    let store = (*state.store).clone();
-    blocking::with_conn(store, move |conn| -> Result<Vec<TokenView>, TokenError> {
-        let mut stmt = conn.prepare(
-            "SELECT id, owner, name, token_prefix, scopes, is_active, last_used_at, created_at
-               FROM api_tokens
-              ORDER BY created_at DESC, id",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            let active: i64 = row.get(5)?;
-            let last: Option<String> = row.get(6)?;
-            let created: Option<String> = row.get(7)?;
-            Ok(TokenView {
-                id: row.get(0)?,
-                owner: row.get(1)?,
-                name: row.get(2)?,
-                token_prefix: row.get(3)?,
-                scopes: scope_strings(&split_scopes(row.get::<_, Option<String>>(4)?.as_deref())),
-                is_active: active == 1,
-                last_used_at: last.as_deref().and_then(parse_timestamp).map(isoformat),
-                created_at: created.as_deref().and_then(parse_timestamp).map(isoformat),
-            })
-        })?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(TokenError::from)
-    })
-    .await
-    .map_err(token_error)
+    let records = state.api_tokens.list_all().await.map_err(token_error)?;
+    Ok(records
+        .into_iter()
+        .map(|record| TokenView {
+            id: record.id,
+            name: record.name,
+            owner: if record.owner.is_empty() {
+                None
+            } else {
+                Some(record.owner)
+            },
+            token_prefix: record.token_prefix,
+            scopes: scope_strings(&record.scopes),
+            is_active: record.is_active,
+            last_used_at: record.last_used_at.map(isoformat),
+            created_at: (record.created_at > 0).then(|| isoformat(record.created_at)),
+        })
+        .collect())
 }
 
 /// The stored owner of `token_id`, or `None` when no row exists.
 async fn token_owner(state: &AppState, token_id: &str) -> Result<Option<String>, AppError> {
-    let store = (*state.store).clone();
-    let id = token_id.to_owned();
-    blocking::with_conn(store, move |conn| -> Result<Option<String>, TokenError> {
-        let mut stmt = conn.prepare("SELECT owner FROM api_tokens WHERE id = ?1")?;
-        let mut rows = stmt.query_map([id.as_str()], |row| row.get::<_, Option<String>>(0))?;
-        rows.next()
-            .transpose()
-            .map(Option::flatten)
-            .map_err(TokenError::from)
-    })
-    .await
-    .map_err(token_error)
+    state.api_tokens.owner(token_id).await.map_err(token_error)
 }
 
 /// Turns a PATCH JSON value into the fields it actually carries.
@@ -537,13 +483,6 @@ fn isoformat(secs: i64) -> String {
         text = head.to_owned();
     }
     text
-}
-
-/// Wall-clock seconds, for the `updated_at` column.
-fn unix_seconds() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs().cast_signed())
 }
 
 /// Maps a store failure onto the Python route's HTTP status.
