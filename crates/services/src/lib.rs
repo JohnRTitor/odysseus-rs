@@ -24,3 +24,6 @@ pub mod personal_docs;
 
 /// Pure scheduling decisions for scheduled tasks, ported from `task_scheduler.py`.
 pub mod tasks;
+
+/// Pure skills relevance and confidence helpers, ported from `services/memory/skills.py`.
+pub mod skills;
