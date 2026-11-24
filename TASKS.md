@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 146 / 489 complete · 4 blocked · Phase 4 in progress
+**Status:** 147 / 489 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -328,7 +328,7 @@ vertical slice.
 - [ ] T0812 `odysseus-ml` embeddings crate (`ort`), isolated so a swap is one-crate
 - [ ] T0813 **Golden set captured before ChromaDB is removed (S11)**
 - [ ] T0814 Personal-doc RAG: directory add/remove with `realpath`+`commonpath` confinement, per-router lock
-- [ ] T0815 Chunking: `CHUNK_SIZE = 1000`, overlap 200
+- [x] T0815 Chunking: `CHUNK_SIZE = 1000`, overlap 200 — both Python chunkers now ported in `odysseus-services/src/personal_docs.rs`: the sentence-aware `split_into_chunks` (already gated) and the char-based `split_chunks` from `personal_docs.py`, including the duplicate-tail regression. 4 new literal tests from `test_split_chunks_no_duplicate_tail.py` plus Unicode/edge cases; mutation check confirms removing the `j >= n` break fails the regression test. RAG orchestration (T0814/T0816) remains separate.
 - [ ] T0816 RAG routes; admin except upload, which needs `can_use_documents`
 - [ ] T0817 Teacher escalation — inline SSE so the user sees it; recursion guard
 - [ ] T0818 Tier 1 regex eval; Tier 2 opt-in LLM eval

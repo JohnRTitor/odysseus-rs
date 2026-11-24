@@ -28,6 +28,11 @@ use std::{
     hash::BuildHasher,
 };
 
+/// Default chunk length used by `personal_docs.split_chunks` (`CHUNK_SIZE`).
+pub const DEFAULT_CHUNK_SIZE: usize = 1000;
+/// Default overlap used by `personal_docs.split_chunks` (`CHUNK_OVERLAP`).
+pub const DEFAULT_CHUNK_OVERLAP: usize = 200;
+
 /// Hybrid search weight for the vector component, from `rag_vector.py`.
 const VECTOR_WEIGHT: f64 = 0.7;
 /// Hybrid search weight for the keyword component, from `rag_vector.py`.
@@ -508,12 +513,53 @@ pub fn split_into_chunks(text: &str, chunk_size: usize, overlap: usize) -> Vec<S
     }
 }
 
+/// Character-based overlapping chunking, ported from `personal_docs.split_chunks`.
+///
+/// This is the chunker used when indexing personal documents, distinct from the
+/// sentence-aware [`split_into_chunks`] above. Lengths and slice positions are
+/// counted in Unicode scalar values, matching Python's code-point `len()` and
+/// `str[i:j]`. The input is trimmed first, so whitespace-only text yields no
+/// chunks.
+///
+/// The `j >= n` break is the load-bearing part: without it the next start
+/// `j - overlap` is still greater than `i` on the final iteration, emitting one
+/// extra chunk that duplicates the last `overlap` characters — which the index
+/// then scores twice.
+///
+/// A zero `size` would spin forever in the Python loop; here it returns no
+/// chunks rather than reproducing that hang. An `overlap` at or above `size`
+/// simply yields non-overlapping chunks, as in Python.
+#[must_use]
+pub fn split_chunks(text: &str, size: usize, overlap: usize) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || size == 0 {
+        return Vec::new();
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    let n = chars.len();
+    let mut chunks: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        let j = (i + size).min(n);
+        chunks.push(chars[i..j].iter().collect());
+        if j >= n {
+            break;
+        }
+        i = j
+            .checked_sub(overlap)
+            .filter(|start| *start > i)
+            .unwrap_or(j);
+    }
+    chunks
+}
+
 #[cfg(test)]
 mod tests {
     use {
         super::{
-            HybridScore, generate_doc_id, hybrid_score, is_under_directory, rewrite_owner_path,
-            sha256, split_into_chunks, to_hex,
+            DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, HybridScore, generate_doc_id, hybrid_score,
+            is_under_directory, rewrite_owner_path, sha256, split_chunks, split_into_chunks,
+            to_hex,
         },
         std::{collections::HashMap, mem::size_of},
     };
@@ -736,6 +782,76 @@ mod tests {
             .map(|chunk| chunk.len())
             .collect();
         assert_eq!(lengths, vec![100, 100, 90, 10]);
+    }
+
+    /// Oracle: `tests/test_split_chunks_no_duplicate_tail.py`. The buggy Python
+    /// loop appended a final duplicate-tail chunk; these literals fail on it.
+    #[test]
+    fn char_chunking_has_no_duplicate_tail_chunk() {
+        let text = "x".repeat(1100);
+        let chunks = split_chunks(&text, DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP);
+        assert_eq!(
+            chunks.iter().map(String::len).collect::<Vec<_>>(),
+            vec![1000, 300]
+        );
+        assert_eq!(chunks.len(), 2, "a third chunk would duplicate the tail");
+        // The second chunk starts 200 chars before the first ended (offset 800).
+        assert_eq!(chunks[1], &text[800..1100]);
+    }
+
+    #[test]
+    fn char_chunking_never_contains_a_chunk_in_another() {
+        let text = (0..300)
+            .map(|k| {
+                format!(
+                    "unique-line-{k:04}-square-{:08}-cube-{:012}",
+                    k * k,
+                    k * k * k
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let chunks = split_chunks(&text, 1000, 200);
+        for (a, first) in chunks.iter().enumerate() {
+            for (b, second) in chunks.iter().enumerate() {
+                if a != b {
+                    assert!(!second.contains(first.as_str()), "chunk {a} is inside {b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn char_chunking_matches_python_edge_cases() {
+        assert!(split_chunks("   ", 1000, 200).is_empty());
+        assert_eq!(split_chunks("hello world", 1000, 200), vec!["hello world"]);
+        assert_eq!(split_chunks("  hi  ", 1000, 200), vec!["hi"]);
+        assert_eq!(split_chunks(&"x".repeat(1000), 1000, 200).len(), 1);
+        assert_eq!(
+            split_chunks(&"x".repeat(1200), 1000, 200)
+                .iter()
+                .map(String::len)
+                .collect::<Vec<_>>(),
+            vec![1000, 400]
+        );
+        assert_eq!(split_chunks("abc", 1, 0), vec!["a", "b", "c"]);
+        // An overlap at or above the size has no look-back, as in Python.
+        assert_eq!(
+            split_chunks("abcdefghij", 3, 5)
+                .iter()
+                .map(String::len)
+                .collect::<Vec<_>>(),
+            vec![3, 3, 3, 1]
+        );
+        // A zero size would hang the Python loop; it must not hang here.
+        assert!(split_chunks("abc", 0, 0).is_empty());
+    }
+
+    #[test]
+    fn char_chunking_counts_unicode_code_points_not_bytes() {
+        let chunks = split_chunks(&"😀".repeat(3), 2, 1);
+        assert_eq!(chunks, vec!["😀😀", "😀😀"]);
+        assert!(chunks.iter().all(|chunk| chunk.chars().count() == 2));
     }
 
     #[test]
