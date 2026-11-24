@@ -953,13 +953,15 @@ pub struct NewToken {
 ///
 /// `None` means "not present in the PATCH body" and leaves the stored value
 /// alone — recomputing scopes from an absent key would silently reset every
-/// renamed token to `["chat"]` (`api_token_routes.py:173-178`).
-#[derive(Debug, Clone, Copy, Default)]
+/// renamed token to `["chat"]` (`api_token_routes.py:173-178`). The raw values
+/// are normalised here, not by the HTTP caller, so a second caller cannot
+/// persist a name or scope the create path would reject.
+#[derive(Debug, Clone, Default)]
 pub struct TokenPatch<'a> {
-    /// New display name, if supplied.
+    /// New display name, exactly as supplied by the caller.
     pub name: Option<&'a str>,
-    /// New joined scope string, if supplied. Already normalised by the caller.
-    pub scopes: Option<&'a str>,
+    /// New scopes, exactly as supplied by the caller.
+    pub scopes: Option<ScopeRequest>,
 }
 
 /// API token persistence and bearer verification.
@@ -1359,17 +1361,31 @@ impl ApiTokenStore {
             return Ok(None);
         }
 
+        // Python ignores a blank name in a PATCH (it is not a `NameRequired`
+        // error at create time); the rest of the trimming/truncation is the
+        // same normalisation create uses.
+        let name = patch
+            .name
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(normalise_name)
+            .transpose()?;
+        let scopes = patch
+            .scopes
+            .map(|request| normalise_scopes(&request, None))
+            .transpose()?;
+
         let stamp = format_timestamp(self.clock.now_secs());
-        if let Some(name) = patch.name {
+        if let Some(name) = &name {
             conn.execute(
                 "UPDATE api_tokens SET name = ?2, updated_at = ?3 WHERE id = ?1",
                 params![token_id, name, stamp],
             )?;
         }
-        if let Some(scopes) = patch.scopes {
+        if let Some(scopes) = &scopes {
             conn.execute(
                 "UPDATE api_tokens SET scopes = ?2, updated_at = ?3 WHERE id = ?1",
-                params![token_id, scopes, stamp],
+                params![token_id, join_scopes(scopes), stamp],
             )?;
         }
         let record = conn.query_row(
@@ -1398,7 +1414,7 @@ impl ApiTokenStore {
             token_id.to_owned(),
             owner.to_owned(),
             patch.name.map(str::to_owned),
-            patch.scopes.map(str::to_owned),
+            patch.scopes.clone(),
         );
         spawn_blocking(move || {
             this.update_for_owner_blocking(
@@ -1406,7 +1422,7 @@ impl ApiTokenStore {
                 &owner,
                 TokenPatch {
                     name: name.as_deref(),
-                    scopes: scopes.as_deref(),
+                    scopes: scopes.clone(),
                 },
             )
         })
@@ -2095,12 +2111,13 @@ mod tests {
                 &created.record.id,
                 "alice",
                 TokenPatch {
-                    name: Some("after"),
+                    name: Some("  after  "),
                     scopes: None,
                 },
             )
             .expect("update")
             .expect("owned by alice");
+        // Trimming happens in the store now, not in the HTTP handler.
         assert_eq!(renamed.name, "after");
         // A rename must not reset scopes to the default.
         assert_eq!(renamed.scopes, created.record.scopes);
@@ -2136,6 +2153,41 @@ mod tests {
             "after",
             "the refused update must not have written anything"
         );
+    }
+
+    /// A second caller of the public update API cannot persist a scope the
+    /// create path would reject, because normalisation lives in the store.
+    #[test]
+    fn update_for_owner_validates_scopes_and_ignores_a_blank_name() {
+        let (_dir, api) = store_with_clock();
+        let created = api
+            .create_blocking(new_token("before", "alice"), &owners(&tokens()))
+            .expect("create");
+
+        assert!(matches!(
+            api.update_for_owner_blocking(
+                &created.record.id,
+                "alice",
+                TokenPatch {
+                    name: None,
+                    scopes: Some(ScopeRequest::text("not-a-scope")),
+                },
+            ),
+            Err(TokenError::UnknownScope(_))
+        ));
+
+        let unchanged = api
+            .update_for_owner_blocking(
+                &created.record.id,
+                "alice",
+                TokenPatch {
+                    name: Some("   "),
+                    scopes: None,
+                },
+            )
+            .expect("update")
+            .expect("owned");
+        assert_eq!(unchanged.name, "before", "a blank PATCH name is a no-op");
     }
 
     #[test]

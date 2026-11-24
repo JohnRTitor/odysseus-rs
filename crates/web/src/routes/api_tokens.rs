@@ -41,8 +41,7 @@ use {
     odysseus_store::{
         api_tokens::{
             NewToken, OwnerResolver, Scope, ScopeRequest, TokenError,
-            TokenPatch as StoreTokenPatch, TokenProfile, format_timestamp, join_scopes,
-            normalise_scopes,
+            TokenPatch as StoreTokenPatch, TokenProfile, format_timestamp,
         },
         auth::{AuthOwners, AuthStore},
     },
@@ -188,13 +187,14 @@ struct DeleteView {
     status: &'static str,
 }
 
-/// The parsed, validated parts of a PATCH body.
+/// The raw parts of a PATCH body. Normalisation and validation belong to
+/// [`ApiTokenStore::update_for_owner`], so no other caller can bypass them.
 #[derive(Debug, Default)]
 struct TokenPatch {
-    /// A new name, only when the body carried a non-empty one.
+    /// A new name, only when the body carried a string one.
     name: Option<String>,
-    /// The joined scopes, only when the body carried a `scopes` key.
-    scopes: Option<String>,
+    /// Raw scopes, only when the body carried a `scopes` key.
+    scopes: Option<ScopeRequest>,
 }
 
 // ---------------------------------------------------------------------------
@@ -289,7 +289,7 @@ async fn create(
 ///
 /// # Divergences from Python
 ///
-/// * Syntactically malformed JSON is rejected by axum's extractor with 422.
+/// * Syntactically malformed JSON is rejected by axum's extractor with 400.
 ///   Python catches the parse error and treats the body as `{}`, replying 200
 ///   with the unchanged token. Valid non-object JSON (`[]`, `null`) follows
 ///   Python and is a no-op.
@@ -320,7 +320,7 @@ async fn update(
             &admin,
             StoreTokenPatch {
                 name: patch.name.as_deref(),
-                scopes: patch.scopes.as_deref(),
+                scopes: patch.scopes,
             },
         )
         .await
@@ -428,23 +428,11 @@ fn parse_patch(body: &Value) -> Result<TokenPatch, AppError> {
     let name = object
         .get("name")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(|value| {
-            value
-                .chars()
-                .take(odysseus_store::api_tokens::MAX_NAME_LEN)
-                .collect()
-        });
-    let scopes = match object.get("scopes") {
-        Some(value) => Some(join_scopes(
-            &normalise_scopes(&scope_request_from_json(value)?, None).map_err(|error| {
-                tracing::warn!(error = %error, "rejected an api token scope update");
-                token_error(error)
-            })?,
-        )),
-        None => None,
-    };
+        .map(str::to_owned);
+    let scopes = object
+        .get("scopes")
+        .map(scope_request_from_json)
+        .transpose()?;
     Ok(TokenPatch { name, scopes })
 }
 
@@ -909,6 +897,25 @@ mod tests {
             .map(|value| value.as_str().expect("a scope name"))
             .collect();
         assert_eq!(sorted, Scope::ALL);
+    }
+
+    /// Axum's `Json<Value>` extractor maps a syntax error to 400 (it is the
+    /// *data* error variant that is 422, unreachable for `Value`). Python
+    /// instead catches the parse error and treats the body as `{}`, replying
+    /// 200. Recorded rather than hidden — see the route's divergence note.
+    #[tokio::test]
+    async fn malformed_patch_json_is_a_400() {
+        let harness = Harness::new().await;
+        let (status, _) = harness
+            .json(request(
+                &harness.admin_session,
+                "PATCH",
+                "/api/tokens/does-not-matter",
+                Body::from("{"),
+                "application/json",
+            ))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     /// A rename leaves scopes alone; an explicit scope list replaces them.

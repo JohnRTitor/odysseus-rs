@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 151 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 152 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -386,7 +386,7 @@ vertical slice.
 - [ ] T1101 SearXNG 3-stage degradation (news→general, drop language, drop engines, HTML scrape)
 - [ ] T1102 Comprehensive search: chain × 2 attempts → rank → filter → parallel fetch
 - [ ] T1103 **Preserve `source_index`** so `[CONTENT n]` labels match the model's `[n]` citations
-- [ ] T1104 Result ranking formula incl. the hand-tuned news adjustment
+- [x] T1104 Result ranking formula incl. the hand-tuned news adjustment — `odysseus-services/src/search/ranking.rs`: weighted title/snippet/domain/recency score, whole-word matching (no backtracking regex), injected clock, news/sports/subject adjustments. 10 literal tests ported from four Python suites; mutation check confirms dropping the word-boundary guard fails five of them.
 - [ ] T1105 Page content extraction (HTML/PDF/text/JSON)
 - [ ] T1106 Web fetch caps: soft 2 MB, hard 20 MB; manual redirect loop (max 5), each hop re-resolved and re-pinned
 - [ ] T1107 **Force `Accept-Encoding: identity` and refuse any compressed response**
