@@ -27,3 +27,6 @@ pub mod tasks;
 
 /// Pure skills relevance and confidence helpers, ported from `services/memory/skills.py`.
 pub mod skills;
+
+/// Pure search-result scoring, ported from `services/search/ranking.py`.
+pub mod search;
