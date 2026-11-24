@@ -315,7 +315,7 @@ Documented precondition: callers must pass **append-only** text.
 | ↳ email composer | ~700 | `documents/email_composer.rs` | RFC-3676 quote folding, HTML↔plaintext, localStorage drafts. |
 | ↳ streaming bridge `:10309,10485` | — | `documents/streaming_bridge.rs` | Driven by `doc_stream_open`/`doc_stream_delta`. **Ordering matters** or the editor enters diff mode. |
 | `documentLibrary.js` | 3,422 | `documents/library.rs` | Chats/Documents/Research/Archive tabs, `topPortalZ`. |
-| `markdown.js` | 1,229 | `documents/markdown.rs` | Hand-rolled ordered regex pipeline — see §5. |
+| `markdown.js` | 1,229 | `markdown.rs` | Hand-rolled ordered regex pipeline — see §5. |
 | `editor/` (56 files) | — | `editor/` (client-only, lazy) | `state.js` is the documented migration away from `let`. |
 | `galleryEditor.js` | 4,386 | `editor/canvas.rs` + `editor/*` | |
 | `gallery.js` | 3,006 | `gallery.rs` | |
@@ -366,7 +366,7 @@ Documented precondition: callers must pass **append-only** text.
 | `emojiPicker.js`, `emojiShortcodes.js` | 28K B | `ui/{emoji_picker,shortcodes}.rs` |
 | `colorPicker.js` | 16.6K B | `ui/color_picker.rs` |
 | `color/` | — | `theme/` |
-| `markdown/` | — | `documents/markdown.rs` |
+| `markdown/` | — | `markdown/` |
 | `util/` | — | `util/` |
 | `modalSnap.js`, `toolWindowZOrder.js` | — | `layout/tile.rs` |
 

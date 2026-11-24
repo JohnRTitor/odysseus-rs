@@ -7,7 +7,7 @@
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
 **Last updated:** 2026-11-24 — implementation in progress (Phase 4).
-**Implementation progress:** 146 / 489 checklist tasks complete, 4 blocked
+**Implementation progress:** 151 / 488 checklist tasks complete, 4 blocked
 (`TASKS.md`); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
 
 ---
@@ -33,10 +33,10 @@
 | Metric | Count |
 |---|---|
 | Total features inventoried | 300 (per-feature status: `FEATURE_INVENTORY.md`) |
-| Checklist tasks complete | 146 / 489 (`TASKS.md`) |
+| Checklist tasks complete | 151 / 488 (`TASKS.md`) |
 | Blocked tasks | 4 |
 | Spikes resolved | 11 / 11 (`SPIKE_RESULTS.md`) |
-| rust-anything gated ports | 27 units / 2716 recorded Python cases |
+| rust-anything gated ports | 28 units / 2798 recorded Python cases |
 
 Porting is in progress: many pure components are recorded and gated but have no
 production caller yet, so no feature is marked IMPLEMENTED before its full
@@ -568,7 +568,7 @@ against a populated install before release.
 
 | Phase 13 | Scheduled-task core ported by a parallel worker: `crates/store/src/tasks.rs` (owner-scoped persistence on the existing table, parameterized SQL, 404 on mismatch) and `crates/services/src/tasks.rs` (6 schedule kinds, month-end/leap-year/DST `compute_next_run`, five-field cron, adaptive-sleep state machine). 82 recorded Python cases, `diff` 82/82, gate pass; all touched-crate suites pass. **Deliberately omitted**: the background loop/tokio wiring and auto-start; timezone coverage is the curated IANA subset (unknown zones fall back as Python does), 6-field cron fails closed. |
 
-| Phase 21 | API-token admin routes ported by a parallel worker (`odysseus-web/src/routes/api_tokens.rs`): create/list/profiles/patch/revoke with STRICT admin gating (delegated bearer refused before owner lookup), owner mismatch 404, raw secret returned once with a redacting `Debug`. 10 route tests pass. Three store reads/writes are implemented with raw parameterized SQL in the route because the store API lacks them — a follow-up would move them into `odysseus-store`. |
+| Phase 21 | API-token admin routes (`odysseus-web/src/routes/api_tokens.rs`): create/list/profiles/patch/revoke with STRICT admin gating (delegated bearer refused before owner lookup), owner mismatch 404, raw secret returned once with a redacting `Debug`. 10 route tests pass. **Architecture follow-up done**: the admin-wide list, owner lookup and partial update moved into `ApiTokenStore` (`list_all`, `owner`, `update_for_owner`); the route no longer owns raw SQL or the wall clock, and the store owns cache invalidation. The store also now decodes a nullable `is_active` as inactive instead of 500-ing the whole admin list (regression test added). **Two deliberate divergences from Python**: syntactically malformed JSON gets axum's 422 instead of Python's 200-with-empty-patch (valid non-object JSON is still a no-op), and cross-owner PATCH/DELETE return 404 rather than 403 to avoid a row-existence oracle (`AGENTS.md` §7). Both are recorded in the route doc. |
 
 | Phase 4 | Markdown renderer and HTML sanitizer ported by a parallel worker (`odysseus-ui/src/markdown/*`): full JS pass ordering, deep-link repair, `ammonia` allowlist sanitizer, thinking markup, XSS/deep-link literal tests. 96 UI unit tests pass; deny/audit clean. Added `pulldown-cmark`, `ammonia` and `regex` as direct UI dependencies (versions centralised in `[workspace.dependencies]`; only `regex` was previously in the lock graph). **Hydrate-only DOM work** (KaTeX/Mermaid injection, thinking expansion, endpoint button) is enumerated in `disabled.rs` with reasons, not faked. |
 
@@ -577,3 +577,4 @@ against a populated install before release.
 | Phase 5 | Tool-call text parsing landed (`crates/tools/src/parsing.rs`, commit `415e6e5`): all 8 ordered patterns, shared fence decision, forward-only scanners, 9 literal Python-derived tests. T0603–T0606 + T0620 ticked. F067/F068/F069 are **PARTIAL**, not IMPLEMENTED — the agent-loop caller (T0513/T0522) does not exist yet, so `parse_tool_blocks`/`strip_tool_blocks` currently have no production caller. Checklist/status registers and `rust/MAP.md`/`rust/HANDOFF.md` reconciled in this commit. |
 | Phase 8 | `personal_docs.split_chunks` (char-based chunker, `CHUNK_SIZE=1000`/`CHUNK_OVERLAP=200`) ported manually into `odysseus-services/src/personal_docs.rs` alongside the existing sentence-aware `split_into_chunks`. 4 literal tests from `test_split_chunks_no_duplicate_tail.py` pin the duplicate-tail fix, overlap preservation, containment and short-text cases; Unicode code-point slicing and invalid-config guards are covered. Mutation-verified: removing the `j >= n` break fails the regression test. |
 | Phase 14 | Pure skills helpers ported manually into `odysseus-services/src/skills.rs`: `tokenize` (including the empty-token-after-strip quirk), `jaccard`, `to_float` (fail-closed coercion) and the `Verdict`/`confidence_for_verdict` table (pass 0.95 / needs_work 0.6 / fail 0.4; inconclusive/unknown leave the score alone). 4 literal tests from Python source. **T1501/T1505 stay open**: the relevance-fallback caller needs a skill model with no caller until T1500, and the confidence nudge has no route until T1504. |
+| Docs | Reconciled the authoritative registers after this round: the scheduled-task port is the 28th rust-anything gated unit (82 cases, 2798 total) and is listed in `rust/MAP.md`; T0530–T0533 are ticked now that the markdown pipeline exists; F134–F137 move to PARTIAL (ported, no production caller); F026/F027 note the new admin routes; `SOURCE_MAPPING.md`'s ReDoS rationale now names the actual forward-only scanners; the denominator is 488 real checkboxes, not 489. The malformed-JSON and 404-vs-403 API-token divergences are recorded in `INCOMPLETE.md` and the route doc. |

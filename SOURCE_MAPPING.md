@@ -116,7 +116,7 @@ injected.
 | `src/context_budget.py`, `src/context_compactor.py` | `odysseus-agent/src/{budget,compaction}.rs` | Application | Speculative per-route compaction. |
 | `src/tool_index.py` (629 L) | `odysseus-agent/src/selection.rs` + `odysseus-store/src/vectors.rs` | Application + Persistence | 1.5 s timeout → `tokio::time::timeout`; on timeout leave `None` so the keyword fallback runs. |
 | `src/foreground_model_routing.py` | `odysseus-llm/src/routing.rs` | Infrastructure | |
-| `src/tool_parsing.py` (1,525 L) | `odysseus-tools/src/parsing.rs` | Domain core | 8 ordered patterns. `regex` crate has no backtracking, so ReDoS is structurally impossible. |
+| `src/tool_parsing.py` (1,525 L) | `odysseus-tools/src/parsing.rs` | Domain core | 8 ordered patterns; ReDoS structurally impossible via hand-rolled forward-only delimiter scanners (no backtracking regex engine in `odysseus-tools` — see `crates/tools/src/parsing.rs`). |
 | `src/tool_schemas.py` (1,601 L) | `odysseus-tools/src/schemas.rs` | Domain core | 71 schemas as static data. |
 | `src/tool_execution.py` (1,417 L) | `odysseus-tools/src/{envelope,dispatch,paths,format}.rs` | Application | `execute_tool_block` requires a typed `SecurityContext` — enforce at the type level. |
 | `src/tool_capabilities.py` (708 L) | `odysseus-tools/src/{capabilities,integrity,run_context}.rs` | Domain + Application | |

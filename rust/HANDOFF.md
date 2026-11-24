@@ -28,7 +28,7 @@ paths; the Rust agent loop T0513 / SSE surface T0522 do not exist).
   models, exception payloads, topic analysis, attachment refs, reminder
   personas, index-walk pruning and the goal prompt. Every port has recorded
   cases, `diff` N/N and `gate` pass.
-- **2716 recorded Python cases across 27 gated ports.** All helpers are
+- **2798 recorded Python cases across 28 gated ports.** All helpers are
   unwired until T0522 (SSE route) and the agent loop; no Python dependency in
   any workspace manifest.
 - Bridge crates live in `/tmp/opencode/probe_*`; they are not committed and
@@ -89,7 +89,7 @@ Wave A is complete: five provider wire parsers (T0502–T0506), the degenerate
 guard (T0508), Harmony router (T0507), fallback chain + notice + eligibility
 (T0510–T0512). Subsequent parallel waves landed identity/time, TLS decisions,
 approval scopes, SSRF policy, presets, compaction helpers, tool policy/security
-and request models — 2716 recorded cases total. The guard is wired into the OpenAI-compatible and Responses parsers;
+and request models — 2798 recorded cases total. The guard is wired into the OpenAI-compatible and Responses parsers;
 the router into the OpenAI-compatible and native Ollama parsers; Anthropic
 uses neither, matching upstream. Next: T0522 (SSE route), where the fallback chain
 and `<think>` helper get wired in. Do not expose streaming before then.

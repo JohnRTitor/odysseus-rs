@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 147 / 489 complete · 4 blocked · Phase 4 in progress
+**Status:** 151 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -247,10 +247,10 @@ vertical slice.
 - [ ] T0527 Live thinking throttle (100 ms coalescing)
 - [ ] T0528 Per-session stream state (6 maps) + **generation counter** so a superseded preflight send bails before the POST
 - [ ] T0529 Chat composer + auto-escalation regex
-- [ ] T0530 Markdown renderer (`pulldown-cmark` + hand-written passes 1–3)
-- [ ] T0531 `sanitizeAllowedHtml` → `ammonia`. **Security boundary**
-- [ ] T0532 Deep-link anchor repair (3 regexes) — **the deep-link contract**
-- [ ] T0533 Thinking-block rendering
+- [x] T0530 Markdown renderer (`pulldown-cmark` + hand-written passes 1–3)
+- [x] T0531 `sanitizeAllowedHtml` → `ammonia`. **Security boundary**
+- [x] T0532 Deep-link anchor repair (3 regexes) — **the deep-link contract**
+- [x] T0533 Thinking-block rendering
 - [ ] T0534 **TEST: every Group B streaming test passes**
 - [ ] T0535 **TEST: every Group C fallback test passes**
 - [ ] T0536 **TEST: streaming fuzz — no quadratic behaviour, no orphaned nodes**

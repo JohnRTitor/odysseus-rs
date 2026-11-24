@@ -60,6 +60,7 @@ unchanged; the ADRs below only record how rust-anything is used here.
 | `src/context_compactor.py` (pure helpers) | pass | 128/128 | `crates/agent/src/compaction.rs` | No — LLM-calling parts left for agent loop |
 | `src/tool_policy.py` + `src/tool_security.py` | pass | 149/149 + 148/148 | `crates/tools/src/policy.rs` | No — tool execution not wired |
 | `src/request_models.py` | pass | 179/179 | `crates/web/src/request_models.rs` | No — route extractors not wired |
+| `src/task_scheduler.py` | pass | 82/82 | `crates/services/src/tasks.rs` + `crates/store/src/tasks.rs` | No — background loop/routes not wired |
 | `src/tool_parsing.py` | **n/a — manual port** (the orchestrator dropped rust-anything for this unit on 2026-11-23) | n/a — 9 Rust unit tests; 45/45 crate tests pass; clippy `-D warnings` clean | `crates/tools/src/parsing.rs` | **No** — Python calls it from `agent_loop.py:2983` and strips at `:5007/:5425/:6328`; the Rust agent-loop round extraction (T0513) and SSE/chat surface (T0522) do not exist. F067/F068/F069 stay PARTIAL in `INCOMPLETE.md` §2.3a. |
 
 The bridge crates used to record and gate these are **outside the repository**
@@ -90,7 +91,7 @@ crate or recorded cases by design — it is gated by Rust tests only.
    hand-roll; do not silently substitute `regex`, whose lookaround support and
    Unicode classes differ from CPython's.
 3. **Parallel-port workflow.** Leaf units with disjoint file ownership are ported by parallel workers (each owns its implementation file + crate `lib.rs`, never shared docs/manifests/git); the orchestrator integrates and commits serially, then runs one full validation. ADR-006 applies to mutating functions.
-4. **Scope.** The source has 149 rust-anything units and 489 checklist tasks;
+4. **Scope.** The source has 149 rust-anything units and 488 checklist tasks;
    one session ports a small number of components. Continue in `TASKS.md` order.
 
 ## Out of scope
