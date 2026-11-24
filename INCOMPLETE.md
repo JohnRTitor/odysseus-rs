@@ -7,7 +7,7 @@
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
 **Last updated:** 2026-11-24 — implementation in progress (Phase 4).
-**Implementation progress:** 152 / 488 checklist tasks complete, 4 blocked
+**Implementation progress:** 153 / 488 checklist tasks complete, 4 blocked
 (`TASKS.md`); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
 
 ---
@@ -33,7 +33,7 @@
 | Metric | Count |
 |---|---|
 | Total features inventoried | 300 (per-feature status: `FEATURE_INVENTORY.md`) |
-| Checklist tasks complete | 152 / 488 (`TASKS.md`) |
+| Checklist tasks complete | 153 / 488 (`TASKS.md`) |
 | Blocked tasks | 4 |
 | Spikes resolved | 11 / 11 (`SPIKE_RESULTS.md`) |
 | rust-anything gated ports | 28 units / 2798 recorded Python cases |
@@ -576,6 +576,7 @@ against a populated install before release.
 
 | Phase 5 | Tool-call text parsing landed (`crates/tools/src/parsing.rs`, commit `415e6e5`): all 8 ordered patterns, shared fence decision, forward-only scanners, 9 literal Python-derived tests. T0603–T0606 + T0620 ticked. F067/F068/F069 are **PARTIAL**, not IMPLEMENTED — the agent-loop caller (T0513/T0522) does not exist yet, so `parse_tool_blocks`/`strip_tool_blocks` currently have no production caller. Checklist/status registers and `rust/MAP.md`/`rust/HANDOFF.md` reconciled in this commit. |
 | Phase 8 | `personal_docs.split_chunks` (char-based chunker, `CHUNK_SIZE=1000`/`CHUNK_OVERLAP=200`) ported manually into `odysseus-services/src/personal_docs.rs` alongside the existing sentence-aware `split_into_chunks`. 4 literal tests from `test_split_chunks_no_duplicate_tail.py` pin the duplicate-tail fix, overlap preservation, containment and short-text cases; Unicode code-point slicing and invalid-config guards are covered. Mutation-verified: removing the `j >= n` break fails the regression test. |
-| Phase 14 | Pure skills helpers ported manually into `odysseus-services/src/skills.rs`: `tokenize` (including the empty-token-after-strip quirk), `jaccard`, `to_float` (fail-closed coercion) and the `Verdict`/`confidence_for_verdict` table (pass 0.95 / needs_work 0.6 / fail 0.4; inconclusive/unknown leave the score alone). 4 literal tests from Python source. **T1501/T1505 stay open**: the relevance-fallback caller needs a skill model with no caller until T1500, and the confidence nudge has no route until T1504. |
+| Phase 14 | Pure skills helpers ported manually into `odysseus-services/src/skills.rs`: `tokenize` (including the empty-token-after-strip quirk), `jaccard`, `to_float` (fail-closed coercion) and the `Verdict`/`confidence_for_verdict` table (pass 0.95 / needs_work 0.6 / fail 0.4; inconclusive/unknown leave the score alone). 4 literal tests from Python source. **T1501 is now complete** (full relevance fallback with the teacher-draft confidence gate). **T1505 stays open**: the confidence nudge has no route until T1504. |
 | Docs | Reconciled the authoritative registers after this round: the scheduled-task port is the 28th rust-anything gated unit (82 cases, 2798 total) and is listed in `rust/MAP.md`; T0530–T0533 are ticked now that the markdown pipeline exists; F134–F137 move to PARTIAL (ported, no production caller); F026/F027 note the new admin routes; `SOURCE_MAPPING.md`'s ReDoS rationale now names the actual forward-only scanners; the denominator is 488 real checkboxes, not 489. The malformed-JSON and 404-vs-403 API-token divergences are recorded in `INCOMPLETE.md` and the route doc. |
 | Phase 11 | `services/search/ranking.py` ported manually into `odysseus-services/src/search/ranking.rs` (T1104): weighted title/snippet/domain/recency scoring, news-quality adjustment, whole-word matching hand-rolled over Unicode scalars (no `regex` dependency in `odysseus-services`), and an injected `now`. 10 literal tests ported from `test_search_ranking*.py`; mutation check confirmed all five word-boundary regressions fail when the boundary guard is removed. `rank_search_results` is the only wall-clock read; callers needing determinism use `rank_search_results_at`. No production caller yet (T1100 search providers / T1109 routes not built). |
+| Phase 14 | Full skills relevance fallback ported (`odysseus-services/src/skills.rs::search_relevant_skills`, T1501): published + draft search, whole-token tag boost, description floor, usage boost, threshold/cap, and the security gate requiring explicit parseable confidence for `teacher-escalation` drafts while legacy drafts keep the lenient unset rule. 4 literal Python-derived tests, including the fail-closed gate. No production caller until the skills store/routes (T1500/T1502) land. |

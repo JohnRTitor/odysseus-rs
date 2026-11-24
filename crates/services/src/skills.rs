@@ -67,6 +67,137 @@ pub fn to_float(raw: Option<&str>, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
+/// A skill as stored in `SKILL.md` frontmatter, reduced to the fields the
+/// relevance search reads. Status and source are kept as strings because the
+/// Python accepts arbitrary frontmatter values; an unrecognised status is
+/// excluded rather than guessed at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skill {
+    /// Skill name.
+    pub name: String,
+    /// One-line description.
+    pub description: String,
+    /// Free-text "when to use" guidance.
+    pub when_to_use: String,
+    /// Whole-word tags.
+    pub tags: Vec<String>,
+    /// Ordered procedure steps.
+    pub procedure: Vec<String>,
+    /// Frontmatter status; only `published` and `draft` are searchable.
+    pub status: String,
+    /// Frontmatter source; `teacher-escalation` gets a stricter gate.
+    pub source: Option<String>,
+    /// Raw confidence text from frontmatter.
+    pub confidence: Option<String>,
+    /// Number of recorded uses.
+    pub uses: u64,
+}
+
+/// Whether a skill is allowed into the model's prompt when `min_confidence`
+/// is non-zero.
+///
+/// Published skills are already vetted. A `teacher-escalation` draft is written
+/// from untrusted trace data, so it must carry an *explicit, parseable*
+/// confidence that clears the bar — a missing or garbage value fails closed.
+/// A hand-authored legacy draft keeps the lenient "unset → keep" behaviour so
+/// it does not silently vanish.
+fn passes_confidence_gate(skill: &Skill, min_confidence: f64) -> bool {
+    if skill.status == "published" {
+        return true;
+    }
+    if skill.source.as_deref() == Some("teacher-escalation") {
+        return skill
+            .confidence
+            .as_deref()
+            .is_some_and(|raw| to_float(Some(raw), 0.0) >= min_confidence);
+    }
+    skill
+        .confidence
+        .as_deref()
+        .is_none_or(|raw| to_float(Some(raw), 1.0) >= min_confidence)
+}
+
+/// The relevance score of one skill against a query.
+///
+/// The tag and description boosts are the hand-tuned parts: a tag is boosted
+/// only when *all* its tokenised words appear in the query as whole tokens, so
+/// a tag `ai` cannot fire for a query about `email`.
+#[must_use]
+pub fn relevance_score(query: &str, skill: &Skill) -> f64 {
+    let query_tokens = tokenize(query);
+    let text = [
+        skill.name.as_str(),
+        skill.description.as_str(),
+        skill.when_to_use.as_str(),
+        &skill.tags.join(" "),
+        &skill.procedure.join(" "),
+    ]
+    .join(" ");
+    let mut score = jaccard(&query_tokens, &tokenize(&text));
+    for tag in &skill.tags {
+        let tag_tokens = tokenize(tag);
+        if !tag_tokens.is_empty() && tag_tokens.is_subset(&query_tokens) {
+            score = score.max(0.3) * 1.3;
+        }
+    }
+    if skill
+        .description
+        .to_lowercase()
+        .contains(&query.to_lowercase())
+        && !skill.description.is_empty()
+    {
+        score = score.max(0.6);
+    }
+    score *= 1.0 + to_float(skill.confidence.as_deref(), 0.5) * 0.1;
+    if skill.uses > 0 {
+        score *= 1.05;
+    }
+    score
+}
+
+/// Relevance fallback over skills, ported from `SkillsManager.search`.
+///
+/// Both published and draft skills are considered: the teacher loop writes
+/// drafts the student must still find. Results are ordered by descending score
+/// with input order preserved on ties, and capped at `max_items`.
+///
+/// `min_confidence` gates *injection into the prompt*, not search visibility;
+/// when it is zero no skill is filtered. See [`passes_confidence_gate`].
+#[must_use]
+pub fn search_relevant_skills<'a>(
+    query: &str,
+    skills: &'a [Skill],
+    threshold: f64,
+    max_items: usize,
+    min_confidence: f64,
+) -> Vec<&'a Skill> {
+    if skills.is_empty() || query.trim().is_empty() {
+        return Vec::new();
+    }
+    let candidates = skills.iter().filter(|skill| {
+        (skill.status == "published" || skill.status == "draft")
+            && (min_confidence <= 0.0 || passes_confidence_gate(skill, min_confidence))
+    });
+    let mut scored: Vec<(f64, &'a Skill)> = candidates
+        .filter_map(|skill| {
+            let score = relevance_score(query, skill);
+            (score >= threshold).then_some((score, skill))
+        })
+        .collect();
+    // Stable sort keeps Python's input order for equal scores.
+    scored.sort_by(|left, right| {
+        right
+            .0
+            .partial_cmp(&left.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    scored
+        .into_iter()
+        .take(max_items)
+        .map(|(_, skill)| skill)
+        .collect()
+}
+
 /// Result of a skill test or audit, as judged by the LLM.
 ///
 /// Mirrors the verdict spellings accepted by `routes/skills_routes.py`.
@@ -104,9 +235,26 @@ pub const fn confidence_for_verdict(verdict: Verdict) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use {
-        super::{Verdict, confidence_for_verdict, jaccard, to_float, tokenize},
+        super::{
+            Skill, Verdict, confidence_for_verdict, jaccard, relevance_score,
+            search_relevant_skills, to_float, tokenize,
+        },
         std::collections::HashSet,
     };
+
+    fn skill(name: &str, description: &str, tags: &[&str]) -> Skill {
+        Skill {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            when_to_use: String::new(),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            procedure: Vec::new(),
+            status: "published".to_owned(),
+            source: None,
+            confidence: None,
+            uses: 0,
+        }
+    }
 
     #[test]
     fn tokenisation_matches_the_python_oracle() {
@@ -161,6 +309,84 @@ mod tests {
         assert_eq!(to_float(Some(""), 0.0), 0.0);
         assert_eq!(to_float(None, 0.0), 0.0);
         assert_eq!(to_float(None, 1.0), 1.0);
+    }
+
+    /// Oracle: the scoring branch of `SkillsManager.search` for representative
+    /// skills. The tag `ai` must not boost an `email` query, while a description
+    /// containing the whole query gets the 0.6 floor and the 1.05 usage boost.
+    #[expect(
+        clippy::float_cmp,
+        reason = "expectations are exact literals computed from the Python scoring branch"
+    )]
+    #[test]
+    fn relevance_scores_match_the_python_oracle() {
+        let mut matching = skill("email drafts", "draft emails quickly", &["email"]);
+        matching.when_to_use = "compose email".to_owned();
+        matching.uses = 3;
+        assert!((relevance_score("email draft", &matching) - 0.47775).abs() < 1e-9);
+
+        let unrelated = skill("star count", "count stars at night", &[]);
+        assert_eq!(relevance_score("email draft", &unrelated), 0.0);
+
+        let ai = skill("ai helper", "general assistant", &["ai"]);
+        assert_eq!(relevance_score("email", &ai), 0.0);
+
+        let in_description = skill("x", "Email management for teams", &[]);
+        assert!((relevance_score("email", &in_description) - 0.63).abs() < 1e-9);
+    }
+
+    #[test]
+    fn relevance_search_orders_filters_and_caps() {
+        let mut matching = skill("email drafts", "draft emails quickly", &["email"]);
+        matching.uses = 3;
+        let unrelated = skill("star count", "count stars at night", &[]);
+        let skills = [unrelated, matching.clone()];
+
+        let selected = search_relevant_skills("email draft", &skills, 0.3, 5, 0.0);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].name, "email drafts");
+        assert!(search_relevant_skills("email draft", &skills, 9.0, 5, 0.0).is_empty());
+        assert!(search_relevant_skills("   ", &skills, 0.0, 5, 0.0).is_empty());
+        assert!(search_relevant_skills("email", &[], 0.0, 5, 0.0).is_empty());
+        assert_eq!(
+            search_relevant_skills("email draft", &skills, 0.0, 1, 0.0).len(),
+            1
+        );
+    }
+
+    /// A teacher-escalation draft is auto-written from untrusted trace data:
+    /// it must carry an explicit, parseable confidence, while a hand-authored
+    /// legacy draft with no confidence still passes.
+    #[test]
+    fn confidence_gate_fails_closed_only_for_teacher_drafts() {
+        let mut teacher = skill("teacher", "guidance", &[]);
+        teacher.status = "draft".to_owned();
+        teacher.source = Some("teacher-escalation".to_owned());
+        let mut legacy = skill("legacy", "guidance", &[]);
+        legacy.status = "draft".to_owned();
+        let skills = [teacher.clone(), legacy.clone()];
+
+        let none = search_relevant_skills("guidance", &skills, 0.0, 5, 0.7);
+        assert_eq!(none.len(), 1);
+        assert_eq!(
+            none[0].name, "legacy",
+            "a teacher draft with no confidence is excluded"
+        );
+
+        teacher.confidence = Some("garbage".to_owned());
+        legacy.confidence = Some("garbage".to_owned());
+        let pair = [teacher.clone(), legacy];
+        let garbage = search_relevant_skills("guidance", &pair, 0.0, 5, 0.7);
+        assert_eq!(garbage.len(), 1);
+        assert_eq!(
+            garbage[0].name, "legacy",
+            "unparseable confidence passes only for legacy"
+        );
+
+        teacher.confidence = Some("0.9".to_owned());
+        let only_teacher = [teacher];
+        let accepted = search_relevant_skills("guidance", &only_teacher, 0.0, 5, 0.7);
+        assert_eq!(accepted.len(), 1, "an explicit high score earns injection");
     }
 
     #[test]
