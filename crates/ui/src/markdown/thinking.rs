@@ -48,6 +48,21 @@ static REASONING_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
     .expect("reasoning prefix is a compile-time constant")
 });
 
+/// The *narrow* fallback prefix from the last branch of `normalizePlainThinking`
+/// (`markdown.js:360`). It deliberately differs from [`REASONING_PREFIX`]:
+/// `i need to ` replaces `i need `, and `they are `, `the question ` and `i can `
+/// are absent. Using the broad regex here would hide a legitimate answer such as
+/// "I need help with this" inside a collapsed thinking section with no visible
+/// reply. The broad regex still guards entry to the helper (`:220`).
+static REASONING_PREFIX_FALLBACK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^\s*(?:thinking(?:\s+process)?\s*:|the user |user wants|we need |",
+        r"let me (?:think|look|see|check|read|review|analyze|parse|figure|draft|write)|",
+        r"i need to |i should |i will |i'll |i am going )"
+    ))
+    .expect("reasoning fallback prefix is a compile-time constant")
+});
+
 macro_rules! thinking_regex {
     ($name:ident, $pattern:expr, $reason:expr) => {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect($reason));
@@ -260,7 +275,7 @@ fn normalize_plain_thinking(text: &str) -> String {
         }
     }
 
-    if REASONING_PREFIX.is_match(trimmed) {
+    if REASONING_PREFIX_FALLBACK.is_match(trimmed) {
         let think_block = without_prefix.trim();
         if !think_block.is_empty() {
             return format!("<think>{think_block}</think>");
@@ -492,6 +507,27 @@ mod tests {
         assert!(html.contains("<p>Final answer.</p>"), "{html}");
         assert!(!html.contains("<|channel>"), "{html}");
         assert!(!html.contains("&lt;|channel&gt;"), "{html}");
+    }
+
+    /// Oracle: `markdown.js:360` uses a NARROWER fallback prefix than
+    /// `startsWithReasoningPrefix` (`:289`). The extra phrases in the broad
+    /// regex (`i need `, `they are `, `the question `, `i can `) must not make a
+    /// whole legitimate reply collapse into a hidden thinking section.
+    #[test]
+    fn plain_replies_that_only_match_the_broad_prefix_stay_visible() {
+        for reply in [
+            "I need help with this",
+            "They are going to arrive soon",
+            "The question is whether this works",
+            "I can do that for you",
+        ] {
+            let html = process_with_thinking(reply);
+            assert!(!html.contains("thinking-section"), "{reply} -> {html}");
+            assert!(html.contains(reply), "{reply} -> {html}");
+        }
+        // The narrow fallback still hides a genuine reasoning preamble.
+        let html = process_with_thinking("I need to work through the steps first");
+        assert!(html.contains("thinking-section"), "{html}");
     }
 
     #[test]
