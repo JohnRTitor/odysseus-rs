@@ -74,6 +74,8 @@ const MAX_K: usize = 1024;
 
 const MEMORIES_TABLE: &str = "vec_memories";
 const PERSONAL_DOCS_TABLE: &str = "vec_personal_docs";
+const TOOL_INDEX_TABLE: &str = "vec_tool_index";
+const EMBEDDINGS_TABLE: &str = "vec_embeddings";
 /// Metadata the Python `MemoryVectorStore.add` writes for every memory.
 const MEMORY_SOURCE_METADATA: &str = r#"{"source":"memory"}"#;
 
@@ -132,7 +134,11 @@ impl From<VectorError> for crate::StoreError {
     }
 }
 
-/// The two owner-scoped vector indexes.
+/// The four owner-scoped vector indexes, matching the four ChromaDB
+/// collections replaced by `sqlite-vec` (`vec_policy::VecCollection::ALL`):
+/// memories, personal documents, tool descriptions and the per-lane embedding
+/// families. The old two-variant enum left the latter two with no table at
+/// all, so a full reindex could never cover them (T4379).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Collection {
@@ -140,16 +146,22 @@ pub enum Collection {
     Memories,
     /// Semantic index over personal-document chunks (`rag_vector.py`).
     PersonalDocs,
+    /// Tool-description index built by `tool_index.py:175`.
+    ToolIndex,
+    /// Per-lane embedding families built by `embedding_lanes.py`.
+    Embeddings,
 }
 
 impl Collection {
-    /// The `vec0` table backing this index. Always one of two static names, so
-    /// interpolating it into DDL cannot carry user input.
+    /// The `vec0` table backing this index. Always one of four static names,
+    /// so interpolating it into DDL cannot carry user input.
     #[must_use]
     pub const fn table_name(self) -> &'static str {
         match self {
             Self::Memories => MEMORIES_TABLE,
             Self::PersonalDocs => PERSONAL_DOCS_TABLE,
+            Self::ToolIndex => TOOL_INDEX_TABLE,
+            Self::Embeddings => EMBEDDINGS_TABLE,
         }
     }
 }
@@ -512,6 +524,8 @@ impl VectorStore {
         let conn = self.store.connect()?;
         conn.execute_batch(&self.ddl(MEMORIES_TABLE))?;
         conn.execute_batch(&self.ddl(PERSONAL_DOCS_TABLE))?;
+        conn.execute_batch(&self.ddl(TOOL_INDEX_TABLE))?;
+        conn.execute_batch(&self.ddl(EMBEDDINGS_TABLE))?;
         Ok(conn)
     }
 
@@ -1245,5 +1259,27 @@ mod tests {
         // A result row is four owned strings plus two options; the ceiling is
         // deliberately generous enough for a 64-bit allocator.
         assert!(size_of::<super::VectorRecord>() <= 128);
+    }
+}
+
+#[cfg(test)]
+mod four_collection_tests {
+    use super::*;
+
+    #[test]
+    fn all_four_chroma_collections_have_a_real_vec0_table() {
+        // The old enum had only memories and personal docs. A full reindex
+        // claims to cover four collections, so the other two need tables too.
+        let tables = [
+            Collection::Memories.table_name(),
+            Collection::PersonalDocs.table_name(),
+            Collection::ToolIndex.table_name(),
+            Collection::Embeddings.table_name(),
+        ];
+        assert_eq!(tables.len(), 4);
+        let mut unique = std::collections::BTreeSet::new();
+        for table in tables {
+            assert!(unique.insert(table), "duplicate table name {table}");
+        }
     }
 }
