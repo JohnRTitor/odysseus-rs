@@ -139,3 +139,7 @@ pub mod tail_ops;
 pub mod history_ops;
 
 pub mod email_more;
+
+pub mod core_wiring;
+
+pub mod final_ops;

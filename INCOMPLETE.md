@@ -6,12 +6,14 @@
 **A feature must not be removed from this file until it satisfies all 11 criteria in
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
-**Last updated:** 2026-11-27 — file-by-file feature-completeness re-audit
-(`INCOMPLETE.md` §9).
-**Implementation progress:** 472 / 488 checklist tasks complete (`TASKS.md`), but
-the re-audit verified that most ticks are *pure decision-layer ports with no production
-caller*; 11 / 11 spikes resolved (`SPIKE_RESULTS.md`). **The rewrite is not
-feature-complete** — see §9 and `INCOMPLETE.md` §9.
+**Last updated:** 2026-11-27 — final register reconciliation (T2401, T2407, T4312;
+the file-by-file feature-completeness re-audit remains recorded in §9).
+**Authoritative status:** `TASKS.md:26` — **650 / 673 tasks complete · 1 blocked ·
+22 unchecked** (a fresh grep found 673 checkbox lines = 672 `[x]`/`[ ]` plus the
+single blocked `[!]` T0120). Most ticks are *pure decision-layer ports with no
+production caller*, so wired-but-unexposed features stay **PARTIAL** here until
+their production callers exist (N1/N2); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
+**The rewrite is not feature-complete** — see §9.
 
 ---
 
@@ -36,7 +38,7 @@ feature-complete** — see §9 and `INCOMPLETE.md` §9.
 | Metric | Count |
 |---|---|
 | Total features inventoried | 327 (300 original + 27 audit-discovered, `FEATURE_INVENTORY.md` §S) |
-| Checklist tasks complete | 472 / 488 (`TASKS.md`) — decision-layer ticks, not shipped features |
+| Checklist tasks complete | 650 / 673 (`TASKS.md:26`) — decision-layer ticks, not shipped features; 1 blocked, 22 unchecked |
 | Behaviours never mapped before the re-audit | 100 (`INCOMPLETE.md` §9.1) |
 | Blocked tasks | 1 (T0120, environment: no Python interpreter/load generator) |
 | Spikes resolved | 11 / 11 (`SPIKE_RESULTS.md`) |
@@ -263,9 +265,10 @@ neither the cause nor the tool:
 Every removal states: what existed, why it is removed, and what replaces it (if
 anything).
 
-**Re-review (T4460, 2026-11-27):** the table below has **13** rows, not the
-"12" formerly claimed, plus **3** conditional rows in §3.1 — **16** removal
-decisions in total. All 16 reasons were re-checked against the
+**Re-review (T4460, 2026-11-27), accepted under T2401:** the table below has **13**
+rows, not the "12" formerly claimed, plus **3** conditional rows in §3.1 — **16**
+removal decisions in total, each carrying a reason in the "Reason removed" /
+"Evidence" / "Becomes" column. All 16 reasons were re-checked against the
 Python source: `services/faces/__init__.py` is a one-line docstring;
 `gallery_people` appears only in the dead sweep at `core/database.py:1447`;
 `_event_pings_loop` (`task_scheduler.py:624`) is never scheduled in `start()`
@@ -597,20 +600,24 @@ against a populated install before release.
 | Phase 5 | Tool-call text parsing landed (`crates/tools/src/parsing.rs`, commit `415e6e5`): all 8 ordered patterns, shared fence decision, forward-only scanners, 9 literal Python-derived tests. T0603–T0606 + T0620 ticked. F067/F068/F069 are **PARTIAL**, not IMPLEMENTED — the agent-loop caller (T0513/T0522) does not exist yet, so `parse_tool_blocks`/`strip_tool_blocks` currently have no production caller. Checklist/status registers and `rust/MAP.md`/`rust/HANDOFF.md` reconciled in this commit. |
 | Phase 8 | `personal_docs.split_chunks` (char-based chunker, `CHUNK_SIZE=1000`/`CHUNK_OVERLAP=200`) ported manually into `odysseus-services/src/personal_docs.rs` alongside the existing sentence-aware `split_into_chunks`. 4 literal tests from `test_split_chunks_no_duplicate_tail.py` pin the duplicate-tail fix, overlap preservation, containment and short-text cases; Unicode code-point slicing and invalid-config guards are covered. Mutation-verified: removing the `j >= n` break fails the regression test. |
 | Phase 14 | Pure skills helpers ported manually into `odysseus-services/src/skills.rs`: `tokenize` (including the empty-token-after-strip quirk), `jaccard`, `to_float` (fail-closed coercion) and the `Verdict`/`confidence_for_verdict` table (pass 0.95 / needs_work 0.6 / fail 0.4; inconclusive/unknown leave the score alone). 4 literal tests from Python source. **T1501 is now complete** (full relevance fallback with the teacher-draft confidence gate). **T1505 stays open**: the confidence nudge has no route until T1504. |
-| Docs | Reconciled the authoritative registers after this round: the scheduled-task port is the 28th rust-anything gated unit (82 cases, 2798 total) and is listed in `rust/MAP.md`; T0530–T0533 are ticked now that the markdown pipeline exists; F134–F137 move to PARTIAL (ported, no production caller); F026/F027 note the new admin routes; `SOURCE_MAPPING.md`'s ReDoS rationale now names the actual forward-only scanners; the denominator is 488 real checkboxes, not 489. The malformed-JSON and 404-vs-403 API-token divergences are recorded in `INCOMPLETE.md` and the route doc. |
+| Docs | Reconciled the authoritative registers after this round: the scheduled-task port is the 28th rust-anything gated unit (82 cases, 2798 total) and is listed in `rust/MAP.md`; T0530–T0533 are ticked now that the markdown pipeline exists; F134–F137 move to PARTIAL (ported, no production caller); F026/F027 note the new admin routes; `SOURCE_MAPPING.md`'s ReDoS rationale now names the actual forward-only scanners; at that edit the denominator was 488 real checkboxes, not 489 (superseded — the authoritative denominator is now **673** checkbox lines, per T2407/T4312 and `TASKS.md:26`). The malformed-JSON and 404-vs-403 API-token divergences are recorded in `INCOMPLETE.md` and the route doc. |
 | Phase 11 | `services/search/ranking.py` ported manually into `odysseus-services/src/search/ranking.rs` (T1104): weighted title/snippet/domain/recency scoring, news-quality adjustment, whole-word matching hand-rolled over Unicode scalars (no `regex` dependency in `odysseus-services`), and an injected `now`. 10 literal tests ported from `test_search_ranking*.py`; mutation check confirmed all five word-boundary regressions fail when the boundary guard is removed. `rank_search_results` is the only wall-clock read; callers needing determinism use `rank_search_results_at`. No production caller yet (T1100 search providers / T1109 routes not built). |
 | Phase 14 | Full skills relevance fallback ported (`odysseus-services/src/skills.rs::search_relevant_skills`, T1501): published + draft search, whole-token tag boost, description floor, usage boost, threshold/cap, and the security gate requiring explicit parseable confidence for `teacher-escalation` drafts while legacy drafts keep the lenient unset rule. 4 literal Python-derived tests, including the fail-closed gate. No production caller until the skills store/routes (T1500/T1502) land. |
 
-| Final | 400→472 task milestone (the earlier "480" claim was stale; twelve boxes were unmarked by independent re-verification, so the final status line reads 472/488 at `TASKS.md:26` and this file's header): pure decision layers landed for uploads/vision, webhook HMAC+pinning, MCP flows/OAuth, research/RAG, calendar, cookbook, skills, search, settings, shell/bg jobs, email security/lifecycle, document streaming/PDF, gallery serving/proxies, tail utilities, agent-loop decisions and vector/golden-set policy. Critics found and fixed: a write-back guarantee void under `panic = "abort"` (replaced with `Result`-typed failures), IPv6 redaction leaks (hex-leading groups, zone ids, bracketed spans with whitespace, trailing-dot IPv4), a tidy rule deleting live notes, a one-line-early auto-document threshold, uppercase fence tags bypassing tool detection, an unset OAuth key forging states on BOTH auth-exempt callbacks, and a `.json` import bypassing the LLM. **3158 tests at the recorded 2026-11-27 gate** (T4454; 2995 was the earlier T4455 run), clippy/deny/audit clean. Pure decisions are not production wiring: features with only decision-layer ports remain PARTIAL here until their callers exist. |
+| Final | 400→472 task milestone (the earlier "480" claim was stale; twelve boxes were unmarked by independent re-verification, so the status line at that edit read 472/488 at `TASKS.md:26` and this file's header — **superseded by the closing row below**): pure decision layers landed for uploads/vision, webhook HMAC+pinning, MCP flows/OAuth, research/RAG, calendar, cookbook, skills, search, settings, shell/bg jobs, email security/lifecycle, document streaming/PDF, gallery serving/proxies, tail utilities, agent-loop decisions and vector/golden-set policy. Critics found and fixed: a write-back guarantee void under `panic = "abort"` (replaced with `Result`-typed failures), IPv6 redaction leaks (hex-leading groups, zone ids, bracketed spans with whitespace, trailing-dot IPv4), a tidy rule deleting live notes, a one-line-early auto-document threshold, uppercase fence tags bypassing tool detection, an unset OAuth key forging states on BOTH auth-exempt callbacks, and a `.json` import bypassing the LLM. **3158 tests at the recorded 2026-11-27 gate** (T4454; 2995 was the earlier T4455 run), clippy/deny/audit clean. Pure decisions are not production wiring: features with only decision-layer ports remain PARTIAL here until their callers exist. |
 
 | 2026-11-27 | File-by-file feature-completeness re-audit (13 concurrent workers, 318 Python source files, 385 literal endpoint paths). Verified that the shipped router mounts 57 method+path combinations (50 unique paths) of 493 endpoints, that `odysseus-agent`/`odysseus-tools`/`odysseus-integrations`/most of `odysseus-services` have no production caller, that `ToolRegistry::default` registers zero tool implementations, and that `UnavailableTransport` is the production default. Added 27 audit-discovered feature rows (`F400`–`F426`) to `FEATURE_INVENTORY.md` §S, the full audit register inlined into this file's §9, corrected endpoint counts and stale targets in `API_MIGRATION.md`, `SOURCE_MAPPING.md` and `UI_MIGRATION.md`, and added unchecked remediation tasks T4300–T4484. Corrected the stale S11/L2 and 15-sidecar-table claims. | audit |
+| 2026-11-27 (final) | **Final register reconciliation (T2401, T2407, T4312).** The authoritative status is `TASKS.md:26` — **650 / 673 tasks complete · 1 blocked · 22 unchecked**. A fresh grep finds 673 checkbox lines (672 `[x]`/`[ ]` plus the single blocked `[!]` T0120); the former 480/488, 484/488 and 472/488 figures were point-in-time counts and are superseded. **T2401:** all **16** removal decisions documented in §3 (13 rows) + §3.1 (3 conditional rows) were re-checked against the Python source and accepted — no removal was made for licence inconvenience. **T4312:** every wired-but-unexposed feature stays `PARTIAL` here with the reason "pure decision layer, no production caller" until §11 criteria 3–6 and 11 hold; stale counts and file pointers were corrected in both registers (including `REWRITE_PLAN.md` §3.3's `ai_interaction.py:30`, and the §9 "185 unchecked" figure, which counted all T43xx/T44xx boxes rather than the unchecked subset). **The rewrite is not feature-complete:** pure decision layers are not production wiring, so T2400's "zero UNIMPLEMENTED/PARTIAL" is deliberately not claimed. | docs |
 
 ---
 
 ## 9. Audit-discovered register (2026-11-27)
 
 `FEATURE_INVENTORY.md` §S holds the 27 feature rows (`F400`–`F426`) and `TASKS.md`
-§Phase 24 holds the 185 unchecked remediation tasks. The full evidence register is
+§Phase 24 holds **185 remediation tasks in total**, of which **20 were unchecked when
+T4312 re-grepped (19 after that box was ticked)** — the earlier "185 unchecked"
+phrasing counted all T43xx/T44xx boxes, not the unchecked subset. The full evidence
+register is
 inlined below so this file remains the single authoritative source. All 100 behaviours
 are **UNIMPLEMENTED** — none had a planning-doc entry before this audit, so none can
 be closed by ticking an existing task. Grouped by domain: shell/navigation 12,
@@ -793,13 +800,15 @@ new work; none can be closed by ticking an existing box.
 
 ### 9.2 Stale mappings corrected
 
-Line numbers below were re-grepped from the current tree under T4472 (2026-11-27);
-they are a snapshot, not a promise that another document's next edit leaves them
-unchanged. The "Claim" column records the *earlier* text that was corrected.
+Line numbers below were re-grepped from the current tree under T4472 and again
+under T4312 (2026-11-27, after the final register edits shifted the positions
+below); they are a snapshot, not a promise that another document's next edit
+leaves them unchanged. The "Claim" column records the *earlier* text that was
+corrected.
 
 | Where (current) | Claim | Verified fact |
 |---|---|---|
-| `INCOMPLETE.md:65` (F118 row; formerly `:61`) | S11 golden set not captured; sqlite-vec "defaults to L2, same as ChromaDB" | `SPIKE_RESULTS.md:537,539` and `docs/baseline/vector_golden_set.json` show it was captured; ChromaDB declares **cosine** (`embedding_lanes.py:80`); Rust `vectors.rs:213-223,1124-1128` now pins cosine explicitly (T4463), with L2 only an opt-in |
+| `INCOMPLETE.md:67` (F118 row; formerly `:61`, then `:65` before the final register edits) | S11 golden set not captured; sqlite-vec "defaults to L2, same as ChromaDB" | `SPIKE_RESULTS.md:537,539` and `docs/baseline/vector_golden_set.json` show it was captured; ChromaDB declares **cosine** (`embedding_lanes.py:80`); Rust `vectors.rs:213-223,1124-1128` now pins cosine explicitly (T4463), with L2 only an opt-in |
 | `DATA_MIGRATION.md:12,382-384` (formerly `:12,382,388-423`) | 15 raw sidecar tables | 14 in source + `email_accounts` from `app.db`; no DDL/migration creates any of them |
 | `FEATURE_INVENTORY.md:68` (formerly `:64`) | 17 built-in themes | 16 (`theme.js:11-32`, `theme.rs:271`) |
 | `FEATURE_INVENTORY.md:113`, `UI_MIGRATION.md:610`, `TASKS.md:740` (T4344; formerly `FEATURE_INVENTORY.md:109`, `TASKS.md:478`) | 47 slash commands | 59 (`slashCommands.js:5754-6158`); `noUserBubble` unported |
@@ -808,8 +817,8 @@ unchanged. The "Claim" column records the *earlier* text that was corrected.
 | `API_MIGRATION.md:368,602`, `FEATURE_INVENTORY.md:330` (formerly `API_MIGRATION.md:368`, `FEATURE_INVENTORY.md:326`) | 16 calendar endpoints | 19 method+path combos |
 | `T1619` / F261 | IMAP IDLE polling | 30 s scheduled-send queue only; no IMAP IDLE in source |
 | `API_MIGRATION.md:398-400,621-624` (formerly `:396`) | hwfit "ported as admin-gated" | pure decision only, no route |
-| `FEATURE_INVENTORY.md:262` (formerly `:505`) | F176 HOLD | REMOVED by spike S9 (`INCOMPLETE.md:63,307`) |
-| `INCOMPLETE.md:61,305` vs `API_MIGRATION.md:365,619` (formerly `INCOMPLETE.md:285`) | remove-bg status | REMOVED, not UNIMPLEMENTED |
+| `FEATURE_INVENTORY.md:262` (formerly `:505`) | F176 HOLD | REMOVED by spike S9 (`INCOMPLETE.md:65,310`) |
+| `INCOMPLETE.md:63,308` vs `API_MIGRATION.md:365,619` (formerly `INCOMPLETE.md:61,305`, before that `:285`) | remove-bg status | REMOVED, not UNIMPLEMENTED |
 | `SOURCE_MAPPING.md` §3/§5/§6 | ~30 target paths | files that do not exist in the Rust tree (see §5 of each worker report); corrected targets are recorded in `SOURCE_MAPPING.md` §10 |
 
 ### 9.3 Gate prerequisites and deliberate-stub audit (2026-11-27)

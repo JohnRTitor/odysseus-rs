@@ -170,7 +170,7 @@ These are load-bearing behaviours, not incidental complexity:
 | `gallery_people` | Listed in owner sweep `database.py:1447`; no such table or model exists | **REMOVED** — dead reference |
 | `_event_pings_loop` | `task_scheduler.py:624`; never created in `start()` | **REMOVED** — unreachable |
 | `escalate_and_learn()` | `teacher_escalation.py:435`; retired no-op returning `None` | **REMOVED** |
-| `MAX_DEBATE_ROUNDS` | `ai_interaction.py:31`; vestigial after the `#3629` split | **REMOVED** |
+| `MAX_DEBATE_ROUNDS` | `ai_interaction.py:30` (T4460 corrected the earlier `:31`); vestigial after the `#3629` split, no readers | **REMOVED** |
 | `ping_events` / `ping_notes` | Removed from `BUILTIN_ACTIONS` but still referenced in `_note_pings_loop` | **REMOVED** |
 | `SESSIONS_FILE` for chat sessions | `session_manager.py:76` "kept for backward compat, not used"; chat sessions live in `app.db` | **REMOVED** |
 | `src/config.py` | Largely dead; superseded by `src/settings.py`. Its `validate_config()` runs at import (`config.py:208`) | **REMOVED** |
@@ -192,7 +192,7 @@ These are load-bearing behaviours, not incidental complexity:
 | D6 | **Single baseline migration** generated from live `data/app.db` `sqlite_master`, verified against a copy of a real database. | The live DB is ground truth; the SQLAlchemy models have known drift. |
 | D7 | **ML inference via `ort`**, not `candle`. | ONNX Runtime has the execution-provider ecosystem and graph fusion. |
 | D8 | `resup` **REMOVED** — docs.rs states it is "not a library", it is a CLI frontend for `realesrgan-ncnn-vulkan`. | Verified fact, not judgment. |
-| D9 | `rembg-rs`, `kokoroxide` **HOLD** pending Phase 0 spike → REMOVE if the spike fails. | Both are minimally maintained (`rembg-rs`: 14 commits; `kokoroxide`: explicitly WIP, 7 stars). |
+| D9 | `rembg-rs`, `kokoroxide` **HOLD** pending Phase 0 spike → REMOVE if the spike fails. **Resolved: F169 REMOVED by S5 (FAIL as published; capability confirmed separately); `kokoroxide` made moot by S4, which found Kokoro in `any-tts`.** | Both are minimally maintained (`rembg-rs`: 14 commits; `kokoroxide`: explicitly WIP, 7 stars). The outcomes are authoritative in `INCOMPLETE.md` §3/§3.1 and §2.1 (F338). |
 | D10 | `ort` must be pinned to **`2.0.0-rc.13`**. `"2.0"` does not resolve. | Verified against crates.io. Building on an RC is a deliberate risk. |
 | D11 | **No DB calls on the async runtime.** Pool + `spawn_blocking`, or a dedicated DB thread. | `rusqlite` is synchronous. Non-negotiable design rule. |
 | D12 | Phase 5 (tools) and Phase 6 (security) ship **atomically**. | Porting the tool layer without the security layer silently opens RCE. |
