@@ -13,6 +13,7 @@ pub mod models;
 pub mod pwa;
 pub mod sessions;
 pub mod theme;
+pub mod throttle;
 
 #[cfg(feature = "hydrate")]
 mod hydrate;

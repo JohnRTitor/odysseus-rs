@@ -14,7 +14,13 @@
 //! The distinction is the whole point. A naive "count calls per tool" breaker
 //! punishes the "add 18 birthdays" case that Python issue history records.
 
-use {odysseus_domain::thinking::strip_thinking, std::collections::BTreeMap};
+use {
+    odysseus_domain::thinking::strip_thinking,
+    std::collections::{BTreeMap, VecDeque},
+};
+
+/// How many recent call signatures the Python's `deque(maxlen=6)` retains.
+const RECENT_SIGNATURES: usize = 6;
 
 /// Identical-call count that is a runaway loop.
 pub const RUNAWAY_THRESHOLD: usize = 15;
@@ -103,7 +109,10 @@ pub fn detect_runaway_call(call_freq: &BTreeMap<String, usize>, threshold: usize
 /// it returns a reason as soon as either trigger fires.
 #[derive(Debug, Default, Clone)]
 pub struct LoopBreaker {
-    recent_signatures: Vec<String>,
+    /// Bounded like Python's `deque(maxlen=6)`. An unbounded `Vec` would make a
+    /// signature a "repeat" forever, tripping the stall detector a full four
+    /// rounds early after a long run, and growing without limit.
+    recent_signatures: VecDeque<String>,
     call_freq: BTreeMap<String, usize>,
     stuck_rounds: u32,
 }
@@ -121,7 +130,10 @@ impl LoopBreaker {
         let signature = round_sigs.join("|");
 
         let is_repeat = self.recent_signatures.contains(&signature);
-        self.recent_signatures.push(signature);
+        if self.recent_signatures.len() == RECENT_SIGNATURES {
+            self.recent_signatures.pop_front();
+        }
+        self.recent_signatures.push_back(signature);
 
         for call in calls {
             *self.call_freq.entry(call.signature()).or_default() += 1;
@@ -294,5 +306,48 @@ mod tests {
         };
         let signature = call.signature();
         assert_eq!(signature.chars().count(), "bash:".len() + SIGNATURE_CHARS);
+    }
+}
+
+#[cfg(test)]
+mod eviction_tests {
+    use super::*;
+
+    /// The critic's repro: a call seen long ago must stop counting as a repeat
+    /// once the Python's 6-entry deque would have evicted it.
+    #[test]
+    fn a_signature_expires_from_the_recent_window() {
+        let old = [ToolCall {
+            tool_type: "bash".into(),
+            content: "old".into(),
+        }];
+        let mut breaker = LoopBreaker::default();
+        assert_eq!(breaker.record_round(&old, ""), None);
+
+        for i in 0..RECENT_SIGNATURES {
+            let distinct = [ToolCall {
+                tool_type: "bash".into(),
+                content: format!("distinct-{i}"),
+            }];
+            assert_eq!(breaker.record_round(&distinct, ""), None);
+        }
+        assert_eq!(breaker.stuck_rounds(), 0);
+
+        // `old` has been evicted; reusing it must be treated as a new call.
+        assert_eq!(breaker.record_round(&old, ""), None);
+        assert_eq!(breaker.stuck_rounds(), 0);
+    }
+
+    #[test]
+    fn the_recent_window_never_grows_past_six() {
+        let mut breaker = LoopBreaker::default();
+        for i in 0..100 {
+            let call = [ToolCall {
+                tool_type: "bash".into(),
+                content: format!("call-{i}"),
+            }];
+            let _ = breaker.record_round(&call, "");
+        }
+        assert_eq!(breaker.recent_signatures.len(), RECENT_SIGNATURES);
     }
 }

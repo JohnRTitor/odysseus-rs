@@ -38,20 +38,23 @@ fn fence_line(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     let body = &line[leading..];
-    let marker_len = body
-        .bytes()
-        .take_while(|byte| *byte == b'`' || *byte == b'~')
-        .count();
+    // The marker is a run of ONE character, not of either fence character:
+    // `` ```~~~ `` is a three-backtick fence with info string `~~~`.
+    let marker_char = *body.as_bytes().first()?;
+    if marker_char != b'`' && marker_char != b'~' {
+        return None;
+    }
+    let marker_len = body.bytes().take_while(|byte| *byte == marker_char).count();
     if marker_len < 3 {
         return None;
     }
-    let marker = &body[..marker_len];
-    let marker_char = marker.as_bytes()[0];
-    if body[marker_len..].bytes().any(|b| b == marker_char) {
-        // A mixed run like `` `~` `` is not a fence in CommonMark.
+    let info = &body[marker_len..];
+    // CommonMark forbids backticks only in the info string of a BACKTICK fence;
+    // a tilde fence's info may contain them.
+    if marker_char == b'`' && info.as_bytes().contains(&b'`') {
         return None;
     }
-    Some((marker, &body[marker_len..]))
+    Some((&body[..marker_len], info))
 }
 
 /// A candidate cut point found while scanning at top level.
@@ -196,9 +199,10 @@ pub fn describe_open_fence(text: &str) -> Option<OpenFence> {
     while i < text.len() {
         let nl = text[i..].find('\n').map(|p| i + p);
         let line = &text[i..nl.unwrap_or(text.len())];
-        if let Some((close_marker, _)) = fence_line(line)
+        if let Some((close_marker, close_info)) = fence_line(line)
             && close_marker.as_bytes()[0] == marker.as_bytes()[0]
             && close_marker.len() >= marker.len()
+            && close_info.trim().is_empty()
         {
             return None;
         }
@@ -335,5 +339,41 @@ mod tests {
                 "split at {n} changed the render of {text:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod fence_regressions {
+    use super::*;
+
+    #[test]
+    fn an_info_bearing_line_is_not_a_closing_fence() {
+        // A closing fence may not carry an info string, so ```rust here is code
+        // content and the fence is still open.
+        let text = "```python\n```rust\nlet x = 1;";
+        assert!(
+            describe_open_fence(text).is_some(),
+            "an info-bearing line must not close the fence"
+        );
+    }
+
+    #[test]
+    fn tildes_after_backticks_are_info_not_part_of_the_marker() {
+        let text = "```~~~\ncode";
+        let open = describe_open_fence(text).expect("backtick fence");
+        assert_eq!(open.lang, "~~~");
+        assert_eq!(open.content_start, "```~~~\n".len());
+    }
+
+    #[test]
+    fn a_tilde_fence_may_have_a_backtick_in_its_info() {
+        let text = "~~~`code`\nbody";
+        let open = describe_open_fence(text).expect("tilde fence");
+        assert_eq!(open.lang, "`code`");
+    }
+
+    #[test]
+    fn a_backtick_fence_may_not_have_a_backtick_in_its_info() {
+        assert_eq!(describe_open_fence("```a`b\nbody"), None);
     }
 }
