@@ -38,29 +38,35 @@ pub mod speculative {
 
 use std::{collections::BTreeSet, num::NonZeroU32};
 
-use loop_more::{
-    ApprovalGate, Attachment, CHAT_RESUME_PATH, CHAT_STATUS_PATH, CHAT_STOP_PATH,
-    CHAT_STREAM_PATH, ChatRouteKind, ChatRouteOutcome, ChatRouteRequest, CommitState,
-    CredentialKind, DetachKind, DisconnectSignal, Eligibility, FALLBACK_STATUSES, FrameKind,
-    LoopInputs, LoopPhase, MAX_REPLAY_EVENTS, MAX_RUN_ID_BYTES, RUN_ID_HEADER, ReplayBuffer,
-    RouteCandidate, RouteChoice, RouteState, RunError, RunId, RunRegistry, RunStatus, SealReplay,
-    SecurityAssembly, StartOutcome, StopOutcome, StreamMode, StreamStatus, SubscriptionKind,
-    TeardownStep, ToolHandle, ToolSelection, ToolState, UntrustedContext, apply_teardown,
-    attachment, decide_chat_route, dedupe_candidates, detach_kind, error_frame,
-    fallback_allowed, frame, heartbeat, metrics_frame, needs_notice, notice_frame, observe_commit,
-    plan_loop, plan_teardown, resolve_route_state, tool_output_frame, valid_sequence,
-};
-use odysseus_agent::{
-    loop_helpers::{RequestClassification, classify_agent_request},
-    speculative::{
-        CandidateInput, ContextUsage, SpeculationSet, SummaryTrust, rewritten_history,
+use {
+    loop_more::{
+        ApprovalGate, Attachment, CHAT_RESUME_PATH, CHAT_STATUS_PATH, CHAT_STOP_PATH,
+        CHAT_STREAM_PATH, ChatRouteKind, ChatRouteOutcome, ChatRouteRequest, CommitState,
+        CredentialKind, DetachKind, DisconnectSignal, Eligibility, FALLBACK_STATUSES, FrameKind,
+        LoopInputs, LoopPhase, MAX_REPLAY_EVENTS, MAX_RUN_ID_BYTES, RUN_ID_HEADER, ReplayBuffer,
+        RouteCandidate, RouteChoice, RouteState, RunError, RunId, RunRegistry, RunStatus,
+        SealReplay, SecurityAssembly, StartOutcome, StopOutcome, StreamMode, StreamStatus,
+        SubscriptionKind, TeardownStep, ToolHandle, ToolSelection, ToolState, UntrustedContext,
+        apply_teardown, attachment, decide_chat_route, dedupe_candidates, detach_kind, error_frame,
+        fallback_allowed, frame, heartbeat, metrics_frame, needs_notice, notice_frame,
+        observe_commit, plan_loop, plan_teardown, resolve_route_state, tool_output_frame,
+        valid_sequence,
     },
+    odysseus_agent::{
+        loop_helpers::{RequestClassification, classify_agent_request},
+        speculative::{
+            CandidateInput, ContextUsage, SpeculationSet, SummaryTrust, rewritten_history,
+        },
+    },
+    odysseus_domain::events::{AgentStepEvent, DeltaEvent, StreamEvent, ToolStartEvent},
+    serde_json::{Value, json},
 };
-use odysseus_domain::events::{AgentStepEvent, DeltaEvent, StreamEvent, ToolStartEvent};
-use serde_json::{Value, json};
 
 fn id(raw: &str) -> RunId {
-    RunId::parse(raw).expect("test ids are valid")
+    let Some(parsed) = RunId::parse(raw) else {
+        unreachable!("test ids are valid")
+    };
+    parsed
 }
 
 fn security() -> SecurityAssembly {
@@ -89,7 +95,10 @@ fn plan_inputs<'a>(
             tool: "bash".to_owned(),
             content: "printf exact".to_owned(),
         },
-        rounds: NonZeroU32::new(rounds).expect("at least one round"),
+        rounds: match NonZeroU32::new(rounds) {
+            Some(count) => count,
+            None => unreachable!("at least one round"),
+        },
     }
 }
 
@@ -99,9 +108,8 @@ fn system(content: &str) -> Value {
 
 fn source_history() -> Vec<Value> {
     let mut messages = vec![system("persona"), system("policy")];
-    messages.extend(
-        (0..8).map(|index| json!({"role": "user", "content": format!("turn-{index}")})),
-    );
+    messages
+        .extend((0..8).map(|index| json!({"role": "user", "content": format!("turn-{index}")})));
     messages
 }
 
@@ -139,7 +147,7 @@ fn pending_tools() -> Vec<ToolHandle> {
 fn plan_loop_pins_security_first_and_rounds_in_order() {
     let classification = classification();
     let selection = selection();
-    let plan = plan_loop(&security(), &plan_inputs(&classification, &selection, 2));
+    let plan = plan_loop(security(), &plan_inputs(&classification, &selection, 2));
 
     assert!(plan.is_ordered(), "{:?}", plan.violations());
     assert_eq!(plan.phases.len(), 8);
@@ -174,7 +182,7 @@ fn plan_loop_pins_security_first_and_rounds_in_order() {
 fn a_later_phase_before_security_is_rejected() {
     let classification = classification();
     let selection = selection();
-    let mut plan = plan_loop(&security(), &plan_inputs(&classification, &selection, 1));
+    let mut plan = plan_loop(security(), &plan_inputs(&classification, &selection, 1));
     plan.phases.swap(0, 1);
 
     assert!(!plan.is_ordered());
@@ -191,25 +199,25 @@ fn a_later_phase_before_security_is_rejected() {
 fn missing_duplicate_and_gapped_phases_are_rejected() {
     let classification = classification();
     let selection = selection();
-    let mut plan = plan_loop(&security(), &plan_inputs(&classification, &selection, 2));
+    let mut plan = plan_loop(security(), &plan_inputs(&classification, &selection, 2));
 
     plan.phases.remove(0);
     assert!(!plan.is_ordered(), "a missing security phase must fail");
 
-    let mut plan = plan_loop(&security(), &plan_inputs(&classification, &selection, 2));
+    let mut plan = plan_loop(security(), &plan_inputs(&classification, &selection, 2));
     plan.phases.push(LoopPhase::Finalize);
     assert!(!plan.is_ordered(), "a duplicated finalize must fail");
 
-    let mut plan = plan_loop(&security(), &plan_inputs(&classification, &selection, 2));
+    let mut plan = plan_loop(security(), &plan_inputs(&classification, &selection, 2));
     plan.phases[5] = LoopPhase::Round(2);
     plan.phases[6] = LoopPhase::Round(1);
     assert!(!plan.is_ordered(), "out-of-order rounds must fail");
 
-    let mut plan = plan_loop(&security(), &plan_inputs(&classification, &selection, 1));
+    let mut plan = plan_loop(security(), &plan_inputs(&classification, &selection, 1));
     plan.phases[5] = LoopPhase::Round(0);
     assert!(!plan.is_ordered(), "rounds start at one");
 
-    let mut plan = plan_loop(&security(), &plan_inputs(&classification, &selection, 1));
+    let mut plan = plan_loop(security(), &plan_inputs(&classification, &selection, 1));
     plan.phases.pop();
     plan.phases.push(LoopPhase::Round(2));
     assert!(!plan.is_ordered(), "finalize must be last");
@@ -297,13 +305,20 @@ fn rewrite_is_built_from_the_claimed_winner_not_the_source() {
     let source = source_history();
     let mut set = SpeculationSet::new(
         &source,
-        &[compacting("primary", "PRIMARY"), compacting("backup", "BACKUP")],
+        &[
+            compacting("primary", "PRIMARY"),
+            compacting("backup", "BACKUP"),
+        ],
     );
     let resolved = resolve_route_state(&mut set, 0).expect("primary resolved");
     let applied = resolved.compaction.expect("primary rewrite");
     let rewritten = rewritten_history(&source, &applied).expect("trusted rewrite");
 
-    assert_eq!(rewritten.len(), 7, "two systems + summary + four recent turns");
+    assert_eq!(
+        rewritten.len(),
+        7,
+        "two systems + summary + four recent turns"
+    );
     assert_eq!(rewritten[0], source[0]);
     assert_eq!(rewritten[1], source[1]);
     assert!(
@@ -349,11 +364,17 @@ fn replay_is_bounded_with_stable_sequence_numbers() {
     let mut buffer = ReplayBuffer::default();
     assert!(buffer.is_empty());
     for index in 0..(MAX_REPLAY_EVENTS + 5) {
-        assert_eq!(buffer.push(format!("frame-{index}")), u64::try_from(index).expect("fits"));
+        assert_eq!(
+            buffer.push(format!("frame-{index}")),
+            u64::try_from(index).expect("fits")
+        );
     }
     assert_eq!(buffer.len(), MAX_REPLAY_EVENTS);
     assert_eq!(buffer.dropped(), 5);
-    assert_eq!(buffer.next_seq(), u64::try_from(MAX_REPLAY_EVENTS + 5).expect("fits"));
+    assert_eq!(
+        buffer.next_seq(),
+        u64::try_from(MAX_REPLAY_EVENTS + 5).expect("fits")
+    );
     assert_eq!(
         buffer.oldest_seq(),
         Some(5),
@@ -446,7 +467,10 @@ fn release_is_identity_checked() {
     let new = id("new");
     registry.start("S", old.clone());
     registry.start("S", new.clone());
-    assert!(!registry.release("S", &old), "a stale task cannot evict a new run");
+    assert!(
+        !registry.release("S", &old),
+        "a stale task cannot evict a new run"
+    );
     assert_eq!(registry.run_id("S"), Some(&new));
     assert!(registry.release("S", &new));
     assert_eq!(registry.status("S"), StreamStatus::Absent);
@@ -495,7 +519,7 @@ fn stream_route_stamps_a_run_id_but_compare_stays_attached() {
     )
     .expect("attached compare stream");
     assert_eq!(compare.kind, ChatRouteKind::Attached);
-    assert!(compare.headers.is_empty());
+    assert_eq!(compare.headers, Vec::new());
     assert_eq!(compare_registry.status("C"), StreamStatus::Absent);
 }
 
@@ -526,7 +550,7 @@ fn resume_replays_the_named_run_and_stamps_the_same_id() {
     assert_eq!(resumed.run_id_header(), Some("replay-me"));
     let replay = match resumed.kind {
         ChatRouteKind::Resumed(subscription) => subscription.replay,
-        other => panic!("resume must resume, got {other:?}"),
+        other => unreachable!("resume must resume, got {other:?}"),
     };
     assert_eq!(replay, ["data: first\n\n", "data: second\n\n"]);
 }
@@ -566,7 +590,7 @@ fn resume_stop_and_status_never_select_a_newest_run_implicitly() {
     )
     .expect("active status");
     assert_eq!(status.kind, ChatRouteKind::Status(StreamStatus::Streaming));
-    assert!(status.headers.is_empty());
+    assert_eq!(status.headers, Vec::new());
 
     let missing = decide_chat_route(
         &mut registry,
@@ -613,9 +637,7 @@ fn compare_disconnect_also_cancels_pending_tools() {
         &pending_tools(),
     );
     assert_eq!(plan.cancelled_tools(), ["bash-1", "fetch-3"]);
-    assert!(plan
-        .steps
-        .contains(&TeardownStep::SavePartial));
+    assert!(plan.steps.contains(&TeardownStep::SavePartial));
     assert!(plan.releases_identity());
 }
 
@@ -627,7 +649,7 @@ fn detached_disconnect_drops_only_the_subscriber() {
         &pending_tools(),
     );
     assert_eq!(plan.steps, [TeardownStep::DropSubscriber]);
-    assert!(plan.cancelled_tools().is_empty());
+    assert_eq!(plan.cancelled_tools(), Vec::<&str>::new());
     assert!(!plan.releases_identity());
 
     let mut registry = RunRegistry::default();
@@ -670,8 +692,8 @@ fn normal_completion_has_no_teardown_actions() {
         Attachment::Attached,
         &pending_tools(),
     );
-    assert!(plan.steps.is_empty());
-    assert!(plan.cancelled_tools().is_empty());
+    assert_eq!(plan.steps, Vec::new());
+    assert_eq!(plan.cancelled_tools(), Vec::<&str>::new());
 }
 
 #[test]
@@ -707,10 +729,7 @@ fn good_frames() -> Vec<loop_more::WireFrame> {
             command: "ls".to_owned(),
             ..Default::default()
         })),
-        tool_output_frame(&[
-            ("tool", "bash".to_owned()),
-            ("output", "ok".to_owned()),
-        ]),
+        tool_output_frame(&[("tool", "bash".to_owned()), ("output", "ok".to_owned())]),
         frame(&StreamEvent::AgentStep(AgentStepEvent {
             round: 2,
             teacher: None,
@@ -817,7 +836,7 @@ fn group_b_route_replay_and_teardown_compose() {
     .expect("reconnect");
     let replayed = match resumed.kind {
         ChatRouteKind::Resumed(subscription) => subscription.replay,
-        other => panic!("expected a resume, got {other:?}"),
+        other => unreachable!("expected a resume, got {other:?}"),
     };
     assert_eq!(
         replayed,
@@ -867,8 +886,14 @@ fn group_c_gate_every_fallback_decision_holds() {
             "status {status:?}"
         );
     }
-    assert_eq!(fallback_allowed(Some(200), Some(true)), Eligibility::Eligible);
-    assert_eq!(fallback_allowed(Some(503), Some(false)), Eligibility::Ineligible);
+    assert_eq!(
+        fallback_allowed(Some(200), Some(true)),
+        Eligibility::Eligible
+    );
+    assert_eq!(
+        fallback_allowed(Some(503), Some(false)),
+        Eligibility::Ineligible
+    );
     assert_eq!(fallback_allowed(None, Some(true)), Eligibility::Eligible);
     assert_eq!(fallback_allowed(None, Some(false)), Eligibility::Ineligible);
 
@@ -931,7 +956,10 @@ fn fallback_route_state_composes_with_the_ordered_loop() {
     let source = source_history();
     let mut set = SpeculationSet::new(
         &source,
-        &[compacting("primary", "PRIMARY"), compacting("backup", "BACKUP")],
+        &[
+            compacting("primary", "PRIMARY"),
+            compacting("backup", "BACKUP"),
+        ],
     );
     let resolved = resolve_route_state(&mut set, 1).expect("fallback state");
     assert_eq!(
@@ -942,7 +970,7 @@ fn fallback_route_state_composes_with_the_ordered_loop() {
     let classification = classification();
     let selection = selection();
     let plan = plan_loop(
-        &security(),
+        security(),
         &LoopInputs {
             route: RouteChoice::Fallback(resolved.winner),
             ..plan_inputs(&classification, &selection, 1)
@@ -960,8 +988,14 @@ fn fallback_route_state_composes_with_the_ordered_loop() {
 fn fallback_stubs_fail_the_gate() {
     // A stub returning Eligible for everything fails the ineligible rows.
     assert_eq!(fallback_allowed(None, None), Eligibility::Ineligible);
-    assert_eq!(fallback_allowed(Some(599), Some(false)), Eligibility::Ineligible);
-    assert_eq!(fallback_allowed(Some(599), Some(true)), Eligibility::Eligible);
+    assert_eq!(
+        fallback_allowed(Some(599), Some(false)),
+        Eligibility::Ineligible
+    );
+    assert_eq!(
+        fallback_allowed(Some(599), Some(true)),
+        Eligibility::Eligible
+    );
     // A stub that always commits candidate 0 fails this.
     assert_eq!(
         observe_commit(CommitState::Uncommitted, 2, true),

@@ -7,10 +7,7 @@
 //! 401 from `/api/auth/login`, retaining a previous user's cached state —
 //! fails at least one test here.
 
-use {
-    odysseus_ui::shell_ui::*,
-    std::collections::BTreeSet,
-};
+use {odysseus_ui::shell_ui::*, std::collections::BTreeSet};
 
 // --- T4314: login surface --------------------------------------------------
 
@@ -121,7 +118,10 @@ fn password_eye_toggle_and_remember_user_are_pure() {
     assert!(shown.shown);
     assert_eq!(shown.aria_label, "Hide password");
     assert_eq!(password_visibility(false).aria_label, "Show password");
-    assert_eq!(remember_user(true, "  alice "), RememberUser::Store("alice".to_owned()));
+    assert_eq!(
+        remember_user(true, "  alice "),
+        RememberUser::Store("alice".to_owned())
+    );
     assert_eq!(remember_user(false, "alice"), RememberUser::Forget);
     assert_eq!(version_label("2.0"), "v2.0");
 }
@@ -221,7 +221,10 @@ fn the_nine_deep_links_resolve_to_the_right_panels() {
         "/tasks",
         "/library",
     ] {
-        assert!(page_route(path).is_some_and(|route| route.panel.is_some()), "{path}");
+        assert!(
+            page_route(path).is_some_and(|route| route.panel.is_some()),
+            "{path}"
+        );
     }
     assert_eq!(page_route("/Notes"), None);
     assert_eq!(page_route("/bogus"), None);
@@ -230,7 +233,10 @@ fn the_nine_deep_links_resolve_to_the_right_panels() {
 #[test]
 fn deferred_routes_wait_only_for_email_sessions() {
     assert_eq!(deferred_route(None, true, false), DeferredRoute::None);
-    assert_eq!(deferred_route(Some("/notes"), false, false), DeferredRoute::None);
+    assert_eq!(
+        deferred_route(Some("/notes"), false, false),
+        DeferredRoute::None
+    );
     assert_eq!(
         deferred_route(Some("/email"), true, false),
         DeferredRoute::HoldForSessions
@@ -239,7 +245,10 @@ fn deferred_routes_wait_only_for_email_sessions() {
         deferred_route(Some("/email"), true, true),
         DeferredRoute::Fire("/email")
     );
-    assert_eq!(deferred_route(Some("/bogus"), true, true), DeferredRoute::None);
+    assert_eq!(
+        deferred_route(Some("/bogus"), true, true),
+        DeferredRoute::None
+    );
 }
 
 // --- T4317: sidebar modes and rail ----------------------------------------
@@ -255,8 +264,14 @@ fn sidebar_modes_are_a_closed_set_with_a_startup_override() {
     assert_eq!(hamburger_mode(SidebarMode::Mini, false), SidebarMode::Full);
     assert_eq!(hamburger_mode(SidebarMode::Full, true), SidebarMode::Off);
     assert_eq!(hamburger_mode(SidebarMode::Off, true), SidebarMode::Full);
-    assert_eq!(stored_mode_at_start(Some("full"), 600, true), SidebarMode::Off);
-    assert_eq!(stored_mode_at_start(Some("full"), 600, false), SidebarMode::Full);
+    assert_eq!(
+        stored_mode_at_start(Some("full"), 600, true),
+        SidebarMode::Off
+    );
+    assert_eq!(
+        stored_mode_at_start(Some("full"), 600, false),
+        SidebarMode::Full
+    );
     assert_eq!(Side::parse(Some("right")), Side::Right);
     assert_eq!(Side::parse(Some("left")), Side::Left);
     assert_eq!(Side::parse(None), Side::Left);
@@ -315,14 +330,38 @@ fn auto_collapse_suppresses_tile_snapped_narrow_chat() {
 
 #[test]
 fn backdrop_tap_prioritizes_dropdowns_and_inline_rename() {
-    assert_eq!(backdrop_tap(BackdropGate::Ready, BackdropTarget::Sidebar), BackdropTap::Close);
-    assert_eq!(backdrop_tap(BackdropGate::Ready, BackdropTarget::Rail), BackdropTap::Close);
-    assert_eq!(backdrop_tap(BackdropGate::Ready, BackdropTarget::Dropdown), BackdropTap::CloseDropdowns);
-    assert_eq!(backdrop_tap(BackdropGate::Ready, BackdropTarget::Submenu), BackdropTap::CloseDropdowns);
-    assert_eq!(backdrop_tap(BackdropGate::Suppressed, BackdropTarget::Sidebar), BackdropTap::Ignore);
-    assert_eq!(backdrop_tap(BackdropGate::Renaming, BackdropTarget::Sidebar), BackdropTap::Ignore);
-    assert_eq!(backdrop_tap(BackdropGate::Desktop, BackdropTarget::Sidebar), BackdropTap::Ignore);
-    assert_eq!(backdrop_tap(BackdropGate::Ready, BackdropTarget::None), BackdropTap::Ignore);
+    assert_eq!(
+        backdrop_tap(BackdropGate::Ready, BackdropTarget::Sidebar),
+        BackdropTap::Close
+    );
+    assert_eq!(
+        backdrop_tap(BackdropGate::Ready, BackdropTarget::Rail),
+        BackdropTap::Close
+    );
+    assert_eq!(
+        backdrop_tap(BackdropGate::Ready, BackdropTarget::Dropdown),
+        BackdropTap::CloseDropdowns
+    );
+    assert_eq!(
+        backdrop_tap(BackdropGate::Ready, BackdropTarget::Submenu),
+        BackdropTap::CloseDropdowns
+    );
+    assert_eq!(
+        backdrop_tap(BackdropGate::Suppressed, BackdropTarget::Sidebar),
+        BackdropTap::Ignore
+    );
+    assert_eq!(
+        backdrop_tap(BackdropGate::Renaming, BackdropTarget::Sidebar),
+        BackdropTap::Ignore
+    );
+    assert_eq!(
+        backdrop_tap(BackdropGate::Desktop, BackdropTarget::Sidebar),
+        BackdropTap::Ignore
+    );
+    assert_eq!(
+        backdrop_tap(BackdropGate::Ready, BackdropTarget::None),
+        BackdropTap::Ignore
+    );
     assert!(backdrop_visible(600, true, false));
     assert!(!backdrop_visible(800, true, false));
 }
@@ -377,14 +416,20 @@ fn tool_tap_remembers_state_and_only_a_full_close_restores() {
         tool_restore(RememberedPanels::Both, false, false, true),
         ToolRestore::DropIntent
     );
-    assert_eq!(tool_restore(RememberedPanels::None, false, false, false), ToolRestore::DropIntent);
+    assert_eq!(
+        tool_restore(RememberedPanels::None, false, false, false),
+        ToolRestore::DropIntent
+    );
 }
 
 // --- T4319: Escape cascade ------------------------------------------------
 
 #[test]
 fn escape_priority_matches_the_python_cascade() {
-    assert_eq!(escape_cascade(&EscapeInput::default()), EscapeAction::Unhandled);
+    assert_eq!(
+        escape_cascade(&EscapeInput::default()),
+        EscapeAction::Unhandled
+    );
     let all = EscapeInput {
         hovered_window: true,
         open_menu: true,
@@ -402,7 +447,10 @@ fn escape_priority_matches_the_python_cascade() {
         hovered_window: false,
         ..all
     };
-    assert_eq!(escape_cascade(&menu_over_typing), EscapeAction::DismissTopMenu);
+    assert_eq!(
+        escape_cascade(&menu_over_typing),
+        EscapeAction::DismissTopMenu
+    );
     let typing = EscapeInput {
         hovered_window: false,
         open_menu: false,
@@ -493,7 +541,10 @@ fn menu_binding_is_idempotent_and_defers_outside_click() {
     assert!(!menu_deferred_attach(&binding));
     assert!(menu_outside_click(&binding, true));
     assert!(!menu_outside_click(&binding, false));
-    assert_eq!(menu_binding_close(&mut registry, &mut binding), Some("menu"));
+    assert_eq!(
+        menu_binding_close(&mut registry, &mut binding),
+        Some("menu")
+    );
     assert_eq!(menu_binding_close(&mut registry, &mut binding), None);
     assert!(registry.is_empty());
     assert!(!menu_deferred_attach(&binding));
@@ -599,7 +650,10 @@ fn auto_wire_table_has_every_source_entry_including_custom_preset() {
     let email = auto_wire("email-lib-modal").expect("email entry");
     assert_eq!(email.rail, None);
     assert_eq!(email.sidebar, None);
-    assert_eq!(auto_wire("gallery-modal").and_then(|entry| entry.rail), Some("rail-gallery"));
+    assert_eq!(
+        auto_wire("gallery-modal").and_then(|entry| entry.rail),
+        Some("rail-gallery")
+    );
     assert!(auto_wire("bogus").is_none());
 }
 
@@ -615,9 +669,14 @@ fn swipe_down_minimize_allowlist_matches_ids_and_prefix() {
 
 #[test]
 fn dock_state_read_tolerates_corruption_and_clamps_to_viewport() {
-    assert_eq!(read_dock_state(Some("not json"), 1000, 800), DockState::default());
+    assert_eq!(
+        read_dock_state(Some("not json"), 1000, 800),
+        DockState::default()
+    );
     let state = read_dock_state(
-        Some(r#"{"dockPos":{"left":-20,"top":900},"chips":{"a":{"left":-5,"top":4},"b":{"left":5000,"top":400},"c":{"left":"bad","top":1}}}"#),
+        Some(
+            r#"{"dockPos":{"left":-20,"top":900},"chips":{"a":{"left":-5,"top":4},"b":{"left":5000,"top":400},"c":{"left":"bad","top":1}}}"#,
+        ),
         1000,
         800,
     );
@@ -627,7 +686,13 @@ fn dock_state_read_tolerates_corruption_and_clamps_to_viewport() {
     assert_eq!(state.chips["b"].left, 956.0);
     assert!(!state.chips.contains_key("c"));
     let legacy = read_dock_state(Some(r#"{"dockLeft":"20","dockTop":"30"}"#), 1000, 800);
-    assert_eq!(legacy.dock_pos.expect("legacy pos"), DockPoint { left: 20.0, top: 30.0 });
+    assert_eq!(
+        legacy.dock_pos.expect("legacy pos"),
+        DockPoint {
+            left: 20.0,
+            top: 30.0
+        }
+    );
     assert!(dock_state_json(&state).contains("\"chips\""));
     assert_eq!(default_dock_width(1000), 420);
     assert_eq!(default_dock_width(2000), 640);
@@ -641,8 +706,14 @@ fn dock_state_read_tolerates_corruption_and_clamps_to_viewport() {
 
 #[test]
 fn toast_durations_hint_and_swipe_thresholds() {
-    assert_eq!(toast_decision(&ToastKind::Plain(None), 800).duration_ms, 1200);
-    assert_eq!(toast_decision(&ToastKind::Plain(Some(300)), 800).duration_ms, 300);
+    assert_eq!(
+        toast_decision(&ToastKind::Plain(None), 800).duration_ms,
+        1200
+    );
+    assert_eq!(
+        toast_decision(&ToastKind::Plain(Some(300)), 800).duration_ms,
+        300
+    );
     let opts = ToastKind::Options {
         duration: None,
         action: true,
@@ -695,7 +766,10 @@ fn styled_dialog_focus_cycles_wrap_and_escape_cancels() {
         styled_prompt_key(DialogKey::Escape, Some(0)),
         DialogAction::Resolve(DialogResult::Cancel)
     );
-    assert_eq!(prompt_value(true, "  hi  "), DialogResult::Prompt(Some("hi".to_owned())));
+    assert_eq!(
+        prompt_value(true, "  hi  "),
+        DialogResult::Prompt(Some("hi".to_owned()))
+    );
     assert_eq!(prompt_value(false, "hi"), DialogResult::Prompt(None));
 }
 
@@ -705,14 +779,22 @@ fn space_activation_uses_hover_priority_and_blocked_selector_guard() {
     assert_eq!(SPACE_BLOCKED_SELECTORS.len(), 10);
     assert_eq!(
         space_action(SpaceTarget::Card { task_card: true }, false),
-        SpaceAction::ActivateCard { via_title_row: true }
+        SpaceAction::ActivateCard {
+            via_title_row: true
+        }
     );
     assert_eq!(
         space_action(SpaceTarget::Card { task_card: false }, true),
         SpaceAction::Ignore
     );
-    assert_eq!(space_action(SpaceTarget::DockChip, false), SpaceAction::RestoreChip);
-    assert_eq!(space_action(SpaceTarget::Window, false), SpaceAction::MinimizeWindow);
+    assert_eq!(
+        space_action(SpaceTarget::DockChip, false),
+        SpaceAction::RestoreChip
+    );
+    assert_eq!(
+        space_action(SpaceTarget::Window, false),
+        SpaceAction::MinimizeWindow
+    );
     assert_eq!(space_action(SpaceTarget::None, false), SpaceAction::Ignore);
 }
 
@@ -874,7 +956,10 @@ fn scroll_button_and_raf_step_match_the_inline_script() {
 
 #[test]
 fn a_user_switch_wipes_all_previous_state_except_the_keep_list() {
-    assert_eq!(user_switch(None, "bob"), UserSwitch::Record("bob".to_owned()));
+    assert_eq!(
+        user_switch(None, "bob"),
+        UserSwitch::Record("bob".to_owned())
+    );
     assert_eq!(
         user_switch(Some("bob"), "bob"),
         UserSwitch::Unchanged("bob".to_owned())
@@ -922,16 +1007,34 @@ fn privilege_hiding_only_hides_explicit_false() {
         can_manage_memory: Some(false),
         can_use_agent: Some(false),
     };
-    assert_eq!(privilege_action(privs, "#tool-doc-btn"), PrivilegeAction::Hide);
-    assert_eq!(privilege_action(privs, "#overflow-doc-btn"), PrivilegeAction::Hide);
-    assert_eq!(privilege_action(privs, "#tool-research-btn"), PrivilegeAction::Hide);
-    assert_eq!(privilege_action(privs, "#tool-memory-btn"), PrivilegeAction::Hide);
+    assert_eq!(
+        privilege_action(privs, "#tool-doc-btn"),
+        PrivilegeAction::Hide
+    );
+    assert_eq!(
+        privilege_action(privs, "#overflow-doc-btn"),
+        PrivilegeAction::Hide
+    );
+    assert_eq!(
+        privilege_action(privs, "#tool-research-btn"),
+        PrivilegeAction::Hide
+    );
+    assert_eq!(
+        privilege_action(privs, "#tool-memory-btn"),
+        PrivilegeAction::Hide
+    );
     assert_eq!(
         privilege_action(privs, "#mode-agent-btn"),
         PrivilegeAction::ForceChatMode
     );
-    assert_eq!(privilege_action(Privileges::default(), "#tool-doc-btn"), PrivilegeAction::Show);
-    assert_eq!(privilege_action(privs, "#tool-gallery-btn"), PrivilegeAction::Show);
+    assert_eq!(
+        privilege_action(Privileges::default(), "#tool-doc-btn"),
+        PrivilegeAction::Show
+    );
+    assert_eq!(
+        privilege_action(privs, "#tool-gallery-btn"),
+        PrivilegeAction::Show
+    );
 }
 
 // --- T4330: heartbeat ------------------------------------------------------
@@ -999,7 +1102,10 @@ fn root_keeps_the_boat_icon_and_has_no_route_manifest() {
 #[test]
 fn the_missing_key_table_covers_all_twelve_a_audit_lines() {
     assert_eq!(MISSING_UI_STORAGE_KEYS.len(), 13);
-    let names: BTreeSet<&str> = MISSING_UI_STORAGE_KEYS.iter().map(|key| key.name()).collect();
+    let names: BTreeSet<&str> = MISSING_UI_STORAGE_KEYS
+        .iter()
+        .map(|key| key.name())
+        .collect();
     for key in [
         "sidebar-side",
         "odysseus-auth-user",
@@ -1028,7 +1134,10 @@ fn the_missing_key_table_covers_all_twelve_a_audit_lines() {
         concrete_storage_key(UiStorageKey::EdgeDockWidth, &["right", "y"]),
         Some("odysseus-edge-dock-width:right:y".to_owned())
     );
-    assert_eq!(concrete_storage_key(UiStorageKey::EdgeDockWidth, &["right"]), None);
+    assert_eq!(
+        concrete_storage_key(UiStorageKey::EdgeDockWidth, &["right"]),
+        None
+    );
     assert_eq!(
         concrete_storage_key(UiStorageKey::SidebarSide, &[]),
         Some("sidebar-side".to_owned())
@@ -1038,11 +1147,20 @@ fn the_missing_key_table_covers_all_twelve_a_audit_lines() {
 #[test]
 fn storage_accessors_tolerate_every_failure_mode() {
     assert_eq!(
-        read_text(Err(StorageFailure::Unavailable), Some("fallback".to_owned())),
+        read_text(
+            Err(StorageFailure::Unavailable),
+            Some("fallback".to_owned())
+        ),
         Some("fallback".to_owned())
     );
-    assert_eq!(read_text(Ok(None), Some("x".to_owned())), Some("x".to_owned()));
-    assert_eq!(read_text(Ok(Some("live".to_owned())), None), Some("live".to_owned()));
+    assert_eq!(
+        read_text(Ok(None), Some("x".to_owned())),
+        Some("x".to_owned())
+    );
+    assert_eq!(
+        read_text(Ok(Some("live".to_owned())), None),
+        Some("live".to_owned())
+    );
     assert_eq!(read_json::<i32>(Ok(Some("5".to_owned())), 0), 5);
     assert_eq!(read_json::<i32>(Ok(Some("bad".to_owned())), 7), 7);
     assert_eq!(read_json::<i32>(Err(StorageFailure::Parse), 9), 9);
@@ -1056,7 +1174,10 @@ fn storage_accessors_tolerate_every_failure_mode() {
 fn config_promise_slots_memoise_and_clear_on_rejection() {
     let mut cache = ConfigCache::default();
     let cold = cache.get(ConfigKey::Settings, None);
-    assert!(matches!(cold, ConfigDecision::Start { .. }), "cold settings read must fetch");
+    assert!(
+        matches!(cold, ConfigDecision::Start { .. }),
+        "cold settings read must fetch"
+    );
     let ConfigDecision::Start {
         key,
         generation,
@@ -1080,13 +1201,19 @@ fn config_promise_slots_memoise_and_clear_on_rejection() {
         matches!(refetched, ConfigDecision::Start { .. }),
         "invalidated settings must refetch"
     );
-    let ConfigDecision::Start { generation: next, .. } = refetched else {
+    let ConfigDecision::Start {
+        generation: next, ..
+    } = refetched
+    else {
         return;
     };
     assert_ne!(next, generation);
     assert!(!cache.settle(key, generation, Err(())));
     assert!(cache.settle(key, next, Err(())));
-    assert!(matches!(cache.get(ConfigKey::Settings, None), ConfigDecision::Start { .. }));
+    assert!(matches!(
+        cache.get(ConfigKey::Settings, None),
+        ConfigDecision::Start { .. }
+    ));
 }
 
 #[test]
@@ -1108,8 +1235,14 @@ fn prefetch_is_consumed_once_and_tools_write_invalidates_settings() {
     assert_eq!(prefetched.as_deref(), Some(r#"{"a":1}"#));
     assert!(cache.settle(ConfigKey::Settings, generation, Ok(r#"{"a":1}"#.to_owned())));
     cache.invalidate_tools();
-    assert!(matches!(cache.get(ConfigKey::Tools, None), ConfigDecision::Start { .. }));
-    assert!(matches!(cache.get(ConfigKey::Settings, None), ConfigDecision::Start { .. }));
+    assert!(matches!(
+        cache.get(ConfigKey::Tools, None),
+        ConfigDecision::Start { .. }
+    ));
+    assert!(matches!(
+        cache.get(ConfigKey::Settings, None),
+        ConfigDecision::Start { .. }
+    ));
     assert_eq!(ConfigKey::Tools.url(), "/api/tools");
 }
 
@@ -1120,7 +1253,10 @@ fn lazy_panel_imports_are_memoised_but_failures_are_not() {
     assert_eq!(panel_names(), ["editor"]);
     let mut loader = PanelLoader::default();
     let first = loader.load("editor");
-    assert!(matches!(first, PanelLoad::Start { .. }), "first load must start");
+    assert!(
+        matches!(first, PanelLoad::Start { .. }),
+        "first load must start"
+    );
     let PanelLoad::Start { name, generation } = first else {
         return;
     };
@@ -1131,7 +1267,10 @@ fn lazy_panel_imports_are_memoised_but_failures_are_not() {
     assert_eq!(loader.load("bogus"), PanelLoad::Unknown);
     let mut loader = PanelLoader::default();
     let retry = loader.load("editor");
-    assert!(matches!(retry, PanelLoad::Start { .. }), "first load must start");
+    assert!(
+        matches!(retry, PanelLoad::Start { .. }),
+        "first load must start"
+    );
     let PanelLoad::Start { generation, .. } = retry else {
         return;
     };
@@ -1151,7 +1290,10 @@ fn lazy_panel_imports_are_memoised_but_failures_are_not() {
 #[test]
 fn fetch_paths_are_extracted_from_relative_and_absolute_urls() {
     assert_eq!(fetch_path("/api/chat?x=1#f"), "/api/chat");
-    assert_eq!(fetch_path("https://host.test/api/auth/login"), "/api/auth/login");
+    assert_eq!(
+        fetch_path("https://host.test/api/auth/login"),
+        "/api/auth/login"
+    );
     assert_eq!(fetch_path("/api/shell/stream/"), "/api/shell/stream");
     assert!(is_shell_stream_url("/api/shell/stream?token=x"));
     assert!(!is_shell_stream_url("/api/shell/streaming"));
@@ -1165,8 +1307,14 @@ fn a_401_redirects_except_for_auth_and_stream_paths() {
         fetch_401_decision(401, "/api/chat"),
         FetchDecision::RedirectToLogin
     );
-    assert_eq!(fetch_401_decision(401, "/api/auth/login"), FetchDecision::Pass);
-    assert_eq!(fetch_401_decision(401, "/api/shell/stream"), FetchDecision::Pass);
+    assert_eq!(
+        fetch_401_decision(401, "/api/auth/login"),
+        FetchDecision::Pass
+    );
+    assert_eq!(
+        fetch_401_decision(401, "/api/shell/stream"),
+        FetchDecision::Pass
+    );
     assert_eq!(fetch_401_decision(200, "/api/chat"), FetchDecision::Pass);
     assert_eq!(LOGIN_PATH, "/login");
 }

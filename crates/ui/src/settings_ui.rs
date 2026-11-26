@@ -2998,9 +2998,17 @@ pub fn session_endpoint_url(base: &str) -> String {
     let base = normalize_base(base);
     // Exact host comparison, not substring: `anthropic.com.evil.example`
     // must not be routed as Anthropic (Python `_host_match`).
-    let after_scheme = base.split_once("://").map_or(base.as_str(), |(_, rest)| rest);
+    let after_scheme = base
+        .split_once("://")
+        .map_or(base.as_str(), |(_, rest)| rest);
     let host = after_scheme.split('/').next().unwrap_or(after_scheme);
-    let host = host.rsplit('@').next().unwrap_or(host).split(':').next().unwrap_or(host);
+    let host = host
+        .rsplit('@')
+        .next()
+        .unwrap_or(host)
+        .split(':')
+        .next()
+        .unwrap_or(host);
     let host = host.to_ascii_lowercase();
     if host == "api.anthropic.com" || host == "anthropic.com" {
         // Python's `_anthropic_api_root` strips a trailing /v1 so it is not
@@ -3035,16 +3043,41 @@ pub fn resolved_headers(endpoint: &RegisteredEndpoint) -> BTreeMap<String, Strin
         return headers;
     };
     let lower = endpoint.base_url.to_ascii_lowercase();
-    if lower.contains("api.anthropic.com") || lower.contains("://anthropic.com") {
+    // Use the SAME authority parsing as session_endpoint_url — a substring
+    // check would attach x-api-key to `https://evil.example/api.anthropic.com`.
+    let after_scheme = lower
+        .split_once("://")
+        .map_or(lower.as_str(), |(_, rest)| rest);
+    let authority = after_scheme
+        .split(['/', '\\'])
+        .next()
+        .unwrap_or(after_scheme);
+    let header_host = authority
+        .rsplit('@')
+        .next()
+        .unwrap_or(authority)
+        .split(':')
+        .next()
+        .unwrap_or(authority);
+    if header_host == "api.anthropic.com" || header_host == "anthropic.com" {
         headers.insert("x-api-key".to_owned(), key.clone());
         headers.insert("anthropic-version".to_owned(), "2023-06-01".to_owned());
     } else if lower.contains("openrouter.ai") {
         headers.insert("Authorization".to_owned(), format!("Bearer {key}"));
-        headers.insert("HTTP-Referer".to_owned(), "https://odysseus.local".to_owned());
-        headers.insert("X-OpenRouter-Title".to_owned(), "Odysseus Compare".to_owned());
+        headers.insert(
+            "HTTP-Referer".to_owned(),
+            "https://odysseus.local".to_owned(),
+        );
+        headers.insert(
+            "X-OpenRouter-Title".to_owned(),
+            "Odysseus Compare".to_owned(),
+        );
     } else if lower.contains("api.githubcopilot.com") {
         headers.insert("Authorization".to_owned(), format!("Bearer {key}"));
-        headers.insert("Copilot-Integration-Id".to_owned(), "vscode-chat".to_owned());
+        headers.insert(
+            "Copilot-Integration-Id".to_owned(),
+            "vscode-chat".to_owned(),
+        );
         headers.insert("Editor-Version".to_owned(), "vscode/1.95.0".to_owned());
     } else if lower.contains("chatgpt.com") {
         headers.insert("Authorization".to_owned(), format!("Bearer {key}"));

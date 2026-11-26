@@ -1142,6 +1142,7 @@ pub const ASSISTANT_ALWAYS_AVAILABLE: &[&str] = &[
 ];
 
 // builtin descriptions count: 73
+/// The built-in tool names with their Python descriptions.
 pub const BUILTIN_TOOL_DESCRIPTIONS: &[(&str, &str)] = &[
     (
         r"bash",
@@ -1437,6 +1438,7 @@ pub const BUILTIN_TOOL_DESCRIPTIONS: &[(&str, &str)] = &[
     ),
 ];
 // keyword hints count: 24
+/// Keyword hints used by the tool-index funnel.
 pub const TOOL_KEYWORD_HINTS: &[(&[&str], &[&str])] = &[
     (
         &[
@@ -2699,6 +2701,7 @@ pub fn skill_owner_scope(owner: &str) -> ScopeDecision {
 /// Declined-action reason strings, kept verbatim for the UI.
 pub const TEST_SKILLS_SCOPE_REASON: &str =
     "test_skills requires an owner on the task — refusing to run without scope.";
+/// Why audit-skills actions are scoped to their owner.
 pub const AUDIT_SKILLS_SCOPE_REASON: &str =
     "audit_skills requires an owner — refusing to run without scope.";
 

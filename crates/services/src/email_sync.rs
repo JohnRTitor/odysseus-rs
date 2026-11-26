@@ -108,7 +108,10 @@ pub fn email_received_decision(
     already_seen: &std::collections::BTreeSet<String>,
 ) -> ReceivedDecision {
     if owner.is_empty() || !folder.eq_ignore_ascii_case("INBOX") || keys.is_empty() {
-        return ReceivedDecision { new_keys: Vec::new(), fire: false };
+        return ReceivedDecision {
+            new_keys: Vec::new(),
+            fire: false,
+        };
     }
     let mut unique = std::collections::BTreeSet::new();
     let fresh: Vec<String> = keys
@@ -121,7 +124,10 @@ pub fn email_received_decision(
     // Python's first call has an empty seen table: it baselines all current
     // mail without firing. A later call with genuinely new keys fires.
     let fire = !already_seen.is_empty() && !fresh.is_empty();
-    ReceivedDecision { new_keys: fresh, fire }
+    ReceivedDecision {
+        new_keys: fresh,
+        fire,
+    }
 }
 
 /// One rung of the event-extraction retry ladder (`builtin_actions.py:1518`).
@@ -139,9 +145,24 @@ pub struct ExtractionAttempt {
 
 /// The Python ladder in exact order: 3d/3/240, 3d/2/150, 1d/1/90.
 pub const EXTRACTION_ATTEMPTS: [ExtractionAttempt; 3] = [
-    ExtractionAttempt { label: "3d window, 3 emails", days_back: 3, max_emails: 3, timeout_secs: 240 },
-    ExtractionAttempt { label: "3d window, 2 emails", days_back: 3, max_emails: 2, timeout_secs: 150 },
-    ExtractionAttempt { label: "1d window, 1 email", days_back: 1, max_emails: 1, timeout_secs: 90 },
+    ExtractionAttempt {
+        label: "3d window, 3 emails",
+        days_back: 3,
+        max_emails: 3,
+        timeout_secs: 240,
+    },
+    ExtractionAttempt {
+        label: "3d window, 2 emails",
+        days_back: 3,
+        max_emails: 2,
+        timeout_secs: 150,
+    },
+    ExtractionAttempt {
+        label: "1d window, 1 email",
+        days_back: 1,
+        max_emails: 1,
+        timeout_secs: 90,
+    },
 ];
 
 /// Outcome of one rung. A config error stops the ladder with failure; work
@@ -166,7 +187,9 @@ pub fn extraction_ladder_outcome(outcomes: &[RungOutcome]) -> RungOutcome {
     // aggregation could report WorkFound after a Noop, contradicting it.
     for outcome in outcomes {
         match outcome {
-            RungOutcome::ConfigError | RungOutcome::WorkFound | RungOutcome::Noop => return *outcome,
+            RungOutcome::ConfigError | RungOutcome::WorkFound | RungOutcome::Noop => {
+                return *outcome;
+            }
             RungOutcome::TimedOut => {}
         }
     }
@@ -190,7 +213,10 @@ mod tests {
             Some("https://www.google.com/calendar/dav/me@gmail.com/events".to_owned())
         );
         assert_eq!(google_events_url("https://dav.example.com/user"), None);
-        assert_eq!(google_events_url("https://apidata.googleusercontent.com/caldav/v2/123/events"), None);
+        assert_eq!(
+            google_events_url("https://apidata.googleusercontent.com/caldav/v2/123/events"),
+            None
+        );
     }
 
     #[test]
@@ -229,7 +255,8 @@ mod tests {
         assert_eq!(first.new_keys, ["m1"]);
         assert!(!first.fire, "the first observation is a baseline");
         let seen: std::collections::BTreeSet<String> = ["m1".to_owned()].into();
-        let second = email_received_decision("INBOX", "alice", &["m1".to_owned(), "m2".to_owned()], &seen);
+        let second =
+            email_received_decision("INBOX", "alice", &["m1".to_owned(), "m2".to_owned()], &seen);
         assert_eq!(second.new_keys, ["m2"]);
         assert!(second.fire);
         assert!(!email_received_decision("Sent", "alice", &["m3".to_owned()], &seen).fire);

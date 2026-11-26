@@ -118,7 +118,9 @@ pub fn is_kimi_code_url(url: &str) -> bool {
     let host = authority.rsplit('@').next().unwrap_or(authority);
     let host = host.split(':').next().unwrap_or(host);
     host.to_ascii_lowercase().contains("kimi.com")
-        && rest[authority_end..].to_ascii_lowercase().contains("/coding")
+        && rest[authority_end..]
+            .to_ascii_lowercase()
+            .contains("/coding")
 }
 
 /// The User-Agent candidates for one request: a remembered working UA first,
@@ -152,7 +154,10 @@ pub fn kimi_code_ua_candidates(remembered: Option<&str>, url: &str) -> Vec<&'sta
 pub fn stability_stop_tokens(existing: Option<&[String]>) -> Vec<String> {
     match existing {
         Some(tokens) if !tokens.is_empty() => tokens.to_vec(),
-        _ => STABILITY_STOP_TOKENS.iter().map(|s| (*s).to_owned()).collect(),
+        _ => STABILITY_STOP_TOKENS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     }
 }
 
@@ -162,7 +167,13 @@ mod tests {
 
     #[test]
     fn gpt5_variants_match_but_other_models_do_not() {
-        for model in ["gpt-5", "GPT-5", "openai/gpt-5.2", "gpt-5.1-codex", "gpt-5:preview"] {
+        for model in [
+            "gpt-5",
+            "GPT-5",
+            "openai/gpt-5.2",
+            "gpt-5.1-codex",
+            "gpt-5:preview",
+        ] {
             assert!(
                 model_disallows_reasoning_effort_with_chat_tools(model),
                 "{model}"
@@ -188,7 +199,11 @@ mod tests {
             ReasoningEffortDecision::Keep
         );
         assert_eq!(
-            scrub_openai_chat_tool_reasoning(true, "https://localhost/v1/chat/completions", "gpt-5"),
+            scrub_openai_chat_tool_reasoning(
+                true,
+                "https://localhost/v1/chat/completions",
+                "gpt-5"
+            ),
             ReasoningEffortDecision::Keep
         );
         assert_eq!(
@@ -199,7 +214,10 @@ mod tests {
 
     #[test]
     fn stability_stop_tokens_are_exactly_three_and_caller_wins() {
-        assert_eq!(STABILITY_STOP_TOKENS, ["<|im_end|>", "<|endoftext|>", "</s>"]);
+        assert_eq!(
+            STABILITY_STOP_TOKENS,
+            ["<|im_end|>", "<|endoftext|>", "</s>"]
+        );
         let defaults = stability_stop_tokens(None);
         assert_eq!(defaults, ["<|im_end|>", "<|endoftext|>", "</s>"]);
         let custom = vec!["STOP".to_owned()];
@@ -223,6 +241,9 @@ mod tests {
         for ua in remembered {
             assert!(seen.insert(ua), "duplicate UA");
         }
-        assert_eq!(kimi_code_ua_candidates(Some("Cursor/1.0"), "https://other.com/coding"), Vec::<&str>::new());
+        assert_eq!(
+            kimi_code_ua_candidates(Some("Cursor/1.0"), "https://other.com/coding"),
+            Vec::<&str>::new()
+        );
     }
 }

@@ -21,7 +21,12 @@ pub fn fixture_row_visible(row_owner: Option<&str>, caller: &str) -> bool {
 #[must_use]
 pub fn sort_fixture_rows(rows: &[(u64, usize)]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..rows.len()).collect();
-    order.sort_by(|a, b| rows[*b].0.cmp(&rows[*a].0).then_with(|| rows[*a].1.cmp(&rows[*b].1)));
+    order.sort_by(|a, b| {
+        rows[*b]
+            .0
+            .cmp(&rows[*a].0)
+            .then_with(|| rows[*a].1.cmp(&rows[*b].1))
+    });
     order
 }
 

@@ -265,7 +265,12 @@ pub enum TotpStep {
 /// Decide the TOTP step. `totp_mode` is the form's `_totpMode` flag and
 /// `input_present` mirrors `document.getElementById('totp-input')`.
 #[must_use]
-pub fn totp_step(requires_totp: bool, totp_mode: bool, input_present: bool, code: &str) -> TotpStep {
+pub fn totp_step(
+    requires_totp: bool,
+    totp_mode: bool,
+    input_present: bool,
+    code: &str,
+) -> TotpStep {
     if totp_mode {
         if code.trim().is_empty() {
             TotpStep::NeedCode
@@ -705,7 +710,11 @@ pub enum DeferredRoute {
 
 /// Decide whether a deferred opener can run.
 #[must_use]
-pub fn deferred_route(path: Option<&str>, wiring_done: bool, sessions_settled: bool) -> DeferredRoute {
+pub fn deferred_route(
+    path: Option<&str>,
+    wiring_done: bool,
+    sessions_settled: bool,
+) -> DeferredRoute {
     let Some(path) = path else {
         return DeferredRoute::None;
     };
@@ -852,7 +861,12 @@ pub struct RailSync {
 /// Derive rail state from the DOM booleans the JS reads. `mobile_mini`
 /// suppresses the display write because inline styles already own it.
 #[must_use]
-pub fn rail_sync(side: Side, sidebar_hidden: bool, rail_hidden: bool, mobile_mini: bool) -> RailSync {
+pub fn rail_sync(
+    side: Side,
+    sidebar_hidden: bool,
+    rail_hidden: bool,
+    mobile_mini: bool,
+) -> RailSync {
     // A mobile-mini rail is an overlay whose inline styles already own its
     // visibility, so `syncRailSideCore` leaves it displayed without writing.
     let rail_displayed = mobile_mini || (sidebar_hidden && !rail_hidden);
@@ -945,9 +959,7 @@ pub fn auto_collapse(
     if (viewport_width < AUTO_COLLAPSE_WIDTH || chat_too_narrow) && sidebar_visible {
         return AutoCollapse::Collapse;
     }
-    if viewport_width >= AUTO_COLLAPSE_WIDTH
-        && visibility == SidebarVisibility::HiddenAuto
-    {
+    if viewport_width >= AUTO_COLLAPSE_WIDTH && visibility == SidebarVisibility::HiddenAuto {
         if chat_width < MIN_CHAT_WIDTH {
             return AutoCollapse::Recollapse;
         }
@@ -1056,7 +1068,12 @@ pub enum ToolTap {
 
 /// Tool-tap decision from `sidebar-layout.js:470-506`.
 #[must_use]
-pub fn tool_tap(viewport_width: u32, is_tool_button: bool, sidebar_visible: bool, rail_mini: bool) -> ToolTap {
+pub fn tool_tap(
+    viewport_width: u32,
+    is_tool_button: bool,
+    sidebar_visible: bool,
+    rail_mini: bool,
+) -> ToolTap {
     if viewport_width >= MOBILE_BREAKPOINT || !is_tool_button {
         return ToolTap::Ignore;
     }
@@ -1736,11 +1753,7 @@ pub fn auto_wire(id: &str) -> Option<&'static AutoWire> {
 }
 
 /// The ids that survive a swipe-down as dock chips (`modalManager.js:1472`).
-pub const SWIPE_DOWN_MINIMIZES: [&str; 3] = [
-    "cookbook-modal",
-    "calendar-modal",
-    "email-lib-modal",
-];
+pub const SWIPE_DOWN_MINIMIZES: [&str; 3] = ["cookbook-modal", "calendar-modal", "email-lib-modal"];
 /// Dynamic per-email reader tabs also survive a swipe-down.
 pub const SWIPE_DOWN_PREFIXES: [&str; 1] = ["email-reader-"];
 
@@ -1779,7 +1792,9 @@ pub fn clamp_right_dock_width(
     nav_right: u32,
     left_dock_width: u32,
 ) -> u32 {
-    let available = viewport_width.saturating_sub(nav_right).saturating_sub(left_dock_width);
+    let available = viewport_width
+        .saturating_sub(nav_right)
+        .saturating_sub(left_dock_width);
     let max_by_chat = available.saturating_sub(DOCK_MIN_CHAT_WIDTH);
     let wide = u64::from(viewport_width) * 82 / 100;
     let max = max_by_chat.min(u32::try_from(wide).unwrap_or(u32::MAX));
@@ -2004,7 +2019,9 @@ pub const PROMPT_FIELDS: [&str; 3] = ["input", "cancel", "ok"];
 #[must_use]
 pub fn styled_prompt_key(key: DialogKey, focus: Option<usize>) -> DialogAction {
     match key {
-        DialogKey::Tab { shift } => DialogAction::Focus(focus_cycle(focus, PROMPT_FIELDS.len(), shift)),
+        DialogKey::Tab { shift } => {
+            DialogAction::Focus(focus_cycle(focus, PROMPT_FIELDS.len(), shift))
+        }
         DialogKey::Escape => DialogAction::Resolve(DialogResult::Cancel),
         DialogKey::Enter => DialogAction::Resolve(DialogResult::Confirm),
         DialogKey::ArrowLeft | DialogKey::ArrowRight | DialogKey::Other => DialogAction::Ignore,
@@ -2175,14 +2192,7 @@ pub fn sheet_exit_ms(remaining_px: i32, velocity: f64) -> u32 {
 
 /// Input types that do not summon a virtual keyboard (`ui.js:1182-1188`).
 pub const NON_KEYBOARD_INPUT_TYPES: [&str; 8] = [
-    "button",
-    "submit",
-    "reset",
-    "checkbox",
-    "radio",
-    "range",
-    "color",
-    "file",
+    "button", "submit", "reset", "checkbox", "radio", "range", "color", "file",
 ];
 
 /// Whether focusing this element can summon the keyboard.
@@ -2311,7 +2321,13 @@ pub struct SnapTarget {
 /// Resolve a pointer position into a snap zone. `y <= 0` is the over-the-top
 /// fullscreen gesture; the 8 px strip below it maximizes into the safe area.
 #[must_use]
-pub fn snap_zone_at(x: i32, y: i32, safe: SafeRect, viewport_width: u32, viewport_height: u32) -> Option<SnapTarget> {
+pub fn snap_zone_at(
+    x: i32,
+    y: i32,
+    safe: SafeRect,
+    viewport_width: u32,
+    viewport_height: u32,
+) -> Option<SnapTarget> {
     let half_w = safe.right.saturating_sub(safe.left) / 2;
     let half_h = safe.bottom.saturating_sub(safe.top) / 2;
     let width = safe.right.saturating_sub(safe.left);
@@ -2561,7 +2577,9 @@ pub const SCROLL_TIMEOUT_MS: u32 = 1500;
 #[must_use]
 pub fn scroll_button_visible(scroll_height: u32, scroll_top: u32, client_height: u32) -> bool {
     let scrollable = scroll_height > client_height + 10;
-    let distance = scroll_height.saturating_sub(scroll_top).saturating_sub(client_height);
+    let distance = scroll_height
+        .saturating_sub(scroll_top)
+        .saturating_sub(client_height);
     scrollable && distance >= SCROLL_AT_BOTTOM_PX
 }
 
@@ -2898,7 +2916,10 @@ pub fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         let unreserved = byte.is_ascii_alphanumeric()
-            || matches!(byte, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')');
+            || matches!(
+                byte,
+                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
+            );
         if unreserved {
             out.push(char::from(byte));
         } else {
@@ -2923,7 +2944,9 @@ pub fn favicon_data_uri(svg: &str) -> String {
 #[must_use]
 pub fn route_head(path: &str, accent: Option<&str>) -> RouteHead {
     let path_lower = path.to_ascii_lowercase();
-    let accent = accent.filter(|value| !value.is_empty()).unwrap_or(FALLBACK_ACCENT);
+    let accent = accent
+        .filter(|value| !value.is_empty())
+        .unwrap_or(FALLBACK_ACCENT);
     let shape = ROUTE_FAVICON_SHAPES
         .iter()
         .find(|(route, _)| *route == path_lower)
@@ -3386,9 +3409,7 @@ pub fn fetch_path(url: &str) -> &str {
         .and_then(|index| url[index + 3..].find('/').map(|rest| index + 3 + rest))
         .unwrap_or(0);
     let path = &url[after_scheme..];
-    let end = path
-        .find(['?', '#'])
-        .unwrap_or(path.len());
+    let end = path.find(['?', '#']).unwrap_or(path.len());
     let path = &path[..end];
     path.strip_suffix('/').unwrap_or(path)
 }
@@ -3430,4 +3451,3 @@ pub fn fetch_401_decision(status: u16, url: &str) -> FetchDecision {
     }
     FetchDecision::RedirectToLogin
 }
-

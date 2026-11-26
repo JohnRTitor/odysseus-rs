@@ -4,20 +4,36 @@
 /// The seven route byte caps, in Python's exact order and values.
 pub const BYTE_LIMITS: [(&str, &str, u64); 7] = [
     ("chat", "ODYSSEUS_CHAT_UPLOAD_MAX_BYTES", 10 * 1024 * 1024),
-    ("gallery", "ODYSSEUS_GALLERY_UPLOAD_MAX_BYTES", 100 * 1024 * 1024),
+    (
+        "gallery",
+        "ODYSSEUS_GALLERY_UPLOAD_MAX_BYTES",
+        100 * 1024 * 1024,
+    ),
     (
         "gallery_transform",
         "ODYSSEUS_GALLERY_TRANSFORM_UPLOAD_MAX_BYTES",
         25 * 1024 * 1024,
     ),
-    ("memory_import", "ODYSSEUS_MEMORY_IMPORT_MAX_BYTES", 10 * 1024 * 1024),
-    ("personal", "ODYSSEUS_PERSONAL_UPLOAD_MAX_BYTES", 25 * 1024 * 1024),
+    (
+        "memory_import",
+        "ODYSSEUS_MEMORY_IMPORT_MAX_BYTES",
+        10 * 1024 * 1024,
+    ),
+    (
+        "personal",
+        "ODYSSEUS_PERSONAL_UPLOAD_MAX_BYTES",
+        25 * 1024 * 1024,
+    ),
     (
         "email_compose",
         "ODYSSEUS_EMAIL_COMPOSE_UPLOAD_MAX_BYTES",
         25 * 1024 * 1024,
     ),
-    ("stt_audio", "ODYSSEUS_STT_MAX_AUDIO_BYTES", 25 * 1024 * 1024),
+    (
+        "stt_audio",
+        "ODYSSEUS_STT_MAX_AUDIO_BYTES",
+        25 * 1024 * 1024,
+    ),
 ];
 
 /// The ICS cap, declared separately in Python's inventory.
@@ -78,7 +94,11 @@ pub enum PdfMarkerDecision {
 /// caller and the stored upload owner; an ownerless upload is refused for a
 /// named caller rather than shared.
 #[must_use]
-pub fn pdf_marker_decision(marker_upload_id: Option<&str>, caller: &str, owner: Option<&str>) -> PdfMarkerDecision {
+pub fn pdf_marker_decision(
+    marker_upload_id: Option<&str>,
+    caller: &str,
+    owner: Option<&str>,
+) -> PdfMarkerDecision {
     match marker_upload_id {
         None => PdfMarkerDecision::Allowed,
         Some(_) if owner == Some(caller) => PdfMarkerDecision::Allowed,
@@ -90,7 +110,11 @@ pub fn pdf_marker_decision(marker_upload_id: Option<&str>, caller: &str, owner: 
 /// an explicit language is used unless the content looks like an email, in
 /// which case `email` wins. A blank explicit language is sniffed from content.
 #[must_use]
-pub fn document_language(explicit: Option<&str>, looks_like_email: bool, sniffed: &str) -> &'static str {
+pub fn document_language(
+    explicit: Option<&str>,
+    looks_like_email: bool,
+    sniffed: &str,
+) -> &'static str {
     if looks_like_email {
         return "email";
     }
@@ -139,7 +163,10 @@ mod tests {
         assert_eq!(format_byte_limit(10 * 1024 * 1024), "10 MB");
         assert_eq!(format_byte_limit(512 * 1024), "512 KB");
         assert_eq!(format_byte_limit(1234), "1234 bytes");
-        assert_eq!(too_large("Upload", 10 * 1024 * 1024), "Upload exceeds 10 MB limit");
+        assert_eq!(
+            too_large("Upload", 10 * 1024 * 1024),
+            "Upload exceeds 10 MB limit"
+        );
     }
 
     #[test]
@@ -154,7 +181,10 @@ mod tests {
 
     #[test]
     fn a_pdf_marker_for_another_owner_is_refused() {
-        assert_eq!(pdf_marker_decision(None, "alice", None), PdfMarkerDecision::Allowed);
+        assert_eq!(
+            pdf_marker_decision(None, "alice", None),
+            PdfMarkerDecision::Allowed
+        );
         assert_eq!(
             pdf_marker_decision(Some("up-1"), "alice", Some("alice")),
             PdfMarkerDecision::Allowed

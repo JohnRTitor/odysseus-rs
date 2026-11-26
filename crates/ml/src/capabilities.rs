@@ -167,7 +167,7 @@ pub enum ExecutionProviderDecision {
 impl ExecutionProviderDecision {
     /// Whether inference is allowed to start under this decision.
     #[must_use]
-    pub const fn allowed(self: &Self) -> bool {
+    pub const fn allowed(&self) -> bool {
         matches!(self, Self::Use { .. })
     }
 }

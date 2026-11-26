@@ -21,9 +21,7 @@ pub fn memory_command_response(text: &str) -> String {
 /// fields are required; an empty instruction cannot produce a rewrite.
 #[must_use]
 pub fn rewrite_input_valid(session_id: Option<&str>, original: &str, instruction: &str) -> bool {
-    session_id.is_some_and(|id| !id.is_empty())
-        && !original.is_empty()
-        && !instruction.is_empty()
+    session_id.is_some_and(|id| !id.is_empty()) && !original.is_empty() && !instruction.is_empty()
 }
 
 /// Workspace-symlink invariant (`app_initializer.py:35-61`). The model-
@@ -93,7 +91,8 @@ pub fn omit_inline_media(text: &str) -> String {
             return out;
         };
         let after_comma = &after[comma + ";base64,".len()..];
-        let consumed = comma + ";base64,".len()
+        let consumed = comma
+            + ";base64,".len()
             + after_comma
                 .bytes()
                 .take_while(|b| {
@@ -132,17 +131,63 @@ mod tests {
     #[test]
     fn workspace_must_be_a_canonical_non_symlink_child() {
         let root = "/data";
-        assert_eq!(workspace_verdict(root, "/data/agent_workspace", "agent_workspace", false, false, false), WorkspaceVerdict::Create);
-        assert_eq!(workspace_verdict(root, "/data/agent_workspace", "agent_workspace", false, true, true), WorkspaceVerdict::Accept);
-        assert_eq!(workspace_verdict(root, "/data/agent_workspace", "agent_workspace", true, true, true), WorkspaceVerdict::Refuse);
-        assert_eq!(workspace_verdict(root, "/data/other", "other", false, false, false), WorkspaceVerdict::Refuse);
-        assert_eq!(workspace_verdict(root, "/dataX/agent_workspace", "agent_workspace", false, false, false), WorkspaceVerdict::Refuse);
+        assert_eq!(
+            workspace_verdict(
+                root,
+                "/data/agent_workspace",
+                "agent_workspace",
+                false,
+                false,
+                false
+            ),
+            WorkspaceVerdict::Create
+        );
+        assert_eq!(
+            workspace_verdict(
+                root,
+                "/data/agent_workspace",
+                "agent_workspace",
+                false,
+                true,
+                true
+            ),
+            WorkspaceVerdict::Accept
+        );
+        assert_eq!(
+            workspace_verdict(
+                root,
+                "/data/agent_workspace",
+                "agent_workspace",
+                true,
+                true,
+                true
+            ),
+            WorkspaceVerdict::Refuse
+        );
+        assert_eq!(
+            workspace_verdict(root, "/data/other", "other", false, false, false),
+            WorkspaceVerdict::Refuse
+        );
+        assert_eq!(
+            workspace_verdict(
+                root,
+                "/dataX/agent_workspace",
+                "agent_workspace",
+                false,
+                false,
+                false
+            ),
+            WorkspaceVerdict::Refuse
+        );
     }
 
     #[test]
     fn inline_media_is_omitted_without_dropping_surrounding_text() {
         let text = "before data:image/png;base64,AAAA!after";
-        assert_eq!(omit_inline_media(text), "before [inline media omitted]!after");
+        assert_eq!(
+            omit_inline_media(text),
+            "before [inline media omitted]!after"
+        );
         let wrapped = "x data:image/png;base64,AAAA\nBBBB!y";
         assert_eq!(omit_inline_media(wrapped), "x [inline media omitted]!y");
         let plain = "no media here";

@@ -57,7 +57,12 @@ pub fn extract_from_chat(
     messages
         .iter()
         .filter(|msg| msg.get("role").and_then(serde_json::Value::as_str) == Some("assistant"))
-        .flat_map(|msg| msg.get("content").and_then(serde_json::Value::as_str).unwrap_or_default().lines())
+        .flat_map(|msg| {
+            msg.get("content")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .lines()
+        })
         .filter_map(strip_bullet)
         .map(|text| ExtractedMemory {
             text: text.trim().to_owned(),
@@ -181,12 +186,14 @@ pub fn recover_extraction_json(text: &str) -> Option<serde_json::Value> {
     // If prose markers remain before the JSON, try progressively later '['
     // positions so the facts still survive.
     let tail = &cleaned[start + 1..end];
-    tail.match_indices('[')
-        .filter_map(|(offset, _)| {
-            let begin = start + 1 + offset;
-            serde_json::from_slice(&cleaned.as_bytes()[begin..=end]).ok()
-        })
-        .last()
+    let mut found = None;
+    for (offset, _) in tail.match_indices('[') {
+        let begin = start + 1 + offset;
+        if let Ok(value) = serde_json::from_slice(&cleaned.as_bytes()[begin..=end]) {
+            found = Some(value);
+        }
+    }
+    found
 }
 
 /// `lane_count` from `src/embedding_lanes.py:339`: the largest lane count,
@@ -224,13 +231,16 @@ pub const fn candidate_limit(k: usize, has_owner: bool, lane_count: usize) -> us
     let ceiling = if k > 20 { k } else { 20 };
     let wanted = k.saturating_mul(multiplier);
     let wanted = if wanted > ceiling { ceiling } else { wanted };
-    if wanted > lane_count { lane_count } else { wanted }
+    if wanted > lane_count {
+        lane_count
+    } else {
+        wanted
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+    use {super::*, serde_json::json};
 
     #[test]
     fn bullets_and_numbers_strip_their_marker_not_just_the_first_char() {
@@ -260,15 +270,32 @@ mod tests {
         assert_eq!(found[0].text, "Alice likes tea");
         assert_eq!(found[1].text, "Bob lives in Oslo");
         assert_eq!(found[2].text, "--");
-        assert!(found.iter().all(|m| m.timestamp == 1000 && m.session_id.as_deref() == Some("s1")));
+        assert!(
+            found
+                .iter()
+                .all(|m| m.timestamp == 1000 && m.session_id.as_deref() == Some("s1"))
+        );
     }
 
     #[test]
     fn inline_memory_commands_require_separator_and_whitespace() {
-        assert_eq!(inline_memory_command("remember: Alice likes tea"), Some("Alice likes tea".into()));
-        assert_eq!(inline_memory_command("MEMORIZE- Bob lives in Oslo"), Some("Bob lives in Oslo".into()));
-        assert_eq!(inline_memory_command("store   a fact"), Some("a fact".into()));
-        assert_eq!(inline_memory_command("remember:Alice"), None, "no whitespace after colon");
+        assert_eq!(
+            inline_memory_command("remember: Alice likes tea"),
+            Some("Alice likes tea".into())
+        );
+        assert_eq!(
+            inline_memory_command("MEMORIZE- Bob lives in Oslo"),
+            Some("Bob lives in Oslo".into())
+        );
+        assert_eq!(
+            inline_memory_command("store   a fact"),
+            Some("a fact".into())
+        );
+        assert_eq!(
+            inline_memory_command("remember:Alice"),
+            None,
+            "no whitespace after colon"
+        );
         assert_eq!(inline_memory_command("remember"), None);
     }
 
@@ -300,7 +327,10 @@ mod tests {
         assert_eq!(value[0]["text"], "a");
         assert_eq!(value[1]["text"], "b", "both facts must survive");
         let fenced = "```json\n[{\"text\": \"x\"}]\n```";
-        assert_eq!(recover_extraction_json(fenced).expect("fenced")[0]["text"], "x");
+        assert_eq!(
+            recover_extraction_json(fenced).expect("fenced")[0]["text"],
+            "x"
+        );
         assert_eq!(recover_extraction_json("{broken"), None);
         let recovered = recover_extraction_json(
             "<think>step</think>[step 1] [{\"text\":\"x\",\"category\":\"fact\"}]",

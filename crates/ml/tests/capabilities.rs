@@ -13,8 +13,8 @@
 pub mod capabilities;
 
 use capabilities::{
-    CAPABILITY_DECISIONS, CORE_ML_EP, CPU_EP, DIRECT_ML_EP, Capability, Disposition,
-    ExecutionProviderDecision, execution_provider_decision, decision,
+    CAPABILITY_DECISIONS, CORE_ML_EP, CPU_EP, Capability, DIRECT_ML_EP, Disposition,
+    ExecutionProviderDecision, decision, execution_provider_decision,
 };
 
 #[test]
@@ -35,8 +35,16 @@ fn the_three_local_image_capabilities_are_removed_with_their_spike_reasons() {
     ] {
         let entry = decision(capability).expect("removed capability decision");
         assert_eq!(entry.disposition, Disposition::Removed, "{feature}");
-        assert!(entry.reason.contains(feature), "{feature}: {reason}", reason = entry.reason);
-        assert!(entry.reason.contains(spike), "{feature}: {reason}", reason = entry.reason);
+        assert!(
+            entry.reason.contains(feature),
+            "{feature}: {reason}",
+            reason = entry.reason
+        );
+        assert!(
+            entry.reason.contains(spike),
+            "{feature}: {reason}",
+            reason = entry.reason
+        );
     }
 }
 
@@ -45,8 +53,16 @@ fn every_capability_has_exactly_one_decision_with_a_specific_reason() {
     assert_eq!(CAPABILITY_DECISIONS.len(), 12);
     let mut seen = std::collections::BTreeSet::new();
     for entry in CAPABILITY_DECISIONS {
-        assert!(seen.insert(entry.capability), "duplicate {:?}", entry.capability);
-        assert!(entry.reason.len() > 40, "{:?} has a placeholder reason", entry.capability);
+        assert!(
+            seen.insert(entry.capability),
+            "duplicate {:?}",
+            entry.capability
+        );
+        assert!(
+            entry.reason.len() > 40,
+            "{:?} has a placeholder reason",
+            entry.capability
+        );
     }
     assert_eq!(seen.len(), 12);
     assert_eq!(

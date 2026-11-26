@@ -59,4 +59,3 @@ pub mod chat_ui;
 pub mod settings_ui;
 
 pub mod shell_ui;
-

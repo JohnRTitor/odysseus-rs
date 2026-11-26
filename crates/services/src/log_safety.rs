@@ -42,7 +42,11 @@ pub fn redact_url(url: &str) -> String {
         let close = hostport.find(']').map_or(hostport.len(), |i| i + 1);
         let host = &hostport[open..close];
         let port = &hostport[close..];
-        format!("{host}{}", port.strip_prefix(':').map_or(String::new(), |p| format!(":{p}")))
+        format!(
+            "{host}{}",
+            port.strip_prefix(':')
+                .map_or(String::new(), |p| format!(":{p}"))
+        )
     } else {
         hostport.to_owned()
     };

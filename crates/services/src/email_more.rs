@@ -13,8 +13,6 @@
 //! the Claude plugin's `emails` command has exactly three subcommands (`list`,
 //! `read`, `draft-doc`), not five.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 
 // ── T4405 — F258 urgency state mapping ──────────────────────────────────────
@@ -66,7 +64,9 @@ pub fn urgency_owner_slug(owner: &str) -> String {
 /// `(owner or "default")`.
 #[must_use]
 pub fn urgency_state_filename(owner: Option<&str>) -> String {
-    let owner = owner.filter(|name| !name.is_empty()).unwrap_or(URGENCY_DEFAULT_OWNER);
+    let owner = owner
+        .filter(|name| !name.is_empty())
+        .unwrap_or(URGENCY_DEFAULT_OWNER);
     format!(
         "{URGENCY_FILE_PREFIX}{}{URGENCY_FILE_SUFFIX}",
         urgency_owner_slug(owner)
@@ -282,86 +282,466 @@ pub const EMAIL_PREFIX: &str = "/api/email";
 
 /// The 19 calendar routes, in Python declaration order.
 pub const CALENDAR_ROUTES: [RouteContract; 19] = [
-    RouteContract::new(Method::Get, "/config", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Post, "/config", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Get, "/config/accounts", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Post, "/config/accounts", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Put, "/config/accounts/{account_id}", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Delete, "/config/accounts/{account_id}", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Post, "/test", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Post, "/sync", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Delete, "/calendars/{cal_id}", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Get, "/calendars", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Get, "/events", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Post, "/events", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Put, "/events/{uid}", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Delete, "/events/{uid}", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Post, "/calendars", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Put, "/calendars/{cal_id}", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Post, "/import", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Get, "/export/{cal_id}", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(Method::Post, "/quick-parse", OwnerGate::RequireUser, MailIo::None),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/config",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/config",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/config/accounts",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/config/accounts",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Put,
+        "/config/accounts/{account_id}",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/config/accounts/{account_id}",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/test",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/sync",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/calendars/{cal_id}",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/calendars",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/events",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/events",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Put,
+        "/events/{uid}",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/events/{uid}",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/calendars",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Put,
+        "/calendars/{cal_id}",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/import",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/export/{cal_id}",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/quick-parse",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
 ];
 
 /// The 57 email routes, in Python declaration order.
 pub const EMAIL_ROUTES: [RouteContract; 57] = [
-    RouteContract::new(HttpMethod::Get, "/list", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Get, "/unread-state", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/{uid}/unflag-spam", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Get, "/unsubscribe/scan", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/unsubscribe/execute", OwnerGate::RequireOwner, MailIo::Smtp),
-    RouteContract::new(HttpMethod::Post, "/unsubscribe/cleanup", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Get, "/contacts", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Get, "/search", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Get, "/read/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Get, "/attachments/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Get, "/attachment/{uid}/{index}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Get, "/attachments-download/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Get, "/inline-image/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/attachment-as-doc/{uid}/{index}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/attachment-path/{uid}/{index}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/mark-unread/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/flag/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/mark-read/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/archive/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Delete, "/delete/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Delete, "/delete-permanent/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Delete, "/odysseus/reminders", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/move/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Get, "/folders", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/mark-answered/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/clear-answered/{uid}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/compose-upload", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/compose-from-odysseus", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/compose-from-odysseus-zip", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/compose-from-attachment/{uid}/{index}", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Delete, "/compose-upload/{token}", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/schedule", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Get, "/scheduled", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Delete, "/scheduled/{sid}", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Get, "/pending", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/pending/{sid}/approve", OwnerGate::RequireOwner, MailIo::Smtp),
-    RouteContract::new(HttpMethod::Delete, "/pending/{sid}", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Get, "/resolve-contact", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/send", OwnerGate::RequireOwner, MailIo::ImapAndSmtp),
-    RouteContract::new(HttpMethod::Post, "/draft", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/extract-style", OwnerGate::RequireOwner, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/summarize", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/translate", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/ai-reply", OwnerGate::RequireOwner, MailIo::ImapAndSmtp),
-    RouteContract::new(HttpMethod::Get, "/style", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Put, "/style", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Get, "/config", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Put, "/config", OwnerGate::RequireOwner, MailIo::None),
-    RouteContract::new(HttpMethod::Get, "/urgency-state", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Get, "/accounts", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/accounts", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Put, "/accounts/{account_id}", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Delete, "/accounts/{account_id}", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Post, "/accounts/test", OwnerGate::RequireUser, MailIo::Imap),
-    RouteContract::new(HttpMethod::Post, "/accounts/{account_id}/set-default", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Get, "/oauth/google/authorize", OwnerGate::RequireUser, MailIo::None),
-    RouteContract::new(HttpMethod::Get, "/oauth/google/callback", OwnerGate::SignedState, MailIo::None),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/list",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/unread-state",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/{uid}/unflag-spam",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/unsubscribe/scan",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/unsubscribe/execute",
+        OwnerGate::RequireOwner,
+        MailIo::Smtp,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/unsubscribe/cleanup",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/contacts",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/search",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/read/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/attachments/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/attachment/{uid}/{index}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/attachments-download/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/inline-image/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/attachment-as-doc/{uid}/{index}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/attachment-path/{uid}/{index}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/mark-unread/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/flag/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/mark-read/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/archive/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/delete/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/delete-permanent/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/odysseus/reminders",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/move/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/folders",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/mark-answered/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/clear-answered/{uid}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/compose-upload",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/compose-from-odysseus",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/compose-from-odysseus-zip",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/compose-from-attachment/{uid}/{index}",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/compose-upload/{token}",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/schedule",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/scheduled",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/scheduled/{sid}",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/pending",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/pending/{sid}/approve",
+        OwnerGate::RequireOwner,
+        MailIo::Smtp,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/pending/{sid}",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/resolve-contact",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/send",
+        OwnerGate::RequireOwner,
+        MailIo::ImapAndSmtp,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/draft",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/extract-style",
+        OwnerGate::RequireOwner,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/summarize",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/translate",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/ai-reply",
+        OwnerGate::RequireOwner,
+        MailIo::ImapAndSmtp,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/style",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Put,
+        "/style",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/config",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Put,
+        "/config",
+        OwnerGate::RequireOwner,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/urgency-state",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/accounts",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/accounts",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Put,
+        "/accounts/{account_id}",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Delete,
+        "/accounts/{account_id}",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/accounts/test",
+        OwnerGate::RequireUser,
+        MailIo::Imap,
+    ),
+    RouteContract::new(
+        HttpMethod::Post,
+        "/accounts/{account_id}/set-default",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/oauth/google/authorize",
+        OwnerGate::RequireUser,
+        MailIo::None,
+    ),
+    RouteContract::new(
+        HttpMethod::Get,
+        "/oauth/google/callback",
+        OwnerGate::SignedState,
+        MailIo::None,
+    ),
 ];
 
 /// Look up a calendar route by verb and relative path.
@@ -403,10 +783,11 @@ pub fn calendar_guards(method: HttpMethod, path: &str) -> &'static [CalendarGuar
             CalendarGuard::HardenedDav,
             CalendarGuard::BestEffortWriteback,
         ],
-        (HttpMethod::Post, "/events")
-        | (HttpMethod::Put, "/events/{uid}")
-        | (HttpMethod::Delete, "/events/{uid}") => {
-            &[CalendarGuard::HardenedDav, CalendarGuard::BestEffortWriteback]
+        (HttpMethod::Post, "/events") | (HttpMethod::Put | HttpMethod::Delete, "/events/{uid}") => {
+            &[
+                CalendarGuard::HardenedDav,
+                CalendarGuard::BestEffortWriteback,
+            ]
         }
         _ => &[],
     }
@@ -435,7 +816,7 @@ pub fn best_effort_writeback_required(method: HttpMethod, path: &str) -> bool {
 /// wrongly-methoded route.
 #[must_use]
 pub fn email_owner_gate(method: HttpMethod, path: &str) -> Option<OwnerGate> {
-    email_route(method, path).map(RouteContract::owner_gate)
+    email_route(method, path).map(|route| route.owner_gate())
 }
 
 /// Whether an email handler must offload blocking protocol work.
@@ -531,23 +912,142 @@ const CALENDAR_BACKEND_REASON: &str = "F262b: CalDAV tool transport not ported";
 /// The 16 email tools plus the calendar tool, in canonical name order for the
 /// email set (`src/tool_security.py:17`) followed by `manage_calendar`.
 pub const TOOL_REGISTRATION_PLANS: [ToolRegistrationPlan; 17] = [
-    ToolRegistrationPlan { name: "list_email_accounts", handler: ToolHandler::ListEmailAccounts, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "list_emails", handler: ToolHandler::ListEmails, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "read_email", handler: ToolHandler::ReadEmail, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "search_emails", handler: ToolHandler::SearchEmails, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "scan_email_unsubscribes", handler: ToolHandler::ScanEmailUnsubscribes, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "unsubscribe_email", handler: ToolHandler::UnsubscribeEmail, backend: BackendKind::Smtp, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "send_email", handler: ToolHandler::SendEmail, backend: BackendKind::Smtp, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "reply_to_email", handler: ToolHandler::ReplyToEmail, backend: BackendKind::Smtp, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "draft_email", handler: ToolHandler::DraftEmail, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "draft_email_reply", handler: ToolHandler::DraftEmailReply, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "ai_draft_email_reply", handler: ToolHandler::AiDraftEmailReply, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "archive_email", handler: ToolHandler::ArchiveEmail, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "delete_email", handler: ToolHandler::DeleteEmail, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "mark_email_read", handler: ToolHandler::MarkEmailRead, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "bulk_email", handler: ToolHandler::BulkEmail, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "download_attachment", handler: ToolHandler::DownloadAttachment, backend: BackendKind::Imap, state: RegistrationState::Disabled { reason: EMAIL_BACKEND_REASON } },
-    ToolRegistrationPlan { name: "manage_calendar", handler: ToolHandler::ManageCalendar, backend: BackendKind::CalendarDav, state: RegistrationState::Disabled { reason: CALENDAR_BACKEND_REASON } },
+    ToolRegistrationPlan {
+        name: "list_email_accounts",
+        handler: ToolHandler::ListEmailAccounts,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "list_emails",
+        handler: ToolHandler::ListEmails,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "read_email",
+        handler: ToolHandler::ReadEmail,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "search_emails",
+        handler: ToolHandler::SearchEmails,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "scan_email_unsubscribes",
+        handler: ToolHandler::ScanEmailUnsubscribes,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "unsubscribe_email",
+        handler: ToolHandler::UnsubscribeEmail,
+        backend: BackendKind::Smtp,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "send_email",
+        handler: ToolHandler::SendEmail,
+        backend: BackendKind::Smtp,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "reply_to_email",
+        handler: ToolHandler::ReplyToEmail,
+        backend: BackendKind::Smtp,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "draft_email",
+        handler: ToolHandler::DraftEmail,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "draft_email_reply",
+        handler: ToolHandler::DraftEmailReply,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "ai_draft_email_reply",
+        handler: ToolHandler::AiDraftEmailReply,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "archive_email",
+        handler: ToolHandler::ArchiveEmail,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "delete_email",
+        handler: ToolHandler::DeleteEmail,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "mark_email_read",
+        handler: ToolHandler::MarkEmailRead,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "bulk_email",
+        handler: ToolHandler::BulkEmail,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "download_attachment",
+        handler: ToolHandler::DownloadAttachment,
+        backend: BackendKind::Imap,
+        state: RegistrationState::Disabled {
+            reason: EMAIL_BACKEND_REASON,
+        },
+    },
+    ToolRegistrationPlan {
+        name: "manage_calendar",
+        handler: ToolHandler::ManageCalendar,
+        backend: BackendKind::CalendarDav,
+        state: RegistrationState::Disabled {
+            reason: CALENDAR_BACKEND_REASON,
+        },
+    },
 ];
 
 /// MCP alias prefix of a built-in email tool (`mcp__email__<name>`).
@@ -575,8 +1075,7 @@ pub fn is_planned_tool(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::collections::BTreeSet;
+    use {super::*, std::collections::BTreeSet};
 
     #[test]
     fn urgency_state_is_a_per_owner_json_file_not_a_sidecar() {
@@ -613,8 +1112,14 @@ mod tests {
     #[test]
     fn urgency_payload_fails_closed_on_missing_malformed_or_non_object() {
         assert_eq!(urgency_state_payload(None), urgency_state_default());
-        assert_eq!(urgency_state_payload(Some("not json")), urgency_state_default());
-        assert_eq!(urgency_state_payload(Some("[1,2]")), urgency_state_default());
+        assert_eq!(
+            urgency_state_payload(Some("not json")),
+            urgency_state_default()
+        );
+        assert_eq!(
+            urgency_state_payload(Some("[1,2]")),
+            urgency_state_default()
+        );
         let default = urgency_state_default();
         assert_eq!(default["total_unread"], 0);
         assert_eq!(default["total_urgent"], 0);
@@ -658,9 +1163,11 @@ mod tests {
     fn calendar_and_email_route_counts_are_exact() {
         assert_eq!(CALENDAR_ROUTES.len(), 19);
         assert_eq!(EMAIL_ROUTES.len(), 57);
-        assert!(CALENDAR_ROUTES
-            .iter()
-            .all(|route| route.owner_gate() == OwnerGate::RequireUser));
+        assert!(
+            CALENDAR_ROUTES
+                .iter()
+                .all(|route| route.owner_gate() == OwnerGate::RequireUser)
+        );
     }
 
     #[test]
@@ -689,21 +1196,39 @@ mod tests {
         );
         assert!(prune_plan_required(HttpMethod::Post, "/sync"));
         assert!(hardened_dav_required(HttpMethod::Post, "/events"));
-        assert!(best_effort_writeback_required(HttpMethod::Delete, "/events/{uid}"));
+        assert!(best_effort_writeback_required(
+            HttpMethod::Delete,
+            "/events/{uid}"
+        ));
         // A local read never prunes stale cached UIDs.
         assert!(!prune_plan_required(HttpMethod::Get, "/events"));
         assert!(!hardened_dav_required(HttpMethod::Get, "/events"));
-        assert!(!best_effort_writeback_required(HttpMethod::Post, "/quick-parse"));
+        assert!(!best_effort_writeback_required(
+            HttpMethod::Post,
+            "/quick-parse"
+        ));
     }
 
     #[test]
     fn imap_and_smtp_handlers_require_spawn_blocking() {
         assert!(email_needs_spawn_blocking(HttpMethod::Get, "/list"));
         assert!(email_needs_spawn_blocking(HttpMethod::Post, "/send"));
-        assert!(email_needs_spawn_blocking(HttpMethod::Post, "/accounts/test"));
-        assert!(!email_needs_spawn_blocking(HttpMethod::Get, "/urgency-state"));
-        assert!(!email_needs_spawn_blocking(HttpMethod::Post, "/compose-upload"));
-        assert!(!email_needs_spawn_blocking(HttpMethod::Post, "/not-a-route"));
+        assert!(email_needs_spawn_blocking(
+            HttpMethod::Post,
+            "/accounts/test"
+        ));
+        assert!(!email_needs_spawn_blocking(
+            HttpMethod::Get,
+            "/urgency-state"
+        ));
+        assert!(!email_needs_spawn_blocking(
+            HttpMethod::Post,
+            "/compose-upload"
+        ));
+        assert!(!email_needs_spawn_blocking(
+            HttpMethod::Post,
+            "/not-a-route"
+        ));
         assert!(MailIo::ImapAndSmtp.needs_spawn_blocking());
         assert!(!MailIo::None.needs_spawn_blocking());
     }
@@ -741,10 +1266,14 @@ mod tests {
 
     #[test]
     fn no_tool_is_registered_without_a_real_backend() {
+        let ready: Vec<_> = TOOL_REGISTRATION_PLANS
+            .iter()
+            .filter(|plan| matches!(plan.state, RegistrationState::Ready))
+            .collect();
+        assert!(ready.is_empty(), "no email/calendar backend is ported yet");
         for plan in TOOL_REGISTRATION_PLANS {
-            match plan.state {
-                RegistrationState::Disabled { reason } => assert!(!reason.is_empty()),
-                RegistrationState::Ready => panic!("{} has no ported backend", plan.name),
+            if let RegistrationState::Disabled { reason } = plan.state {
+                assert!(!reason.is_empty(), "{} needs a reason", plan.name);
             }
         }
         assert_eq!(

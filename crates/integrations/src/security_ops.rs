@@ -41,18 +41,19 @@ pub fn companion_host_allowed(host: &str) -> bool {
         // Only loopback/private ranges are allowed for a LAN companion.
         return match address {
             IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
             }
-            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+            IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
+            }
         };
     }
     let labels: Vec<&str> = host.split('.').collect();
     if labels.iter().any(|label| {
         label.is_empty()
-            || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
             || label.starts_with('-')
             || label.ends_with('-')
             || label.starts_with("xn--")
@@ -62,8 +63,7 @@ pub fn companion_host_allowed(host: &str) -> bool {
     if labels.len() == 1 {
         let only = labels[0];
         if only.bytes().all(|b| b.is_ascii_digit())
-            || (only.starts_with("0x")
-                && only[2..].bytes().all(|b| b.is_ascii_hexdigit()))
+            || (only.starts_with("0x") && only[2..].bytes().all(|b| b.is_ascii_hexdigit()))
         {
             return false;
         }
@@ -182,7 +182,10 @@ mod tests {
             session_resume_decision(Some("s1"), "alice", Some("bob")),
             SessionResume::ForeignOwner
         );
-        assert_eq!(session_resume_decision(None, "alice", Some("alice")), SessionResume::MissingId);
+        assert_eq!(
+            session_resume_decision(None, "alice", Some("alice")),
+            SessionResume::MissingId
+        );
     }
 
     #[test]
@@ -190,7 +193,11 @@ mod tests {
         assert!(webhook_input_within_caps("https://x", 20, None));
         assert!(!webhook_input_within_caps("https://x", 21, None));
         assert!(!webhook_input_within_caps(&"x".repeat(2049), 1, None));
-        assert!(!webhook_input_within_caps("https://x", 1, Some(&"s".repeat(300))));
+        assert!(!webhook_input_within_caps(
+            "https://x",
+            1,
+            Some(&"s".repeat(300))
+        ));
         let headers = webhook_delivery_headers("chat.message", Some("deadbeef"));
         assert_eq!(headers.len(), 4);
         assert!(headers.contains(&("X-Odysseus-Event".to_owned(), "chat.message".to_owned())));

@@ -132,8 +132,10 @@ pub mod email_modes;
 
 pub mod auth_ops;
 pub mod doc_ops;
-pub mod tail_ops;
 pub mod ops_extra;
+pub mod tail_ops;
 
 /// Pure history and post-response decisions.
 pub mod history_ops;
+
+pub mod email_more;

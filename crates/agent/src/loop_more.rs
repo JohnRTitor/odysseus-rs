@@ -219,7 +219,11 @@ impl LoopPlan {
         if !matches!(self.phases.first(), Some(LoopPhase::SecurityAssembly(_))) {
             found.push("security assembly must be the first phase");
         }
-        if self.phases.windows(2).any(|pair| pair[0].rank() > pair[1].rank()) {
+        if self
+            .phases
+            .windows(2)
+            .any(|pair| pair[0].rank() > pair[1].rank())
+        {
             found.push("phase ranks must not decrease");
         }
         for rank in [0_u8, 1, 2, 3, 4, 6] {
@@ -267,9 +271,9 @@ impl LoopPlan {
 /// Security assembly is not optional and cannot be supplied after the other
 /// inputs: the required first argument is what makes the order structural.
 #[must_use]
-pub fn plan_loop(security: &SecurityAssembly, inputs: &LoopInputs<'_>) -> LoopPlan {
+pub fn plan_loop(security: SecurityAssembly, inputs: &LoopInputs<'_>) -> LoopPlan {
     let mut phases = Vec::with_capacity(6 + usize::try_from(inputs.rounds.get()).unwrap_or(0));
-    phases.push(LoopPhase::SecurityAssembly(*security));
+    phases.push(LoopPhase::SecurityAssembly(security));
     phases.push(LoopPhase::Classify(inputs.classification.clone()));
     phases.push(LoopPhase::SelectTools(inputs.selection.clone()));
     phases.push(LoopPhase::RouteState(inputs.route));
@@ -637,10 +641,7 @@ impl RunRegistry {
         });
         self.runs
             .insert(session.to_owned(), DetachedRun::new(run_id.clone()));
-        StartOutcome {
-            run_id,
-            replaced,
-        }
+        StartOutcome { run_id, replaced }
     }
 
     /// Publish a frame to a registered run.
@@ -1068,10 +1069,7 @@ pub fn plan_teardown(
         steps.push(TeardownStep::FinishRun);
         steps.push(TeardownStep::ReleaseRunId);
     }
-    TeardownPlan {
-        steps,
-        signal,
-    }
+    TeardownPlan { steps, signal }
 }
 
 /// Apply a teardown's registry actions, identity first.
@@ -1217,9 +1215,10 @@ pub fn valid_sequence(frames: &[WireFrame]) -> bool {
         return false;
     }
     let body = &frames[..frames.len() - 1];
-    if body.iter().any(|frame| {
-        matches!(frame.kind, FrameKind::Done | FrameKind::Error)
-    }) {
+    if body
+        .iter()
+        .any(|frame| matches!(frame.kind, FrameKind::Done | FrameKind::Error))
+    {
         return false;
     }
     let metrics_at = body
@@ -1278,7 +1277,7 @@ pub const fn fallback_allowed(status: Option<u16>, explicit: Option<bool>) -> El
                 Eligibility::Ineligible
             }
             None => Eligibility::Ineligible,
-        }
+        },
     }
 }
 
@@ -1313,7 +1312,11 @@ pub enum CommitState {
 
 /// Feed one candidate result into the metadata-commit decision.
 #[must_use]
-pub const fn observe_commit(state: CommitState, candidate: usize, substantive: bool) -> CommitState {
+pub const fn observe_commit(
+    state: CommitState,
+    candidate: usize,
+    substantive: bool,
+) -> CommitState {
     match state {
         CommitState::Committed(index) => CommitState::Committed(index),
         CommitState::Uncommitted if substantive => CommitState::Committed(candidate),

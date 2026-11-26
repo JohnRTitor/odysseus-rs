@@ -88,7 +88,12 @@ pub async fn ready(State(state): State<AppState>) -> Result<Json<ReadinessBody>,
     let mut checks = std::collections::BTreeMap::new();
     checks.insert(
         "database".to_owned(),
-        ReadinessCheck { ok: true, error: None, path: None, local: None },
+        ReadinessCheck {
+            ok: true,
+            error: None,
+            path: None,
+            local: None,
+        },
     );
     let (dir_ok, value) = match data_dir_probe {
         Ok(path) => (true, path),
@@ -106,7 +111,12 @@ pub async fn ready(State(state): State<AppState>) -> Result<Json<ReadinessBody>,
     let local_first = true; // sqlite on the data directory is the only backend
     checks.insert(
         "local_first".to_owned(),
-        ReadinessCheck { ok: true, error: None, path: None, local: Some(local_first) },
+        ReadinessCheck {
+            ok: true,
+            error: None,
+            path: None,
+            local: Some(local_first),
+        },
     );
     let ready = checks.values().all(|check| check.ok);
     let timestamp = odysseus_store::datetime::format(

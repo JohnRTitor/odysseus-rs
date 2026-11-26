@@ -25,3 +25,5 @@ pub mod research_loop;
 pub mod loop_decisions;
 
 pub mod agent_tools;
+
+pub mod loop_more;

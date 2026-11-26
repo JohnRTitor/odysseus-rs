@@ -130,9 +130,7 @@ pub enum InvalidateScope {
 pub fn cache_invalidation_key(query: &str, scope: InvalidateScope) -> Option<String> {
     match scope {
         InvalidateScope::All => None,
-        InvalidateScope::Query { result_count } => {
-            Some(format!("{query}|{result_count}|None"))
-        }
+        InvalidateScope::Query { result_count } => Some(format!("{query}|{result_count}|None")),
     }
 }
 
@@ -209,7 +207,9 @@ pub fn is_low_quality(summary: Option<&str>) -> bool {
         return true;
     }
     let lower = summary.to_ascii_lowercase();
-    LOW_QUALITY_MARKERS.iter().any(|marker| lower.contains(marker))
+    LOW_QUALITY_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
 }
 
 #[cfg(test)]
@@ -278,8 +278,12 @@ mod tests {
     fn low_quality_markers_are_exact_phrases_not_bare_words() {
         assert!(is_low_quality(None));
         assert!(is_low_quality(Some("")));
-        assert!(is_low_quality(Some("The CONTENT IS INSUFFICIENT to answer")));
+        assert!(is_low_quality(Some(
+            "The CONTENT IS INSUFFICIENT to answer"
+        )));
         assert!(is_low_quality(Some("cookie banner text")));
-        assert!(!is_low_quality(Some("The site discusses cookies and copyright law")));
+        assert!(!is_low_quality(Some(
+            "The site discusses cookies and copyright law"
+        )));
     }
 }

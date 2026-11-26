@@ -107,8 +107,14 @@ mod tests {
     #[test]
     fn assistant_routes_and_owner_gate_are_exact() {
         assert_eq!(ASSISTANT_ROUTES.len(), 6);
-        assert_eq!(run_status_access(Some("alice"), "alice"), RunStatusAccess::Allowed);
-        assert_eq!(run_status_access(Some("bob"), "alice"), RunStatusAccess::NotFound);
+        assert_eq!(
+            run_status_access(Some("alice"), "alice"),
+            RunStatusAccess::Allowed
+        );
+        assert_eq!(
+            run_status_access(Some("bob"), "alice"),
+            RunStatusAccess::NotFound
+        );
         assert_eq!(run_status_access(None, "alice"), RunStatusAccess::NotFound);
     }
 
