@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 154 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 156 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -231,7 +231,7 @@ vertical slice.
 - [x] T0511 `fallback` notice event — byte-exact notice frame in `crates/llm/src/stream/fallback.rs`, pinned by the real upstream producer (51 recorded cases, gate pass)
 - [x] T0512 Eligibility: status set `{408,425,429,500,502,503,504,507,508,529}` **and** `fallback_eligible` — `eligible()` / `normalize_http_status()` in `crates/llm/src/stream/fallback.rs`; an explicit provider override wins, otherwise a non-eligible status fails closed
 - [ ] T0513 Agent loop: security assembly → classification → selection → route state → approval replay → round loop → finalize
-- [ ] T0514 Turn classification; low-signal fast path (no tools, no prompt assembly)
+- [x] T0514 Turn classification; low-signal fast path (no tools, no prompt assembly) — `crates/agent/src/loop_helpers.rs::classify_agent_request`, ported from `_classify_agent_request` (`agent_loop.py:1390`) with a typed `RequestClassification` rather than Python's string-keyed dict. 16 recorded Python cases (`loop_helpers/recorded_tests.rs`), including the Polish "Wyszukaj w internecie i podaj temperaturę w Lubartowie dzisiaj" case that must resolve to `web`, and the explicit-continuation path that retrieves recent context instead of the bare last message. The low-signal fast path returns before any tool retrieval. The box was stale: the implementation and its vectors had landed earlier without the tick
 - [ ] T0515 Per-route request state — **speculative compaction per candidate**
 - [x] T0516 Loop breaker + stall detector (bail at 4; runaway at 15) — `crates/agent/src/loop_breaker.rs`. Two independent triggers, both ported from `agent_loop.py`: **runaway** is one *identical* call signature (tool + first 120 chars of content) repeated 15 times, and **stall** is a repeat of a recent signature in a round that wrote no real text, 4 times running. The distinction is the point — 18 distinct `manage_calendar` calls (the "add 18 birthdays" case) must not trip it, and the Python's `_detect_runaway_call` vectors are ported verbatim. `<think>` blocks are stripped before the emptiness check (T0509), so an empty-think round plus a tool call is not progress. The Python tests "is repeat" **before** appending to the recent set, so a signature's first occurrence never advances the streak — the Rust matches that ordering and the tests pin it. UTF-8-safe: a 120-*char* slice, not a byte slice, so a multi-byte argument cannot panic. 11 tests
 - [ ] T0517 Intent-nudge supervisor (max 2)
@@ -243,7 +243,7 @@ vertical slice.
 - [ ] T0523 Tool cancellation on client disconnect (`GeneratorExit` handling)
 - [ ] T0524 Chat UI: message list, transcript reconstruction from metadata
 - [ ] T0525 **Streaming renderer — port all five behaviours** (frozen blocks, fence append-mode, `token-new` spans, self-heal, degradation latch)
-- [ ] T0526 Stream segmenter + **fuzz** (`proptest`, ported from `invariant.test.mjs`)
+- [x] T0526 Stream segmenter + **fuzz** (`proptest`, ported from `invariant.test.mjs`) — `crates/ui/src/markdown/segmenter.rs`, ported from `static/js/streamingSegmenter.js`. `split_finalized` returns how many leading bytes of a growing reply are safe to freeze; `describe_open_fence` reports a still-open fence so the renderer can stream code in append mode. The safety check compares the render of the two sides against the render of the joined text rather than hand-coding a grammar, so loose lists, setext headings and blockquote continuations are caught by construction. A `proptest` drives the render-invariant over generated two-paragraph markdown. **Honest renderer difference recorded in the module docs:** the JS `markdown.js` turns `- a\n\n- b` into one loose `<ul>` so its cut check has a real case to catch, while `pulldown-cmark` emits two `<ul>`s and the same cut is already safe — so the check is a no-op for that input here, and a mutation making it always-true does not break the current suite. The proptest's render invariant is the real guard. Offsets are bytes, not UTF-16 code units; callers must treat them as opaque
 - [ ] T0527 Live thinking throttle (100 ms coalescing)
 - [ ] T0528 Per-session stream state (6 maps) + **generation counter** so a superseded preflight send bails before the POST
 - [ ] T0529 Chat composer + auto-escalation regex

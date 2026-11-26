@@ -21,8 +21,8 @@ pub use {
     app::{App, Head, Nonce, PREPAINT_SCRIPT},
     markdown::{
         BrowserOnlyHelper, ContentBlock, ENSURE_KATEX, ENSURE_MERMAID, MODEL_ENDPOINT_BUTTON,
-        RENDER_MATH, RENDER_MERMAID, SVGIFY_EMOJI, THINKING_EXPANSION, ThinkingBlocks,
-        common_markdown_to_html, create_collapsible, extract_thinking_blocks,
+        OpenFence, RENDER_MATH, RENDER_MERMAID, SVGIFY_EMOJI, THINKING_EXPANSION, ThinkingBlocks,
+        common_markdown_to_html, create_collapsible, describe_open_fence, extract_thinking_blocks,
         has_unclosed_think_tag, md_to_html, normalize_thinking_markup, process_with_thinking,
         render_content, sanitize_allowed_html, squash_outside_code, starts_with_reasoning_prefix,
     },

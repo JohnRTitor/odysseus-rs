@@ -2199,6 +2199,7 @@ dependencies = [
  "leptos_meta",
  "leptos_router",
  "odysseus-domain",
+ "proptest",
  "pulldown-cmark",
  "regex",
  "serde",

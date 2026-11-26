@@ -89,3 +89,4 @@ wasm-bindgen = { workspace = true, optional = true }
 # `cargo test` gets server-side rendering and `cargo leptos build` does not.
 [dev-dependencies]
 leptos = { workspace = true, features = ["ssr"] }
+proptest = { workspace = true }

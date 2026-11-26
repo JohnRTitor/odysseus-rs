@@ -22,6 +22,7 @@ pub mod disabled;
 mod escape;
 mod pipeline;
 mod sanitize;
+mod segmenter;
 mod thinking;
 
 pub use {
@@ -33,6 +34,7 @@ pub use {
         ContentBlock, common_markdown_to_html, md_to_html, render_content, squash_outside_code,
     },
     sanitize::sanitize_allowed_html,
+    segmenter::{OpenFence, describe_open_fence, split_finalized},
     thinking::{
         ThinkingBlocks, create_collapsible, extract_thinking_blocks, has_unclosed_think_tag,
         normalize_thinking_markup, process_with_thinking, starts_with_reasoning_prefix,
