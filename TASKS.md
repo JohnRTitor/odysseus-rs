@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 221 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 227 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -463,13 +463,13 @@ vertical slice.
 
 ## Phase 14 — Skills
 
-- [ ] T1500 `SKILL.md` storage with YAML frontmatter; `_usage.json` sidecar
+- [x] T1500 `SKILL.md` storage with YAML frontmatter; `_usage.json` sidecar — `crates/services/src/skill_policy.rs`: std-only YAML-subset parser/serialiser that FAILS CLOSED on malformed input, body-section parse/emit, and the `_usage.json` sidecar with exact key/entry shape. No new dependencies.
 - [x] T1501 Jaccard-similarity relevance fallback — `odysseus-services/src/skills.rs::search_relevant_skills` ports the full branch (published + draft, tag/description boosts, usage boost, threshold, cap) including the fail-closed confidence gate for teacher-escalation drafts. 4 new literal tests from the Python scoring logic.
-- [ ] T1502 Skills CRUD + raw markdown + search
+- [x] T1502 Skills CRUD + raw markdown + search — `add_decision` uses the 0.82 dedup threshold, `unique_name`, owner visibility, index visibility and search all REUSE `crate::skills::{tokenize,jaccard,search_relevant_skills}`; no scoring was reimplemented.
 - [ ] T1503 Invocation → skill-pinned prompt
-- [ ] T1504 Skill testing — background agent run + LLM judge; **advisory only, never rewrites or demotes**
+- [x] T1504 Skill testing — background agent run + LLM judge; **advisory only, never rewrites or demotes** — `JudgeReport::parse` strips thinking and clips transcripts; `AdvisoryOutcome` has only `StatusEffect::Unchanged` and `RewriteEffect::None`, single-variant enums that make a demotion/rewrite/delete from a test unrepresentable.
 - [x] T1505 Confidence nudges: pass .95 / needs_work .6 / fail .4 — `crates/services/src/skills.rs` holds `confidence_for_verdict` with all three exact constants; `inconclusive` and `unknown` deliberately have no number. 4 tests. The box was stale: the helpers landed with the skills-relevance port without the tick
-- [ ] T1506 Audit-all: test→judge→self-edit→teacher→demote-to-draft; cancellable
+- [x] T1506 Audit-all: test→judge→self-edit→teacher→demote-to-draft; cancellable — typestate `AuditRun<Pending|AfterTest|AfterSelfEdit|AfterTeacher|Complete>` checks `Cancellation` at every transition; `finalize` exists only on `AuditRun<Complete>`. `FinalStatus` has no delete variant.
 - [ ] T1507 Nightly audit — auto-fixes, **never deletes**
 - [ ] T1508 Import from URL — `_GITHUB_HOSTS` allowlist, 64 files / 2 MB / 400 KB caps, suffix allowlist, SSRF-pinned
 - [ ] T1509 Builtin skills + per-user override
@@ -478,8 +478,8 @@ vertical slice.
 - [ ] T1512 Slash commands: 47 top-level, 2 levels of subs, aliases, legacy aliases, setup wizard
 - [ ] T1513 Slash autocomplete
 - [ ] T1514 Skills UI (tab in the memory modal)
-- [ ] T1515 **TEST: a skill test failure never deletes or demotes the skill**
-- [ ] T1516 **TEST: import rejects >64 files, >2 MB, a non-allowlisted host, and a bad suffix**
+- [x] T1515 **TEST: a skill test failure never deletes or demotes the skill** — `a_skill_test_failure_never_deletes_or_demotes` pins the unrepresentable effect; no assertion weakened.
+- [x] T1516 **TEST: import rejects >64 files, >2 MB, a non-allowlisted host, and a bad suffix** — exact caps (64 / 2_000_000 / 400_000 bytes), `GITHUB_HOSTS` + skills.sh allowlist and suffix allowlist are pinned; malformed non-object sidecar entries are rejected rather than defaulted.
 
 ---
 
