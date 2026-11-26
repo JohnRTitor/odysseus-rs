@@ -94,7 +94,7 @@ fn a_created_endpoint_round_trips_every_column() {
         fetched.api_key.expose(&f.key).ok().flatten().as_deref(),
         Some("sk-secret")
     );
-    assert!(!created.created_at.is_empty(), "created_at must be stamped");
+    assert_ne!(created.created_at.len(), 0, "created_at must be stamped");
     assert_eq!(created.created_at, created.updated_at);
 }
 

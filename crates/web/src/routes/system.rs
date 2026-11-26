@@ -20,8 +20,14 @@ use {
 
 use crate::{AppState, identity::AuthContext, middleware::security::CspNonce};
 
-/// Application version, kept in step with the Python `APP_VERSION`.
-pub const APP_VERSION: &str = "0.1.0";
+/// Application version.
+///
+/// Re-exported from `odysseus-domain` rather than restated: the CLI, the API
+/// route and the Python source must all report the same version, and a second
+/// literal here would drift the moment one of them is bumped. The old local
+/// value was `"0.1.0"` while the Python's `APP_VERSION` and the CLI reported
+/// `"1.0.3"` — the API was telling users the wrong version.
+pub use odysseus_domain::constants::APP_VERSION;
 
 /// Liveness. Always 200 if the process is serving.
 ///

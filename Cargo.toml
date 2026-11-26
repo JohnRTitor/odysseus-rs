@@ -71,6 +71,14 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 ammonia = "4.2"
 regex = "1"
 
+# --- CLI ---
+# Both were already in the lock transitively, so making them direct costs no new
+# package. The CLI is a real user surface (`apps/odysseus-cli`), not a developer
+# convenience, so it gets a real argument parser and error chain rather than a
+# hand-rolled one.
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "env"] }
+anyhow = "1"
+
 # --- runtime ---
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "sync", "time", "signal"] }
 tokio-util = { version = "0.7", features = ["io"] }

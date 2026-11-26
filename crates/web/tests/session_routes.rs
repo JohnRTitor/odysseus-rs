@@ -1299,7 +1299,7 @@ async fn a_session_can_be_deleted() {
         .send(harness.request("alice", "GET", "/api/sessions"))
         .await;
     let body = json_of(response).await;
-    assert!(body.as_array().expect("a list").is_empty(), "{body}");
+    assert_eq!(body.as_array().expect("a list").len(), 0, "{body}");
 }
 
 /// The beacon delete is the same delete.
@@ -1317,7 +1317,7 @@ async fn the_beacon_delete_is_the_same_delete() {
         .send(harness.request("alice", "GET", "/api/sessions"))
         .await;
     let body = json_of(response).await;
-    assert!(body.as_array().expect("a list").is_empty(), "{body}");
+    assert_eq!(body.as_array().expect("a list").len(), 0, "{body}");
 }
 
 /// The bulk delete skips what the caller may not touch.

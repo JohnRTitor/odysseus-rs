@@ -418,10 +418,6 @@ mod tests {
 
     // These are exact literal constants from the Python test suite, not
     // computed values, so exact equality is the intended assertion.
-    #[expect(
-        clippy::float_cmp,
-        reason = "expectations are exact literals from the Python test suite"
-    )]
     #[test]
     fn recency_matches_the_python_oracle() {
         assert_eq!(recency_score(None, NOW), 0.0);
@@ -598,10 +594,6 @@ mod tests {
 
     // These are exact literal constants from the Python test suite, not
     // computed values, so exact equality is the intended assertion.
-    #[expect(
-        clippy::float_cmp,
-        reason = "expectations are exact literals from the Python test suite"
-    )]
     #[test]
     fn equal_scores_keep_input_order() {
         let results = [

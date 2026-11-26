@@ -1791,10 +1791,6 @@ mod tests {
         );
     }
 
-    #[expect(
-        clippy::float_cmp,
-        reason = "the timing policy clamps to exact constants; a tolerance would hide a changed bound"
-    )]
     #[test]
     fn timing_policy_is_pinned() {
         assert_eq!(adaptive_sleep_secs(None), DEFAULT_SLEEP_SECS);
@@ -1904,10 +1900,6 @@ mod tests {
     );
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "recorded outputs are exact constants; a tolerance would hide a changed bound"
-    )]
     fn every_recorded_oracle_case_matches_production_code() {
         for line in ORACLE_CASES.lines() {
             let fields: Vec<&str> = line.split('|').collect();
@@ -1950,10 +1942,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "the state machine returns the exact grace and clamp constants"
-    )]
     fn scheduler_state_is_a_clockless_two_phase_machine() {
         let initial = SchedulerState::default();
         assert_eq!(initial.phase, SchedulerPhase::StartupGrace);

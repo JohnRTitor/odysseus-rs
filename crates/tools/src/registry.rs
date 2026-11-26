@@ -181,7 +181,7 @@ mod tests {
     fn registry_declares_all_native_schemas() {
         let registry = ToolRegistry::default();
         assert_eq!(registry.len(), 71);
-        assert!(!registry.is_empty());
+        assert_ne!(registry.len(), 0);
         assert_eq!(registry.names().count(), 71);
         let bash = registry.schema("bash").expect("bash is declared");
         assert_eq!(bash.required, &["command"]);

@@ -52,7 +52,7 @@ fn plant(
 /// Enrols `alice` and returns her backup codes.
 fn enrol(auth: &AuthStore) -> Result<Vec<String>, Box<dyn Error>> {
     let (secret, uri) = auth.totp_generate_secret("alice")?;
-    assert!(!secret.is_empty(), "a secret must be returned to scan");
+    assert_ne!(secret.len(), 0, "a secret must be returned to scan");
     assert!(uri.starts_with("otpauth://totp/Odysseus:alice"), "{uri}");
 
     let code = totp::current_code(&totp::parse_secret(&secret)?, NOW)?;
@@ -65,7 +65,7 @@ fn enrol(auth: &AuthStore) -> Result<Vec<String>, Box<dyn Error>> {
 fn a_fresh_user_has_no_second_factor() -> TestResult {
     let (_dir, auth) = with_alice()?;
     assert!(!auth.totp_enabled("alice")?);
-    assert!(auth.totp_remaining_backup_codes("alice")?.is_empty());
+    assert_eq!(auth.totp_remaining_backup_codes("alice")?.len(), 0);
     Ok(())
 }
 
@@ -76,7 +76,7 @@ fn generating_a_secret_does_not_enable_two_factor() -> TestResult {
     let (_dir, auth) = with_alice()?;
     let (secret, uri) = auth.totp_generate_secret("alice")?;
 
-    assert!(!secret.is_empty());
+    assert_ne!(secret.len(), 0);
     assert!(uri.contains("issuer=Odysseus"), "{uri}");
     assert!(
         !auth.totp_enabled("alice")?,
@@ -386,7 +386,7 @@ fn disabling_with_the_password_clears_the_secrets_and_the_flag_together() -> Tes
     assert!(user.totp_secret.is_none(), "the secret must be cleared");
     assert!(user.totp_secret_pending.is_none());
     assert!(user.totp_backup_codes.is_none(), "codes must be cleared");
-    assert!(auth.totp_remaining_backup_codes("alice")?.is_empty());
+    assert_eq!(auth.totp_remaining_backup_codes("alice")?.len(), 0);
 
     let raw = std::fs::read_to_string(auth.auth_path())?;
     for leaked in ["totp_secret", "totp_secret_pending", "totp_backup_codes"] {

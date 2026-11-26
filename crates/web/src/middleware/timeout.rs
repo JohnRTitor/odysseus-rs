@@ -210,10 +210,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "asserting a compile-time constant equals its documented value is the intent"
-    )]
+    // Asserting a compile-time constant equals its documented value is the intent.
     fn default_timeout_matches_the_python_default() {
         assert_eq!(DEFAULT_TIMEOUT_SECONDS, 45.0);
         let unset = timeout_from_env();

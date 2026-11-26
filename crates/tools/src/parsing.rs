@@ -3052,7 +3052,7 @@ mod tests {
             vec![ToolBlock::new("read_file", "notes/todo.md")]
         );
         // The native-parser gate disables Pattern 1 in both directions.
-        assert!(parse_tool_blocks(fenced, true).is_empty());
+        assert_eq!(parse_tool_blocks(fenced, true).len(), 0);
         assert_eq!(strip_tool_blocks(fenced, true), fenced);
 
         let around = "Opening file:\n```bash\nread_file \"notes/todo.md\"\n```\nDone.";
@@ -3071,17 +3071,17 @@ mod tests {
     fn malformed_and_nested_fences_stay_inert() {
         // Info-string metadata after a code fence is not inline JSON args.
         let metadata = "```python id=\"abc\"\nprint(\"hello\")\n```";
-        assert!(parse_tool_blocks(metadata, false).is_empty());
+        assert_eq!(parse_tool_blocks(metadata, false).len(), 0);
         assert_eq!(strip_tool_blocks(metadata, false), metadata);
 
         // A longer tag must not prefix-match a tool fence.
         let longer = "```python3\nprint(1)\n```";
-        assert!(parse_tool_blocks(longer, false).is_empty());
+        assert_eq!(parse_tool_blocks(longer, false).len(), 0);
         assert_eq!(strip_tool_blocks(longer, false), longer);
 
         // Non-JSON inline args keep the fence inert.
         let bad = "```web_search {not json}\nfoo\n```";
-        assert!(parse_tool_blocks(bad, false).is_empty());
+        assert_eq!(parse_tool_blocks(bad, false).len(), 0);
         assert_eq!(strip_tool_blocks(bad, false), bad);
 
         // Empty fence for a no-arg built-in email tool still dispatches.
@@ -3151,7 +3151,7 @@ mod tests {
 
         // A JSON-looking body that does not decode never falls through to XML.
         let malformed = "<tool_call>{\"name\": \"write_file\", \"arguments\": {broken json <invoke name=\"bash\"><parameter name=\"command\">echo unsafe</parameter></invoke></tool_call>";
-        assert!(parse_tool_blocks(malformed, false).is_empty());
+        assert_eq!(parse_tool_blocks(malformed, false).len(), 0);
     }
 
     #[test]
@@ -3169,11 +3169,11 @@ mod tests {
         );
 
         let unknown_xml = "<invoke name=\"super_secret_tool\"><parameter name=\"arg1\">value1</parameter></invoke>";
-        assert!(parse_tool_blocks(unknown_xml, false).is_empty());
+        assert_eq!(parse_tool_blocks(unknown_xml, false).len(), 0);
 
         let unknown_tc =
             "[TOOL_CALL] {tool => \"mega_blast\", command => \"run energy\"} [/TOOL_CALL]";
-        assert!(parse_tool_blocks(unknown_tc, false).is_empty());
+        assert_eq!(parse_tool_blocks(unknown_tc, false).len(), 0);
     }
 
     #[test]
@@ -3190,10 +3190,10 @@ mod tests {
         );
 
         let no_name = "Here is a saved search config:\n\n{\"query\":\"private customer name\"}";
-        assert!(parse_tool_blocks(no_name, false).is_empty());
+        assert_eq!(parse_tool_blocks(no_name, false).len(), 0);
 
         let gated = "Need to do web_search for best chocolate chip cookies.\n\n{\"query\":\"best chocolate chip cookie recipe\"}";
-        assert!(parse_tool_blocks(gated, true).is_empty());
+        assert_eq!(parse_tool_blocks(gated, true).len(), 0);
         assert_eq!(
             parse_tool_blocks(gated, false),
             vec![ToolBlock::new(
@@ -3221,7 +3221,7 @@ mod tests {
         );
 
         let unknown = "Nope.\n<function_model>\n<function_call>launch_missiles</function_call>\n<parameters>{\"target\": \"moon\"}</parameters>\n</function_model>";
-        assert!(parse_tool_blocks(unknown, true).is_empty());
+        assert_eq!(parse_tool_blocks(unknown, true).len(), 0);
         assert_eq!(strip_tool_blocks(unknown, true), "Nope.");
 
         let leaked = "{\"function\":{\"arguments\":\"{\\\"action\\\":\\\"search\\\",\\\"tex\\\":\\\"hi\\\"}\",\"name\":\"manage_memory\"},\"id\":\"call_memory_search1\",\"type\":\"function\"}]</|assistan|Done.";

@@ -194,8 +194,11 @@ mod tests {
 
     #[test]
     fn an_empty_secret_is_recognised() {
-        assert!(OAuthSecret::new("").is_empty());
-        assert!(!OAuthSecret::new("x").is_empty());
+        // `OAuthSecret` is a newtype with a redacting `Debug`; it has no `len`,
+        // so assert through the exposed string rather than changing the type to
+        // satisfy a lint. The secret used here is a test fixture, not a real one.
+        assert_eq!(OAuthSecret::new("").expose(), "");
+        assert_ne!(OAuthSecret::new("x").expose(), "");
     }
 
     #[test]

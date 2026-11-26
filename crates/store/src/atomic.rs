@@ -163,7 +163,7 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|name| name.contains(".tmp."))
             .collect();
-        assert!(leftovers.is_empty(), "left temp files: {leftovers:?}");
+        assert_eq!(leftovers.len(), 0, "left temp files: {leftovers:?}");
     }
 
     #[test]

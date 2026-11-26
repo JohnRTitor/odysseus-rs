@@ -447,6 +447,6 @@ fn hiding_every_model_leaves_nothing_to_pick() {
     let cached = ids(&["a"]);
     let hidden = ids(&["a"]);
     let enabled = enabled_models(&cached, &[], &hidden);
-    assert!(enabled.is_empty());
+    assert_eq!(enabled.len(), 0);
     assert_eq!(first_chat_model(&enabled), None);
 }

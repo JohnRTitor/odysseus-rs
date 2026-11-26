@@ -184,7 +184,7 @@ async fn system_and_tool_messages_are_not_searchable() -> Result<(), Box<dyn Err
     let hits = SessionSearch::new(store)
         .search("hidden", &options())
         .await?;
-    assert!(hits.is_empty(), "system and tool roles must be excluded");
+    assert_eq!(hits.len(), 0, "system and tool roles must be excluded");
     Ok(())
 }
 
@@ -304,7 +304,7 @@ async fn a_query_of_only_punctuation_does_not_error() -> Result<(), Box<dyn Erro
         let hits = SessionSearch::new(store.clone())
             .search(query, &options())
             .await?;
-        assert!(hits.is_empty(), "{query:?} must not match anything");
+        assert_eq!(hits.len(), 0, "{query:?} must not match anything");
     }
     Ok(())
 }
@@ -514,7 +514,7 @@ async fn fts_operator_syntax_cannot_reach_the_match_expression() -> Result<(), B
         let hits = SessionSearch::new(store.clone())
             .search(hostile, &options())
             .await?;
-        assert!(hits.is_empty(), "{hostile:?} must not match or error");
+        assert_eq!(hits.len(), 0, "{hostile:?} must not match or error");
     }
     Ok(())
 }
@@ -533,7 +533,7 @@ async fn an_empty_or_blank_query_finds_nothing() -> Result<(), Box<dyn Error>> {
         let indexed = SessionSearch::new(store.clone())
             .search(query, &options())
             .await?;
-        assert!(indexed.is_empty(), "fts: {query:?} must find nothing");
+        assert_eq!(indexed.len(), 0, "fts: {query:?} must find nothing");
         let fallback = SessionSearch::like_only(store.clone())
             .search(query, &options())
             .await?;

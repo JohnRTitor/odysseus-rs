@@ -486,7 +486,7 @@ fn a_400_is_not_retried_through_the_real_transport() {
         }
     );
     assert_eq!(server.request_count(), 1, "a 400 must not be retried");
-    assert!(backoff.delays().is_empty(), "a 400 must not wait");
+    assert_eq!(backoff.delays().len(), 0, "a 400 must not wait");
 }
 
 /// A refused connection is a connect failure.

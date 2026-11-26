@@ -362,5 +362,5 @@ fn a_base_with_a_query_is_a_validation_error_not_a_probe() {
 #[test]
 fn probe_headers_are_stable_and_absent_when_there_is_no_key() {
     assert_eq!(probe_headers(Some("k")).len(), 1);
-    assert!(probe_headers(None).is_empty());
+    assert_eq!(probe_headers(None).len(), 0);
 }

@@ -1077,7 +1077,7 @@ mod tests {
 
         assert_eq!(tasks.list(Some("alice"), None).expect("list").len(), 1);
         assert_eq!(tasks.list(Some("bob"), None).expect("list").len(), 1);
-        assert!(tasks.list(Some("carol"), None).expect("list").is_empty());
+        assert_eq!(tasks.list(Some("carol"), None).expect("list").len(), 0);
         // Single-user mode deliberately sees every row.
         assert_eq!(tasks.list(None, None).expect("list").len(), 2);
         assert!(tasks.get(None, &alice.id).is_ok());
@@ -1251,9 +1251,9 @@ mod tests {
         let skipped = tasks
             .due(Some("alice"), due_now, &[early.id.as_str()], 10)
             .expect("due");
-        assert!(skipped.is_empty(), "executing ids are excluded");
+        assert_eq!(skipped.len(), 0, "executing ids are excluded");
         assert_eq!(tasks.due(None, due_now, &[], 10).expect("due").len(), 2);
-        assert!(tasks.due(None, due_now, &[], 0).expect("due").is_empty());
+        assert_eq!(tasks.due(None, due_now, &[], 0).expect("due").len(), 0);
         assert!(later.next_run > early.next_run);
         assert_ne!(other.owner.as_deref(), Some("alice"));
     }

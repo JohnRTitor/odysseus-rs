@@ -1709,8 +1709,8 @@ mod tests {
 
     #[test]
     fn probe_headers_omit_an_empty_key() {
-        assert!(probe_headers(None).is_empty());
-        assert!(probe_headers(Some("   ")).is_empty());
+        assert_eq!(probe_headers(None).len(), 0);
+        assert_eq!(probe_headers(Some("   ")).len(), 0);
         assert_eq!(
             probe_headers(Some("k"))
                 .get("Authorization")

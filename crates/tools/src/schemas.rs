@@ -1654,7 +1654,7 @@ mod tests {
                 .find(|schema| schema.name == *name)
                 .expect("schema table contains every case name");
             assert_eq!(schema.required, *required, "{name}");
-            assert!(!schema.description.is_empty(), "{name}");
+            assert_ne!(schema.description.len(), 0, "{name}");
             let params = json::parse(schema.parameters_json)
                 .expect("generated parameters_json is valid JSON");
             assert_eq!(

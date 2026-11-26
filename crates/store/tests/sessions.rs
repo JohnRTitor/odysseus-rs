@@ -741,7 +741,7 @@ fn the_cache_never_exceeds_its_capacity() {
         );
     }
     assert_eq!(cache.len(), CAP, "a full cache settles at exactly its cap");
-    assert!(!cache.is_empty());
+    assert_ne!(cache.len(), 0);
 }
 
 /// Eviction is least-recently-used, not arbitrary.
@@ -816,7 +816,7 @@ fn a_cache_hit_and_miss_are_distinguishable() {
     assert!(!cache.remove("present"), "removing it twice reports false");
     cache.insert(meta("x"));
     cache.clear();
-    assert!(cache.is_empty());
+    assert_eq!(cache.len(), 0);
 }
 
 /// Reading through the store populates the cache, and a write invalidates it.

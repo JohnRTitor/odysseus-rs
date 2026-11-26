@@ -158,7 +158,7 @@ fn unreachable_and_failing_targets_are_skipped_quietly() {
             ..ScanOptions::default()
         },
     );
-    assert!(result.items.is_empty(), "a 200 with no models is not a hit");
+    assert_eq!(result.items.len(), 0, "a 200 with no models is not a hit");
 }
 
 /// LM Studio is identified by its native API even on a non-default port.
@@ -410,7 +410,7 @@ fn the_configured_timeout_reaches_every_request() {
         },
     );
     let timeouts = transport.timeouts.borrow();
-    assert!(!timeouts.is_empty());
+    assert_ne!(timeouts.len(), 0);
     assert!(timeouts.iter().all(|t| *t == timeout), "{timeouts:?}");
 }
 
@@ -475,7 +475,7 @@ fn warmup_urls_swap_the_chat_path_for_the_cheap_probe() {
         .map(str::into_string)
         .collect();
     assert_eq!(urls, ["http://h:8000/v1/models"]);
-    assert!(result.warmup_ping_urls(0).is_empty(), "limit is honoured");
+    assert_eq!(result.warmup_ping_urls(0).len(), 0, "limit is honoured");
 }
 
 /// A custom port from a provider env var is scanned even though it is not

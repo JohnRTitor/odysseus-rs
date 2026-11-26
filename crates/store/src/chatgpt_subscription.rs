@@ -731,7 +731,7 @@ mod tests {
         ] {
             let rendered = error.to_string();
             assert!(!rendered.contains("tok"), "{rendered}");
-            assert!(!rendered.is_empty());
+            assert_ne!(rendered.len(), 0);
         }
     }
 
@@ -930,7 +930,7 @@ mod tests {
 
     #[test]
     fn a_non_object_payload_yields_no_models() {
-        assert!(parse_model_slugs(&serde_json::json!({})).is_empty());
-        assert!(parse_model_slugs(&serde_json::json!({"models": "nope"})).is_empty());
+        assert_eq!(parse_model_slugs(&serde_json::json!({})).len(), 0);
+        assert_eq!(parse_model_slugs(&serde_json::json!({"models": "nope"})).len(), 0);
     }
 }

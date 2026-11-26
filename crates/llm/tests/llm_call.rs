@@ -199,7 +199,7 @@ fn a_rejected_request_is_not_retried() {
         "{result:?}"
     );
     assert_eq!(transport.attempts(), 1, "a 400 must not be retried");
-    assert!(backoff.delays().is_empty(), "a 400 must not wait");
+    assert_eq!(backoff.delays().len(), 0, "a 400 must not wait");
 }
 
 /// A 500 is not retried either.

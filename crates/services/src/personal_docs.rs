@@ -739,7 +739,7 @@ mod tests {
     /// long single token and overlapping sentence carry-over.
     #[test]
     fn chunking_matches_the_python_oracle() {
-        assert!(split_into_chunks("", 1000, 200).is_empty());
+        assert_eq!(split_into_chunks("", 1000, 200).len(), 0);
         assert_eq!(
             split_into_chunks("hello world", 1000, 200),
             vec!["hello world"]
@@ -823,7 +823,7 @@ mod tests {
 
     #[test]
     fn char_chunking_matches_python_edge_cases() {
-        assert!(split_chunks("   ", 1000, 200).is_empty());
+        assert_eq!(split_chunks("   ", 1000, 200).len(), 0);
         assert_eq!(split_chunks("hello world", 1000, 200), vec!["hello world"]);
         assert_eq!(split_chunks("  hi  ", 1000, 200), vec!["hi"]);
         assert_eq!(split_chunks(&"x".repeat(1000), 1000, 200).len(), 1);
@@ -844,7 +844,7 @@ mod tests {
             vec![3, 3, 3, 1]
         );
         // A zero size would hang the Python loop; it must not hang here.
-        assert!(split_chunks("abc", 0, 0).is_empty());
+        assert_eq!(split_chunks("abc", 0, 0).len(), 0);
     }
 
     #[test]
@@ -860,7 +860,7 @@ mod tests {
         assert_eq!(split_into_chunks(text, 0, 0), vec![text]);
         assert_eq!(split_into_chunks(text, 4, 4), vec![text]);
         let chunks = split_into_chunks(&"x".repeat(50), 10, 10);
-        assert!(!chunks.is_empty());
+        assert_ne!(chunks.len(), 0);
     }
 
     #[test]

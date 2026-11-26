@@ -93,7 +93,7 @@ mod tests {
         assert_eq!(ENSURE_MERMAID.name, "ensureMermaid");
         assert_eq!(ENSURE_KATEX.name, "ensureKatex");
         for helper in all() {
-            assert!(!helper.name.is_empty());
+            assert_ne!(helper.name.len(), 0);
             assert!(!helper.reason.is_empty(), "{} has no reason", helper.name);
         }
     }

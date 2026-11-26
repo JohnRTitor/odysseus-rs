@@ -795,8 +795,8 @@ mod tests {
         ]})));
         assert_eq!(refs.len(), 1);
         assert_eq!(refs[0]["attachment_id"], json!("a1"));
-        assert!(attachment_refs_from_metadata(None).is_empty());
-        assert!(attachment_refs_from_metadata(Some(&json!({"attachments": "no"}))).is_empty());
+        assert_eq!(attachment_refs_from_metadata(None).len(), 0);
+        assert_eq!(attachment_refs_from_metadata(Some(&json!({"attachments": "no"}))).len(), 0);
     }
 
     #[test]

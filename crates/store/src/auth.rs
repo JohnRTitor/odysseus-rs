@@ -3884,7 +3884,7 @@ mod tests {
     fn a_missing_auth_file_reads_as_not_configured() {
         let (_dir, store) = store();
         assert!(!store.is_configured().expect("configured"));
-        assert!(store.load_auth().expect("load").users.is_empty());
+        assert_eq!(store.load_auth().expect("load").users.len(), 0);
     }
 
     #[test]

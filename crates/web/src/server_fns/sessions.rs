@@ -452,7 +452,8 @@ mod tests {
         gw.set_archived(created.id.clone(), true)
             .await
             .expect("archive");
-        assert!(gw.list().await.expect("list").is_empty());
+        let listed = gw.list().await.expect("list");
+        assert_eq!(listed, Vec::new());
         let meta: Option<SessionMeta> = sessions.get(&created.id).await.expect("get");
         assert!(meta.expect("row survives").archived);
     }

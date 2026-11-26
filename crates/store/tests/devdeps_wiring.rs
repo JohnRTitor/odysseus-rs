@@ -44,7 +44,7 @@ proptest! {
     #[test]
     fn splitting_arbitrary_stored_text_never_panics(raw in ".{0,64}") {
         let scopes = split_scopes(Some(&raw));
-        prop_assert!(!scopes.is_empty(), "split_scopes must never return empty");
+        prop_assert_ne!(scopes.len(), 0, "split_scopes must never return empty");
         prop_assert!(scopes.iter().all(|s| !s.as_str().is_empty()));
     }
 }

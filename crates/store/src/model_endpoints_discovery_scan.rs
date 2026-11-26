@@ -491,7 +491,7 @@ mod tests {
             !hosts.iter().any(|h| h.as_ref() == "100.64.0.1"),
             "manual hosts suppress Tailscale discovery"
         );
-        assert!(ports.is_empty());
+        assert_eq!(ports.len(), 0);
     }
 
     #[test]
@@ -513,7 +513,7 @@ mod tests {
         assert_eq!(hosts.len(), 2);
         assert_eq!(hosts[0].as_ref(), "localhost");
         assert_eq!(hosts[1].as_ref(), "host.docker.internal");
-        assert!(ports.is_empty());
+        assert_eq!(ports.len(), 0);
     }
 
     #[test]
@@ -539,7 +539,7 @@ mod tests {
             1,
             "no duplicate host"
         );
-        assert!(ports.is_empty(), "1234 is already well known");
+        assert_eq!(ports.len(), 0, "1234 is already well known");
     }
 
     #[test]
@@ -588,8 +588,8 @@ mod tests {
             2,
             "some servers return a bare list"
         );
-        assert!(model_ids_from(r#"{"data":[]}"#).is_empty());
-        assert!(model_ids_from("not json").is_empty());
+        assert_eq!(model_ids_from(r#"{"data":[]}"#).len(), 0);
+        assert_eq!(model_ids_from("not json").len(), 0);
     }
 
     #[test]

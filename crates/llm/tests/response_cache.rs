@@ -660,5 +660,5 @@ fn the_cache_is_safe_under_concurrency() {
         handle.join().expect("the writer thread finished");
     }
 
-    assert!(!cache.is_empty(), "the writers stored their replies");
+    assert_ne!(cache.len(), 0, "the writers stored their replies");
 }

@@ -540,7 +540,7 @@ async fn the_owner_of_a_new_task_session_is_the_one_given() -> Result<(), Box<dy
 
     // And the row is in bob's list, not alice's.
     let alice = sessions.list_enriched("alice").await?;
-    assert!(alice.is_empty(), "the session is not alice's");
+    assert_eq!(alice.len(), 0, "the session is not alice's");
     let bob = sessions.list_enriched("bob").await?;
     assert_eq!(bob.len(), 1);
     Ok(())

@@ -84,10 +84,7 @@ mod tests {
     use super::{DEFAULT_SLOW_SECONDS, NEVER_REPORTED, threshold_from_env};
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "asserting a compile-time constant equals its documented value is the intent"
-    )]
+    // Asserting a compile-time constant equals its documented value is the intent.
     fn default_threshold_matches_the_python_default() {
         assert_eq!(DEFAULT_SLOW_SECONDS, 0.75);
         assert!(threshold_from_env().as_secs_f64() > 0.0);

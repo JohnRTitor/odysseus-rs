@@ -2245,7 +2245,7 @@ mod tests {
             .create_blocking(new_token("n8n", "ghost"), &owners(&tokens()))
             .expect_err("must refuse");
         assert!(matches!(err, TokenError::UnknownOwner(_)), "{err:?}");
-        assert!(api.list_blocking("ghost").expect("list").is_empty());
+        assert_eq!(api.list_blocking("ghost").expect("list").len(), 0);
     }
 
     #[test]
@@ -2603,7 +2603,7 @@ mod tests {
             )
             .expect_err("must refuse");
         assert!(matches!(err, TokenError::UnknownScope(_)), "{err:?}");
-        assert!(api.list_blocking("alice").expect("list").is_empty());
+        assert_eq!(api.list_blocking("alice").expect("list").len(), 0);
     }
 
     // -- the cache ----------------------------------------------------------
@@ -2921,7 +2921,7 @@ mod tests {
             .expect("create");
         assert_eq!(api.list_blocking("alice").expect("list").len(), 1);
         assert_eq!(api.list_blocking("bob").expect("list").len(), 1);
-        assert!(api.list_blocking("root").expect("list").is_empty());
+        assert_eq!(api.list_blocking("root").expect("list").len(), 0);
         // Case-insensitive, like every other username lookup.
         assert_eq!(api.list_blocking("ALICE").expect("list").len(), 1);
     }
@@ -2955,7 +2955,7 @@ mod tests {
             .expect("create");
 
         assert_eq!(api.delete_for_owner_blocking("alice").expect("delete"), 3);
-        assert!(api.list_blocking("alice").expect("list").is_empty());
+        assert_eq!(api.list_blocking("alice").expect("list").len(), 0);
         assert_eq!(
             api.list_blocking("bob").expect("list").len(),
             1,

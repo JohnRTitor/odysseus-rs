@@ -180,7 +180,7 @@ async fn the_inline_script_nonce_matches_the_csp_header() {
         .filter(|n| !n.is_empty())
         .unwrap_or("");
 
-    assert!(!header_nonce.is_empty(), "no nonce in script-src: {csp}");
+    assert_ne!(header_nonce.len(), 0, "no nonce in script-src: {csp}");
     assert!(
         body.contains(&format!("nonce=\"{header_nonce}\"")),
         "the inline script must carry the nonce script-src authorises; \
@@ -317,7 +317,7 @@ async fn the_served_page_contains_nothing_the_tightened_policy_blocks() {
         .and_then(|rest| rest.split('\'').next())
         .filter(|n| !n.is_empty())
         .unwrap_or("");
-    assert!(!nonce.is_empty(), "no nonce in script-src: {csp}");
+    assert_ne!(nonce.len(), 0, "no nonce in script-src: {csp}");
 
     let scripts = body.matches("<script").count();
     let nonced = body.matches(&format!("nonce=\"{nonce}\"")).count();

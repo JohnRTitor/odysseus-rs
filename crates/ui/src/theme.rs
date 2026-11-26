@@ -461,10 +461,6 @@ mod tests {
 
     // Exact zero is the assertion: the JS assigns literal `0` in the achromatic
     // branch, and the point is that no arithmetic ran at all.
-    #[expect(
-        clippy::float_cmp,
-        reason = "the achromatic branch assigns literal zeros; asserting they are exactly zero is the property"
-    )]
     #[test]
     fn an_achromatic_colour_has_zero_hue_and_zero_saturation() {
         // The `mx === mn` branch of `h2hsl`. A grey has no hue, and the script

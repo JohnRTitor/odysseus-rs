@@ -384,7 +384,7 @@ mod tests {
         for owner in [None, Some("")] {
             let result = analyze_topics(&sessions, owner);
             assert_eq!(result, TopicAnalysis::default());
-            assert!(result.topics.is_empty());
+            assert_eq!(result.topics.len(), 0);
             assert_eq!(result.total_topics, 0);
         }
     }
@@ -437,10 +437,10 @@ mod tests {
             Some("alice"),
             &["Can you send me an email again about the rain? I will wait."],
         )];
-        assert!(analyze_topics(&sessions, Some("alice")).topics.is_empty());
+        assert_eq!(analyze_topics(&sessions, Some("alice")).topics.len(), 0);
 
         let sessions = [session("s1", Some("alice"), &["pythonic coding"])];
-        assert!(analyze_topics(&sessions, Some("alice")).topics.is_empty());
+        assert_eq!(analyze_topics(&sessions, Some("alice")).topics.len(), 0);
 
         let content = "épython and pythoné and python";
         assert!(contains_keyword(content, "python"));

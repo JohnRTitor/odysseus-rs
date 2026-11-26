@@ -279,10 +279,6 @@ mod tests {
 
     // The expected values are exact literal constants from the Python source,
     // so exact equality is the right assertion here (not a tolerance).
-    #[expect(
-        clippy::float_cmp,
-        reason = "expectations are exact literal constants copied from the Python source"
-    )]
     #[test]
     fn jaccard_matches_the_python_oracle() {
         let left = ["a", "b"].into_iter().map(str::to_owned).collect();
@@ -297,10 +293,6 @@ mod tests {
         assert_eq!(jaccard(&left, &same), 1.0);
     }
 
-    #[expect(
-        clippy::float_cmp,
-        reason = "expectations are exact literal constants copied from the Python source"
-    )]
     #[test]
     fn frontmatter_float_coercion_fails_closed() {
         assert_eq!(to_float(Some("0.75"), 0.0), 0.75);
@@ -314,10 +306,6 @@ mod tests {
     /// Oracle: the scoring branch of `SkillsManager.search` for representative
     /// skills. The tag `ai` must not boost an `email` query, while a description
     /// containing the whole query gets the 0.6 floor and the 1.05 usage boost.
-    #[expect(
-        clippy::float_cmp,
-        reason = "expectations are exact literals computed from the Python scoring branch"
-    )]
     #[test]
     fn relevance_scores_match_the_python_oracle() {
         let mut matching = skill("email drafts", "draft emails quickly", &["email"]);
@@ -345,9 +333,9 @@ mod tests {
         let selected = search_relevant_skills("email draft", &skills, 0.3, 5, 0.0);
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].name, "email drafts");
-        assert!(search_relevant_skills("email draft", &skills, 9.0, 5, 0.0).is_empty());
-        assert!(search_relevant_skills("   ", &skills, 0.0, 5, 0.0).is_empty());
-        assert!(search_relevant_skills("email", &[], 0.0, 5, 0.0).is_empty());
+        assert_eq!(search_relevant_skills("email draft", &skills, 9.0, 5, 0.0).len(), 0);
+        assert_eq!(search_relevant_skills("   ", &skills, 0.0, 5, 0.0).len(), 0);
+        assert_eq!(search_relevant_skills("email", &[], 0.0, 5, 0.0).len(), 0);
         assert_eq!(
             search_relevant_skills("email draft", &skills, 0.0, 1, 0.0).len(),
             1

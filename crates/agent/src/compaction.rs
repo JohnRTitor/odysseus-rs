@@ -758,7 +758,7 @@ mod tests {
 
     #[test]
     fn sanitizes_tool_messages() {
-        assert!(sanitize_tool_messages(&[json!({"role": "tool", "content": "orphan"})]).is_empty());
+        assert_eq!(sanitize_tool_messages(&[json!({"role": "tool", "content": "orphan"})]).len(), 0);
         let kept = sanitize_tool_messages(&[
             json!({"role": "assistant", "content": "calling", "tool_calls": [{"function": {"name": "n"}}]}),
             json!({"role": "tool", "content": "r1"}),
@@ -774,7 +774,7 @@ mod tests {
         let dropped = sanitize_tool_messages(&[
             json!({"role": "assistant", "content": "  ", "tool_calls": [{"function": {"name": "n"}}]}),
         ]);
-        assert!(dropped.is_empty());
+        assert_eq!(dropped.len(), 0);
     }
 
     #[test]
