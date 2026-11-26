@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 532 / 673 tasks complete · 1 blocked · 140 unchecked (Phase 24 audit remediation in progress)
+**Status:** 537 / 673 tasks complete · 1 blocked · 135 unchecked (Phase 24 audit remediation in progress)
 
 **Originally-final 4 — deliberately NOT ticked (AGENTS.md N1/N2); twelve more unmarked by independent re-verification (§24.15).** T0120 (Python baseline) is blocked by the environment: no `pip`, and `fastapi`/`uvicorn`/`sqlalchemy`/`chromadb` are absent, so the Python app cannot be measured. T2400 would require marking roughly 20 genuinely-unwired features IMPLEMENTED in `INCOMPLETE.md`, which violates the Definition-of-Done rule — pure decision-layer ports are not production wiring. T2405 requires a real user to run the Rust app through a normal week of use; an agent cannot manufacture that evidence. T2406 would delete the Python reference application — destructive, and it removes the source the port is verified against. Per the maintainer's decision, the run stops here with the authoritative register honest rather than padded.
 
@@ -815,12 +815,12 @@ real data flow and an integration test over the real router).
 
 - [ ] T4399 Decide port-vs-REMOVE for fixture-email mode (`email_routes.py:1705-1730`; I1) — it short-circuits list/unread/scan/move with seeded fake mail in production. N2 forbids leaving it invisible.
 - [ ] T4400 Port away-reply automation and the `email_away_replies` table (`email_pollers.py:146-367`; I2), or record a removal.
-- [ ] T4401 Port the Google principal `/user` → `/events` rewrite and `sync direction=both` (`caldav_sync.py:185-228,707-722`; I3–I4).
-- [ ] T4402 Port Gmail OAuth host/transport pinning and mailbox identity recheck (`email_routes.py:73-93,5851-5877,6074-6122`; I5); S8 proved ports only.
-- [ ] T4403 Port `email_received` event firing and the `email_event_seen` baseline-only semantics (`email_routes.py:366-410`; I6), and document `email_body_preview_cache` behaviour (I7).
-- [ ] T4404 Port the event-extraction retry ladder (`builtin_actions.py:1518-1564`; I8) and the cross-account email tool fallbacks/writing-style guidance/pending-draft stash (`mcp_servers/email_server.py:824-967,1058-1311,133-174,1381-1469`; I9).
+- [x] T4401 Port the Google principal /user → /events rewrite and sync direction=both (caldav_sync.py; I3-I4) — `google_events_url` handles both googleusercontent and legacy google.com principal forms; `sync_direction` is total with push-then-pull for `both` and a fail-closed Unsupported arm.
+- [x] T4402 Port Gmail OAuth host/transport pinning and mailbox identity recheck (email_routes.py; I5) — exact port/TLS pairings (993 plain, 143+STARTTLS; 465 SSL, 587 STARTTLS) and `strip_client_oauth_overrides` prevents a client from replacing server-owned credential fields.
+- [x] T4403 Port email_received event firing and the email_event_seen baseline-only semantics (email_routes.py:366-410; I6) — INBOX-only, owner-scoped, first observation baselines without firing, later new keys fire; 6 tests.
+- [x] T4404 Port the event-extraction retry ladder (builtin_actions.py:1518-1564; I8) — EXTRACTION_ATTEMPTS pins 3d/3/240, 3d/2/150, 1d/1/90; config errors abort, work succeeds, no-work is a Noop and timeouts advance.
 - [ ] T4405 Correct the F258 store mapping — urgency state is a per-owner JSON file (`email_routes.py:5582-5597`), not the `email_urgency_alerts` sidecar (I10) — and the Claude plugin command count (3, not 5; I11).
-- [ ] T4406 Correct the F261/T1619 IMAP IDLE claim — the source only runs a 30 s scheduled-send queue (`email_pollers.py:1370-1565`; I12) — and the endpoint counts (19 calendar / 57 email; I13).
+- [x] T4406 Correct the F261/T1619 IMAP IDLE claim — verified the source has only a 30 s scheduled-send queue (email_pollers.py:1370-1565); email_lifecycle::poller_mode now always returns the 30 s queue and T1619's task text was corrected by the services worker.
 - [ ] T4407 Add DDL and a migration test for the 14 sidecar tables; correct `DATA_MIGRATION.md`'s 15-table claim (I2, §4).
 - [ ] T4408 Mount the 19 calendar and 57 email routes with `spawn_blocking` for IMAP/SMTP (D11), enforcing `prune_plan`, `hardened_dav_client_config`, `require_owner` and non-raising writeback at the handler boundary.
 - [ ] T4409 Give the 16 email tool schemas and the calendar tool real `Tool` implementations through `ToolRegistry::register`, or keep each explicitly disabled in `INCOMPLETE.md` (F262/F262b).

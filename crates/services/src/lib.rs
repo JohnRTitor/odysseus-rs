@@ -120,3 +120,6 @@ pub mod search_ops;
 
 /// Pure upload-limit and document-guard decisions.
 pub mod upload_limits;
+
+/// Pure calendar/email sync decisions.
+pub mod email_sync;
