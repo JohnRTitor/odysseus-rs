@@ -13,5 +13,6 @@ pub mod compaction;
 pub mod goal;
 pub mod loop_breaker;
 pub mod loop_helpers;
+pub mod nudge;
 pub mod prompt_security;
 pub mod verifier;
