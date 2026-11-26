@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 243 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 244 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -545,7 +545,7 @@ vertical slice.
 - [ ] T1806 **Image harmonize proxy**
 - [ ] T1807 **Image sharpen** — `image` crate `UnsharpMask`
 - [ ] T1808 Style transfer
-- [ ] T1809 `generate_image` — deliberately absent from native schemas
+- [x] T1809 `generate_image` — deliberately absent from native schemas — `FUNCTION_TOOL_SCHEMAS` holds exactly 71 tools and `generate_image` is not among them; it remains a fenced `TOOL_TAGS` entry only. An explicit assertion (`!names.contains("generate_image")`) now pins this, because advertising a tool whose Rust backend does not exist would present a stub as working (N2)
 - [ ] T1810 SAM masking via `ort` (S1/S3 dependent)
 - [ ] T1811 remove-bg via `rembg-rs` (S5 dependent)
 - [ ] T1812 Local diffusion (S9 dependent)

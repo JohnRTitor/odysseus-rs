@@ -1630,6 +1630,11 @@ mod tests {
             .map(|schema| schema.name)
             .collect();
         assert_eq!(names.len(), 71);
+        // T1809: generate_image stays a fenced tag only, never a native
+        // function schema. Its Rust backend is absent, so advertising it as a
+        // callable tool would present a stub as working (N2).
+        assert!(!names.contains("generate_image"));
+        assert!(TOOL_TAGS.contains(&"generate_image"));
         assert_eq!(TOOL_TAGS.len(), 77);
         assert_eq!(TOOL_NAME_MAP.len(), 96);
     }

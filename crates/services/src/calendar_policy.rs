@@ -541,7 +541,7 @@ impl RRule {
                 "UNTIL" => {
                     until = Some(
                         parse_until(value).ok_or_else(|| RRuleError::Invalid(value.to_owned()))?,
-                    )
+                    );
                 }
                 "BYDAY" => {
                     for token in value.split(',') {
