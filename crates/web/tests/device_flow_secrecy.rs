@@ -70,6 +70,7 @@ use {
 
 use odysseus_web::{
     AppState,
+    middleware::auth::SESSION_COOKIE,
     routes::{HttpTransport, Outbound, PostBody, RouteClock},
 };
 
@@ -396,7 +397,7 @@ fn post_as(session: &str, uri: &str, body: &str, transport: Arc<FakeTransport>) 
         .method("POST")
         .uri(uri)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .header(header::COOKIE, format!("session={session}"))
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={session}"))
         .body(Body::from(body.to_owned()))
         .expect("request");
     request.extensions_mut().insert(Outbound {
@@ -893,7 +894,10 @@ async fn without_a_transport_the_start_route_fails_loudly() {
         .method("POST")
         .uri("/api/copilot/device/start")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .header(header::COOKIE, format!("session={}", harness.session))
+        .header(
+            header::COOKIE,
+            format!("{SESSION_COOKIE}={}", harness.session),
+        )
         .body(Body::empty())
         .expect("request");
 

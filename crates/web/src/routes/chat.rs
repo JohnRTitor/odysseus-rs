@@ -97,18 +97,26 @@ use {
     },
     odysseus_llm::llm_call::{CallContext, LlmError, LlmRequest, llm_call_with},
     odysseus_store::{
-        StoreError,
+        StoreError, blocking,
         chatgpt_subscription::chatgpt_headers,
         copilot::{RequestFlags, copilot_headers},
         crypto,
-        model_endpoints::{Caller, EndpointError, ModelEndpoint, ModelEndpointStore, Provider},
+        model_endpoints::{
+            Caller, EndpointError, ModelEndpoint, ModelEndpointStore, NewEndpoint, Provider,
+            UrlParts,
+        },
         model_endpoints_resolver,
         oauth_device_flow::CREDENTIAL_KEY_FILE,
-        sessions::{NewMessage, SessionMeta, SessionStore, TranscriptMessage},
+        sessions::{NewMessage, NewSession, SessionMeta, SessionStore, TranscriptMessage},
     },
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
-    std::{collections::BTreeMap, fmt::Write as _, sync::Arc},
+    std::{
+        collections::BTreeMap,
+        fmt::Write as _,
+        net::{IpAddr, ToSocketAddrs},
+        sync::Arc,
+    },
 };
 
 use crate::{
@@ -150,6 +158,518 @@ const KIMI_CODE_USER_AGENT: &str = "claude-code/0.1.0";
 /// merge it into a router that applies state exactly once.
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/chat", post(chat))
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/chat — the token-authenticated synchronous chat endpoint
+// ---------------------------------------------------------------------------
+
+/// The body of `POST /api/v1/chat`.
+///
+/// The Python's `SyncChatRequest` (`routes/webhook/webhook_routes.py:229`),
+/// field for field. It is a different body from [`ChatRequest`]: `session` is
+/// optional, and a caller may bring their own key and provider instead.
+#[derive(Debug, Default, Deserialize)]
+pub struct SyncChatRequest {
+    /// The user's message. Trimmed, and refused when empty.
+    #[serde(default)]
+    pub message: String,
+    /// The model to use. Also drives provider auto-detection.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// An existing session to resume, strictly owned by the token's owner.
+    #[serde(default)]
+    pub session: Option<String>,
+    /// A caller-supplied provider credential.
+    #[serde(default)]
+    pub api_key: Option<String>,
+    /// A caller-supplied endpoint, validated before any request is sent.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// A known provider name, used when no `base_url` was supplied.
+    #[serde(default)]
+    pub provider: Option<String>,
+}
+
+/// The answer of `POST /api/v1/chat` (`webhook_routes.py:393`).
+#[derive(Debug, Serialize)]
+pub struct SyncChatResponse {
+    /// The assistant's reply.
+    pub response: String,
+    /// The session the turn was recorded on — existing or newly created.
+    pub session_id: String,
+    /// The model that answered.
+    pub model: String,
+}
+
+/// `POST /api/v1/chat` — a synchronous turn for an API-token caller.
+///
+/// The Python mounts this handler at `@router.post("/v1/chat")`
+/// (`webhook_routes.py:237`) and refuses every credential that is not a
+/// chat-scoped API token (`:239-244`). The handler extracts the identity and
+/// the body, validates their bounds, delegates the turn to [`perform_turn`]
+/// and shapes the Python's three-field answer. No mode or provider decision is
+/// made here: those live in the helpers below.
+///
+/// # Errors
+///
+/// 403 for a cookie session or a token without `chat` scope, 400 for an
+/// oversized or malformed body, a private `base_url` or an unknown provider,
+/// 404 for a session owned by somebody else (never 403 — that would confirm
+/// the row exists), and 502/503/504 for a provider failure.
+pub async fn api_v1_chat(
+    State(state): State<AppState>,
+    auth: Option<Extension<AuthContext>>,
+    Extension(outbound): Extension<Outbound>,
+    client: Option<Extension<LlmClient>>,
+    _headers: HeaderMap,
+    body: Result<Json<SyncChatRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<SyncChatResponse>, AppError> {
+    // This endpoint is deliberately token-only. A browser cookie is not an
+    // integration credential, even when it belongs to the same account.
+    let context = auth
+        .as_ref()
+        .map(|extension| &extension.0)
+        .ok_or_else(|| AppError::Forbidden(String::from("This endpoint requires an API token")))?;
+    if !context.is_api_token() {
+        return Err(AppError::Forbidden(String::from(
+            "This endpoint requires an API token",
+        )));
+    }
+    context.require_api_token_scope_named(CHAT_SCOPE)?;
+    let owner = context.effective_user().unwrap_or_default().to_owned();
+    // The Python's `_caller_owns_session` (`webhook_routes.py:45-61`) fails
+    // closed: a token with no owner cannot resume or create anything.
+    if owner.is_empty() {
+        return Err(AppError::Forbidden(String::from("API token has no owner")));
+    }
+
+    let request = body
+        .map_err(|rejection| AppError::BadRequest(rejection.body_text()))?
+        .0;
+    validate_sync_request(&request)?;
+
+    let (session_id, route) = sync_route(&state, &owner, &request, &outbound).await?;
+    let reply = perform_turn(
+        Turn {
+            state: &state,
+            owner: &owner,
+            session_id: &session_id,
+            message: request.message.trim(),
+            date: None,
+        },
+        &route,
+        &outbound,
+        client.as_ref(),
+    )
+    .await?;
+
+    Ok(Json(SyncChatResponse {
+        response: reply,
+        session_id,
+        model: route.model,
+    }))
+}
+
+/// The Python's `SyncChatRequest` field bounds (`webhook_routes.py:229-235`).
+const MAX_SYNC_MESSAGE_CHARS: usize = 32_000;
+const MAX_SYNC_MODEL_CHARS: usize = 200;
+const MAX_SYNC_SESSION_CHARS: usize = 100;
+const MAX_SYNC_KEY_CHARS: usize = 256;
+const MAX_SYNC_URL_CHARS: usize = 2048;
+const MAX_SYNC_PROVIDER_CHARS: usize = 50;
+
+/// Internal names refused by `src/url_security.py:23-31`.
+const INTERNAL_HOSTNAMES: [&str; 3] = ["localhost", "metadata", "metadata.google.internal"];
+const INTERNAL_SUFFIXES: [&str; 5] = [".localhost", ".local", ".internal", ".lan", ".intranet"];
+
+/// Validates the wire bounds before anything is persisted or dialled.
+///
+/// Every value a client controls is bounded here (`AGENTS.md` §7). The same
+/// error is used for an absent message and one that is only whitespace: the
+/// Python strips first and then answers 400 (`webhook_routes.py:250-252`).
+fn validate_sync_request(request: &SyncChatRequest) -> Result<(), AppError> {
+    if request.message.trim().is_empty() {
+        return Err(AppError::BadRequest(String::from("Message is required")));
+    }
+    if request.message.chars().count() > MAX_SYNC_MESSAGE_CHARS {
+        return Err(AppError::BadRequest(String::from("Message is too long")));
+    }
+    let bounds = [
+        ("model", request.model.as_deref(), MAX_SYNC_MODEL_CHARS),
+        (
+            "session",
+            request.session.as_deref(),
+            MAX_SYNC_SESSION_CHARS,
+        ),
+        ("api_key", request.api_key.as_deref(), MAX_SYNC_KEY_CHARS),
+        ("base_url", request.base_url.as_deref(), MAX_SYNC_URL_CHARS),
+        (
+            "provider",
+            request.provider.as_deref(),
+            MAX_SYNC_PROVIDER_CHARS,
+        ),
+    ];
+    for (field, value, max) in bounds {
+        if value.is_some_and(|value| value.chars().count() > max) {
+            return Err(AppError::BadRequest(format!("{field} is too long")));
+        }
+    }
+    Ok(())
+}
+
+/// Which of the Python's three cases this request selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyncMode {
+    /// Case 1: resume an existing, strictly owned session.
+    ResumeSession,
+    /// Case 2: direct credentials, with a supplied or auto-resolved endpoint.
+    DirectCredentials,
+    /// Case 3: the caller's first enabled configured endpoint.
+    ConfiguredEndpoint,
+}
+
+impl SyncMode {
+    /// The cases are tested in the Python handler's order (`webhook_routes.py:257-315`).
+    fn of(request: &SyncChatRequest) -> Self {
+        if present(request.session.as_deref()) {
+            Self::ResumeSession
+        } else if present(request.api_key.as_deref()) {
+            Self::DirectCredentials
+        } else {
+            Self::ConfiguredEndpoint
+        }
+    }
+}
+
+fn present(value: Option<&str>) -> bool {
+    value.is_some_and(|value| !value.trim().is_empty())
+}
+
+/// The fixed public base URLs of the thirteen keys the Python accepts
+/// (`webhook_routes.py:187-202`), in the handler's declaration order.
+const SYNC_PROVIDER_BASES: [(&str, &str); 13] = [
+    ("deepseek", "https://api.deepseek.com/v1"),
+    ("openai", "https://api.openai.com/v1"),
+    ("mistral", "https://api.mistral.ai/v1"),
+    ("groq", "https://api.groq.com/openai/v1"),
+    ("together", "https://api.together.xyz/v1"),
+    ("openrouter", "https://openrouter.ai/api/v1"),
+    ("ollama", "https://ollama.com/api"),
+    ("opencode-zen", "https://opencode.ai/zen/v1"),
+    ("opencode-go", "https://opencode.ai/zen/go/v1"),
+    ("fireworks", "https://api.fireworks.ai/inference/v1"),
+    ("venice", "https://api.venice.ai/api/v1"),
+    ("kimi-code", "https://api.kimi.com/coding/v1"),
+    ("kimicode", "https://api.kimi.com/coding/v1"),
+];
+
+/// The model-prefix mapping of `webhook_routes.py:205-216`.
+const SYNC_MODEL_PREFIXES: [(&str, &str); 10] = [
+    ("deepseek", "https://api.deepseek.com/v1"),
+    ("gpt-", "https://api.openai.com/v1"),
+    ("o1", "https://api.openai.com/v1"),
+    ("o3", "https://api.openai.com/v1"),
+    ("o4", "https://api.openai.com/v1"),
+    ("mistral", "https://api.mistral.ai/v1"),
+    ("llama", "https://api.groq.com/openai/v1"),
+    ("mixtral", "https://api.groq.com/openai/v1"),
+    ("kimi-for-coding", "https://api.kimi.com/coding/v1"),
+    ("kimi", "https://api.kimi.com/coding/v1"),
+];
+
+/// `_resolve_base_url` (`webhook_routes.py:218-227`): name first, then prefix.
+fn sync_provider_base(model: Option<&str>, provider: Option<&str>) -> Option<&'static str> {
+    if let Some(name) = provider {
+        let lower = name.trim().to_ascii_lowercase();
+        if let Some((_, base)) = SYNC_PROVIDER_BASES.iter().find(|(key, _)| *key == lower) {
+            return Some(base);
+        }
+    }
+    let lower = model?.trim().to_ascii_lowercase();
+    SYNC_MODEL_PREFIXES
+        .iter()
+        .find_map(|(prefix, base)| lower.starts_with(prefix).then_some(*base))
+}
+
+/// Resolves the session and the route for one synchronous turn.
+///
+/// Direct credentials and the configured-endpoint fallback create a session
+/// *and* an endpoint row: the store owns credentials in sealed endpoint rows,
+/// so a later resume can reconstruct the same route through [`resolve_route`]
+/// instead of reading a raw key out of a request again.
+async fn sync_route(
+    state: &AppState,
+    owner: &str,
+    request: &SyncChatRequest,
+    outbound: &Outbound,
+) -> Result<(String, ResolvedRoute), AppError> {
+    match SyncMode::of(request) {
+        SyncMode::ResumeSession => {
+            let id = request.session.as_deref().unwrap_or_default().trim();
+            let session = owned_session(&state.sessions, owner, id).await?;
+            let route = resolve_route(state, owner, &session).await?;
+            Ok((id.to_owned(), route))
+        }
+        SyncMode::DirectCredentials => {
+            let api_key = request.api_key.as_deref().unwrap_or_default().trim();
+            let base = if present(request.base_url.as_deref()) {
+                validated_direct_base(request.base_url.as_deref().unwrap_or_default()).await?
+            } else {
+                sync_provider_base(request.model.as_deref(), request.provider.as_deref())
+                    .ok_or_else(|| {
+                        AppError::BadRequest(String::from(
+                            "Could not auto-detect provider. Pass base_url or provider.",
+                        ))
+                    })?
+                    .to_owned()
+            };
+            let model = request
+                .model
+                .as_deref()
+                .filter(|model| !model.trim().is_empty())
+                .unwrap_or("deepseek-chat")
+                .trim()
+                .to_owned();
+            let id = new_uuid()?;
+            register_endpoint(state, owner, &base, api_key).await?;
+            create_sync_session(state, owner, &id, &base, &model, outbound).await?;
+            let session = owned_session(&state.sessions, owner, &id).await?;
+            Ok((id, resolve_route(state, owner, &session).await?))
+        }
+        SyncMode::ConfiguredEndpoint => {
+            let (base, model) = configured_endpoint(state, owner, request.model.as_deref()).await?;
+            let id = new_uuid()?;
+            create_sync_session(state, owner, &id, &base, &model, outbound).await?;
+            let session = owned_session(&state.sessions, owner, &id).await?;
+            Ok((id, resolve_route(state, owner, &session).await?))
+        }
+    }
+}
+
+/// Creates the session a synchronous turn is recorded on.
+async fn create_sync_session(
+    state: &AppState,
+    owner: &str,
+    id: &str,
+    base: &str,
+    model: &str,
+    outbound: &Outbound,
+) -> Result<(), AppError> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "f64 holds integers exactly up to 2^53; a Unix timestamp reaches that in the year 287396"
+    )]
+    let now = now_secs(outbound) as f64;
+    state
+        .sessions
+        .create(NewSession {
+            id: id.to_owned(),
+            name: String::from("API Chat"),
+            endpoint_url: base.to_owned(),
+            model: model.to_owned(),
+            owner: owner.to_owned(),
+            rag: false,
+            now,
+        })
+        .await?;
+    Ok(())
+}
+
+/// Seals a caller-supplied credential into an endpoint row owned by the caller.
+async fn register_endpoint(
+    state: &AppState,
+    owner: &str,
+    base_url: &str,
+    api_key: &str,
+) -> Result<(), AppError> {
+    let key_file = state.store.data_dir()?.join(CREDENTIAL_KEY_FILE);
+    let owner = owner.to_owned();
+    let base = base_url.to_owned();
+    let secret = api_key.to_owned();
+    blocking::with_conn(
+        (*state.store).clone(),
+        move |conn| -> Result<(), AppError> {
+            let key = crypto::load_key(key_file).map_err(|_| {
+                AppError::Unavailable(String::from("the credential key is unavailable"))
+            })?;
+            ModelEndpointStore::new(conn, &key)
+                .create(
+                    &Caller::user(&owner),
+                    &NewEndpoint {
+                        name: String::from("API Chat"),
+                        base_url: base,
+                        api_key: Some(secret),
+                        ..NewEndpoint::default()
+                    },
+                )
+                .map_err(|error| {
+                    tracing::error!(error = %error, "sync chat endpoint registration failed");
+                    AppError::Status {
+                        status: StatusCode::INTERNAL_SERVER_ERROR,
+                        message: String::from("Could not register the API chat endpoint"),
+                    }
+                })?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// Selects the first enabled endpoint visible to `owner`
+/// (`_select_api_chat_fallback_endpoint`, `webhook_routes.py:30-42`).
+async fn configured_endpoint(
+    state: &AppState,
+    owner: &str,
+    requested_model: Option<&str>,
+) -> Result<(String, String), AppError> {
+    let key_file = state.store.data_dir()?.join(CREDENTIAL_KEY_FILE);
+    let owner = owner.to_owned();
+    let requested = requested_model.unwrap_or_default().trim().to_owned();
+    let found = blocking::with_conn(
+        (*state.store).clone(),
+        move |conn| -> Result<Option<(String, String)>, AppError> {
+            let key = crypto::load_key(key_file).map_err(|_| {
+                AppError::Unavailable(String::from("the credential key is unavailable"))
+            })?;
+            let endpoints = ModelEndpointStore::new(conn, &key)
+                .list(&Caller::user(&owner))
+                .map_err(|error| {
+                    tracing::error!(error = %error, "endpoint list for sync chat failed");
+                    AppError::Status {
+                        status: StatusCode::INTERNAL_SERVER_ERROR,
+                        message: String::from("Internal error"),
+                    }
+                })?;
+            // Python's `ORDER BY owner DESC, created_at`: the caller's own rows
+            // win over shared ones, then the oldest row wins.
+            let chosen = endpoints
+                .iter()
+                .filter(|endpoint| endpoint.is_enabled)
+                .min_by(|a, b| {
+                    a.owner
+                        .is_none()
+                        .cmp(&b.owner.is_none())
+                        .then_with(|| a.created_at.cmp(&b.created_at))
+                });
+            let Some(chosen) = chosen else {
+                return Ok(None);
+            };
+            // Python passes `body.model or "auto"` and then discovers the
+            // first model when it sees the literal `"auto"`
+            // (`webhook_routes.py:329,339-361`). An explicit "auto" is not a
+            // model id: it asks for the endpoint's first visible cached one.
+            let model = if requested.is_empty() || requested.eq_ignore_ascii_case("auto") {
+                first_visible_model(chosen).ok_or_else(|| {
+                    AppError::BadRequest(String::from(
+                        "Pass model or configure a cached model on the endpoint.",
+                    ))
+                })?
+            } else {
+                requested
+            };
+            Ok(Some((chosen.base_url.to_string(), model)))
+        },
+    )
+    .await?;
+    found.ok_or_else(|| {
+        AppError::BadRequest(String::from(
+            "No session, api_key, or configured endpoints. Pass api_key + model, or configure an endpoint in Admin.",
+        ))
+    })
+}
+
+/// Validates a caller-supplied `base_url` as a public HTTP(S) endpoint.
+///
+/// This is the rule of Python's `validate_public_http_url`
+/// (`src/url_security.py:81-94`): internal names and blocked address ranges are
+/// refused, DNS answers are injected through the blocking pool, and a failed
+/// resolution fails closed. The URL is never dialled here.
+async fn validated_direct_base(raw: &str) -> Result<String, AppError> {
+    let cleaned = raw.trim();
+    let parts = UrlParts::parse(cleaned);
+    let authority = cleaned.split_once("://").map_or("", |(_, rest)| {
+        rest.split(['/', '?', '#']).next().unwrap_or("")
+    });
+    if !matches!(parts.scheme.as_str(), "http" | "https")
+        || parts.host.is_empty()
+        || authority.contains('@')
+    {
+        return Err(AppError::BadRequest(String::from(
+            "base_url must be a public HTTP(S) URL",
+        )));
+    }
+    let host = parts.host.as_str();
+    if INTERNAL_HOSTNAMES.contains(&host)
+        || INTERNAL_SUFFIXES
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
+    {
+        return Err(AppError::BadRequest(String::from(
+            "base_url must be a public HTTP(S) URL",
+        )));
+    }
+    let rejected = || {
+        AppError::BadRequest(String::from(
+            "base_url must point to a public HTTP(S) endpoint",
+        ))
+    };
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return if blocked_ip(ip) {
+            Err(rejected())
+        } else {
+            Ok(cleaned.to_owned())
+        };
+    }
+    let owned = host.to_owned();
+    let resolution = tokio::task::spawn_blocking(move || {
+        (owned.as_str(), 0)
+            .to_socket_addrs()
+            .map(|addresses| addresses.map(|address| address.ip()).collect::<Vec<_>>())
+    })
+    .await;
+    match resolution {
+        Ok(Ok(ips)) if !ips.is_empty() && ips.iter().all(|ip| !blocked_ip(*ip)) => {
+            Ok(cleaned.to_owned())
+        }
+        _ => Err(rejected()),
+    }
+}
+
+/// The blocked ranges of Python's `_BLOCKED_NETWORKS` and `_blocked_ip`
+/// (`src/url_security.py:15-43`).
+fn blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [first, second, _, _] = ip.octets();
+            // The ranges std still keeps behind the unstable `ip` feature:
+            // 0.0.0.0/8, 100.64.0.0/10, 198.18.0.0/15, 240.0.0.0/4, and the
+            // three documentation networks Python's `is_private` also refuses.
+            let extra = first == 0
+                || (first == 100 && (64..=127).contains(&second))
+                || (first == 198 && (18..=19).contains(&second))
+                || first >= 240
+                || (first == 192 && second == 0 && ip.octets()[2] == 2)
+                || (first == 198 && second == 51 && ip.octets()[2] == 100)
+                || (first == 203 && second == 0 && ip.octets()[2] == 113);
+            extra
+                || ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+        }
+        IpAddr::V6(ip) => {
+            ip.is_unspecified()
+                || ip.is_loopback()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.is_multicast()
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|mapped| blocked_ip(IpAddr::V4(mapped)))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -294,28 +814,98 @@ pub async fn chat(
 
     // --- 5. The turn ------------------------------------------------------
     let now = now_secs(&outbound);
-    let timestamp = message_timestamp(now);
+    let date = datetime_context_message(now, utc_offset_minutes(&headers));
+    let reply = perform_turn(
+        Turn {
+            state: &state,
+            owner: &owner,
+            session_id: &request.session,
+            message,
+            date: Some(&date),
+        },
+        &route,
+        &outbound,
+        client.as_ref(),
+    )
+    .await?;
+
+    Ok(Json(ChatResponse {
+        response: reply,
+        requested_model: route.model.clone(),
+        model: route.model.clone(),
+        requested_endpoint_id: Some(route.id.clone()),
+        requested_endpoint_label: Some(route.label.clone()),
+        endpoint_id: Some(route.id),
+        endpoint_label: Some(route.label),
+    }))
+}
+
+/// Persists a user turn, calls the provider, and persists the reply.
+///
+/// Shared by the browser chat route and the token-only synchronous route so
+/// the two cannot drift on persistence, error mapping or D11. The browser
+/// route passes the date-injection preface; the synchronous route passes
+/// `None`, because the Python's `sync_chat` sends only the session history
+/// (`webhook_routes.py:377-384`).
+///
+/// # Errors
+///
+/// A failed persist is propagated: the Python swallows it and answers 200 with
+/// a reply the transcript does not hold (`core/session_manager.py:305-308`),
+/// which `AGENTS.md` §5 forbids. Provider failures map to the provider's own
+/// status; a missing transport is a 503, never a fabricated reply.
+/// The per-turn inputs the browser and token routes share.
+#[derive(Debug)]
+struct Turn<'a> {
+    state: &'a AppState,
+    owner: &'a str,
+    session_id: &'a str,
+    message: &'a str,
+    date: Option<&'a str>,
+}
+
+async fn perform_turn(
+    turn: Turn<'_>,
+    route: &ResolvedRoute,
+    outbound: &Outbound,
+    client: Option<&Extension<LlmClient>>,
+) -> Result<String, AppError> {
+    let Turn {
+        state,
+        owner,
+        session_id,
+        message,
+        date,
+    } = turn;
+    let now = now_secs(outbound);
+    // The injected clock has whole-second resolution, so two turns within one
+    // second would otherwise tie in the transcript's `(timestamp, id)` order
+    // and the generated ids would decide which question came first. Python's
+    // `utcnow()` carries microseconds; this is the same monotonic guarantee
+    // with the clock this crate has.
+    let last = state
+        .sessions
+        .get(session_id)
+        .await?
+        .map_or(0.0, |meta| meta.last_message_at);
+    let timestamp = message_timestamp(now).max(last + 1.0);
     // The user's message is persisted **before** the call, exactly as the
     // Python does (`chat_helpers.py:656`): the conversation the model sees is
     // the history plus this turn.
     state
         .sessions
         .add_message(
-            &request.session,
+            session_id,
             NewMessage::new(new_uuid()?, "user", message, timestamp),
         )
         .await?;
 
-    // --- 6. The context ---------------------------------------------------
-    let transcript = state
-        .sessions
-        .read_transcript(&request.session, &owner)
-        .await?;
-    let date = datetime_context_message(now, utc_offset_minutes(&headers));
-    let messages = assemble_messages(&transcript, &date);
+    let transcript = state.sessions.read_transcript(session_id, owner).await?;
+    let messages = match date {
+        Some(date) => assemble_messages(&transcript, date),
+        None => transcript_messages(&transcript),
+    };
 
-    // --- 7. The call ------------------------------------------------------
-    //
     // The call is **blocking** — `ReqwestTransport` is built on `reqwest`'s
     // blocking client, which panics when driven from inside an async runtime —
     // so it runs on the blocking pool (`AGENTS.md` §6, D11).
@@ -356,11 +946,6 @@ pub async fn chat(
         }
     };
 
-    // --- 8. Persist the reply ---------------------------------------------
-    //
-    // The failure is **not** swallowed: the Python logs it and answers 200
-    // with a reply the transcript does not hold
-    // (`core/session_manager.py:305-308`), and `AGENTS.md` §5 forbids that.
     let metadata = json!({
         "model": route.model,
         "requested_model": route.model,
@@ -370,21 +955,16 @@ pub async fn chat(
     state
         .sessions
         .add_message(
-            &request.session,
-            NewMessage::new(new_uuid()?, "assistant", &reply, timestamp)
+            session_id,
+            // A whole second later: the transcript orders on (timestamp, id),
+            // and the injected clock has only whole-second resolution. Two
+            // turns inside one second must not let the second question sort
+            // before the first reply (Python's `utcnow()` is per message).
+            NewMessage::new(new_uuid()?, "assistant", &reply, timestamp + 1.0)
                 .with_metadata(metadata.to_string()),
         )
         .await?;
-
-    Ok(Json(ChatResponse {
-        response: reply,
-        requested_model: route.model.clone(),
-        model: route.model.clone(),
-        requested_endpoint_id: Some(route.id.clone()),
-        requested_endpoint_label: Some(route.label.clone()),
-        endpoint_id: Some(route.id),
-        endpoint_label: Some(route.label),
-    }))
+    Ok(reply)
 }
 
 // ---------------------------------------------------------------------------
@@ -753,8 +1333,8 @@ fn provider_error(error: &LlmError) -> AppError {
 /// The Python's `preface + sess.get_context_messages()`
 /// (`chat_helpers.py:763`) with an empty preface: this port has no preset,
 /// no memory, no RAG and no web search yet.
-fn assemble_messages(transcript: &[TranscriptMessage], date: &str) -> Vec<Value> {
-    let mut messages: Vec<Value> = transcript
+fn transcript_messages(transcript: &[TranscriptMessage]) -> Vec<Value> {
+    transcript
         .iter()
         .map(|message| {
             json!({
@@ -762,7 +1342,12 @@ fn assemble_messages(transcript: &[TranscriptMessage], date: &str) -> Vec<Value>
                 "content": message.content.as_ref(),
             })
         })
-        .collect();
+        .collect()
+}
+
+/// The browser chat's conversation: the transcript plus the date injection.
+fn assemble_messages(transcript: &[TranscriptMessage], date: &str) -> Vec<Value> {
+    let mut messages = transcript_messages(transcript);
 
     // The date message goes **immediately before the latest user turn**, so
     // that the stable prefix — everything up to the last user turn — stays

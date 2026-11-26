@@ -8,7 +8,10 @@
 use std::{sync::Arc, time::Duration};
 
 use {
-    axum::{Router, routing::get},
+    axum::{
+        Router,
+        routing::{get, post},
+    },
     odysseus_store::{
         Store, StoreError,
         api_tokens::{ApiTokenStore, VerifiedToken},
@@ -490,6 +493,12 @@ fn base(state: &AppState) -> Router {
         .merge(crate::routes::sessions::routes())
         .merge(crate::routes::settings::routes())
         .merge(crate::routes::session_server_fn_routes())
+        // The token-only synchronous chat endpoint of `webhook_routes.py:237`.
+        // Mounted here rather than in `routes::chat::routes()` so the public
+        // `/api/v1/*` surface is visible in the router table at a glance and
+        // cannot drift from the route-registration decision in
+        // `odysseus-integrations::api_routes` (T2208 / T4459).
+        .route("/api/v1/chat", post(crate::routes::chat::api_v1_chat))
         .route("/api/health", get(crate::routes::system::health))
         .route("/api/version", get(crate::routes::system::version))
         .route("/api/ready", get(crate::routes::system::ready))

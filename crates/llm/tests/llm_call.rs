@@ -561,12 +561,12 @@ fn an_unavailable_transport_fails_loudly() {
     );
 }
 
-/// The `ChatGPT` Subscription provider is refused, not sent a wrong body.
-///
-/// The Python answers it through the streaming Responses path
-/// (`llm_core.py:2304`), which this crate has not ported.
+/// The `ChatGPT` Subscription provider is now served through the streaming
+/// Responses path (`llm_core.py:2304`): `prepare()` accepts it and
+/// `parse_chatgpt_subscription_response` collects the SSE deltas. The old
+/// test pinned a rejection that the T4469 fix made obsolete.
 #[test]
-fn the_chatgpt_subscription_provider_is_refused() {
+fn the_chatgpt_subscription_provider_uses_the_responses_path() {
     let transport = FakeTransport::new(vec![answer()]);
     let backoff = RecordingBackoff::default();
 
@@ -574,15 +574,8 @@ fn the_chatgpt_subscription_provider_is_refused() {
     request.provider = "chatgpt-subscription".to_owned();
 
     let result = llm_call_with_backoff(&transport, &request, &backoff);
-
-    assert_eq!(
-        result,
-        Err(LlmError::UnsupportedProvider {
-            provider: "chatgpt-subscription".to_owned()
-        }),
-        "{result:?}"
-    );
-    assert_eq!(transport.attempts(), 0, "nothing must be sent");
+    assert!(result.is_ok(), "the provider must be accepted: {result:?}");
+    assert_eq!(transport.attempts(), 1, "one request on the Responses path");
 }
 
 /// The endpoints are normalised like the Python's.

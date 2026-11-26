@@ -72,8 +72,8 @@ use crate::{
     cache_affinity::UrlParts,
     cooldown::HostCooldown,
     payloads::{
-        build_anthropic_headers, build_anthropic_payload, build_ollama_payload,
-        build_openai_payload, is_falsy, python_str,
+        build_anthropic_headers, build_anthropic_payload, build_chatgpt_responses_payload,
+        build_ollama_payload, build_openai_payload, is_falsy, python_str,
     },
     response_cache::{CacheKeyParts, ResponseCache, cache_key},
     sanitize::{consolidate_system_messages, sanitize_llm_messages},
@@ -352,11 +352,9 @@ pub enum LlmError {
     },
     /// The provider needs a request shape this call layer does not build.
     ///
-    /// The `ChatGPT` Subscription (Codex) endpoint answers only to a streamed
-    /// Responses request, which the Python sends through `stream_llm`
-    /// (`src/llm_core.py:2304`). That path is not part of this crate yet, and
-    /// sending it an OpenAI-shaped body would fail in a way that says
-    /// nothing about the real problem.
+    /// Reserved for future providers. The `ChatGPT` Subscription (Codex)
+    /// provider is no longer one of them: it is sent a streamed Responses
+    /// body and its SSE answer is collected here (`src/llm_core.py:2304`).
     UnsupportedProvider {
         /// The provider that was asked for.
         provider: String,
@@ -889,7 +887,7 @@ pub fn llm_call_with(
         }
     }
 
-    let prepared = prepare(request, &messages)?;
+    let prepared = prepare(request, &messages);
 
     if let Some(cooldown) = context.cooldown
         && cooldown.is_host_dead(&prepared.url)
@@ -1007,7 +1005,7 @@ struct Prepared {
 /// The conversation is prepared by the caller, because the cache key is
 /// computed from it before the request is built — the Python does the same
 /// (`src/llm_core.py:2294`).
-fn prepare(request: &LlmRequest, messages: &[Value]) -> Result<Prepared, LlmError> {
+fn prepare(request: &LlmRequest, messages: &[Value]) -> Prepared {
     match request.provider.as_str() {
         "anthropic" => {
             let url = normalize_anthropic_url(&request.url);
@@ -1020,11 +1018,11 @@ fn prepare(request: &LlmRequest, messages: &[Value]) -> Result<Prepared, LlmErro
                 false,
                 &[],
             );
-            Ok(Prepared {
+            Prepared {
                 url,
                 headers,
                 body: RequestBody::new(body),
-            })
+            }
         }
         "ollama" => {
             let url = normalize_ollama_url(&request.url);
@@ -1047,15 +1045,31 @@ fn prepare(request: &LlmRequest, messages: &[Value]) -> Result<Prepared, LlmErro
                 &[],
                 None,
             );
-            Ok(Prepared {
+            Prepared {
                 url,
                 headers,
                 body: RequestBody::new(body),
-            })
+            }
         }
-        "chatgpt-subscription" => Err(LlmError::UnsupportedProvider {
-            provider: request.provider.clone(),
-        }),
+        "chatgpt-subscription" => {
+            let url = normalize_chatgpt_subscription_url(&request.url);
+            let headers = provider_headers(&request.provider, &request.headers);
+            // The Codex Responses API answers only to a streamed request, even
+            // when the caller wants one string back (`src/llm_core.py:2304`).
+            // The transport returns the whole SSE body at once, and
+            // `parse_response` collects the deltas into that string.
+            let body = build_chatgpt_responses_payload(
+                &request.model,
+                messages,
+                request.temperature,
+                true,
+            );
+            Prepared {
+                url,
+                headers,
+                body: RequestBody::new(body),
+            }
+        }
         _ => {
             let url = normalize_openai_chat_url(&request.url);
             let headers = provider_headers(&request.provider, &request.headers);
@@ -1068,11 +1082,11 @@ fn prepare(request: &LlmRequest, messages: &[Value]) -> Result<Prepared, LlmErro
                 false,
                 &url,
             );
-            Ok(Prepared {
+            Prepared {
                 url,
                 headers,
                 body: RequestBody::new(body),
-            })
+            }
         }
     }
 }
@@ -1170,6 +1184,18 @@ fn origin_of(url: &str) -> Option<&str> {
     Some(&url[..scheme.len() + "://".len() + authority_len])
 }
 
+/// Ensures a `ChatGPT` Subscription URL points at `/responses`.
+///
+/// Ports `_normalize_chatgpt_subscription_url` (`src/llm_core.py:1238`).
+#[must_use]
+pub fn normalize_chatgpt_subscription_url(url: &str) -> String {
+    let base = url.trim().trim_end_matches('/');
+    if base.ends_with("/responses") {
+        return base.to_owned();
+    }
+    format!("{base}/responses")
+}
+
 /// Ensures an OpenAI-compatible base URL points at `/chat/completions`.
 ///
 /// Ports `_normalize_openai_chat_url` (`src/llm_core.py:623`).
@@ -1200,7 +1226,9 @@ struct ParsedResponse {
 ///
 /// Ports the response parsing of `llm_call_async` (`src/llm_core.py:2438`),
 /// including the provider-reported model the Python pairs with the reply in
-/// its cache (`actual_model`, `src/llm_core.py:2440`).
+/// its cache (`actual_model`, `src/llm_core.py:2440`). The `ChatGPT`
+/// Subscription branch collects the streamed deltas the Python collects in
+/// `llm_call_async` (`src/llm_core.py:2304-2361`).
 ///
 /// # Errors
 ///
@@ -1213,6 +1241,9 @@ fn parse_response(
     headers: &BTreeMap<String, String>,
     requested_model: &str,
 ) -> Result<ParsedResponse, LlmError> {
+    if provider == "chatgpt-subscription" {
+        return parse_chatgpt_subscription_response(body, headers, requested_model);
+    }
     let data: Value = serde_json::from_str(body).map_err(|error| LlmError::UnexpectedSchema {
         status: 502,
         detail: format!("the answer was not JSON: {error}"),
@@ -1234,6 +1265,87 @@ fn parse_response(
     Ok(ParsedResponse {
         text,
         model: Some(reported_model(&data, requested_model)),
+    })
+}
+
+/// Collects the deltas of a `ChatGPT` Subscription Responses stream.
+///
+/// The provider answers with SSE even for a caller that asked for one string,
+/// so the body is a sequence of `event:` / `data:` lines rather than the JSON
+/// object the other providers return (`src/llm_core.py:2304-2364`). A terminal
+/// `event: error`, a `response.failed` event, or an `error` field in a data
+/// frame is an error from the provider, never a successful empty reply.
+fn parse_chatgpt_subscription_response(
+    body: &str,
+    headers: &BTreeMap<String, String>,
+    requested_model: &str,
+) -> Result<ParsedResponse, LlmError> {
+    let mut text = String::new();
+    let mut model = None::<String>;
+    let mut event_name = String::new();
+
+    for line in body.lines() {
+        let line = line.trim_end_matches('\r');
+        if let Some(name) = line.strip_prefix("event:") {
+            name.trim().clone_into(&mut event_name);
+            continue;
+        }
+        let Some(raw) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let raw = raw.trim();
+        if raw.is_empty() || raw == "[DONE]" {
+            continue;
+        }
+        let Ok(data) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+
+        let error = if event_name == "error" {
+            Some(&data)
+        } else {
+            data.get("error").filter(|error| !is_falsy(error))
+        };
+        let event_type = data
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or(event_name.as_str());
+        let failed = matches!(event_type, "response.failed" | "error");
+        if let Some(error) = error.or_else(|| failed.then_some(&data)) {
+            let detail = redact_credentials(
+                &data
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map_or_else(|| provider_error_detail(error), str::to_owned),
+                headers,
+            );
+            return Err(LlmError::Provider {
+                status: provider_error_status(error, 502),
+                detail,
+            });
+        }
+
+        let reported = data
+            .get("response")
+            .and_then(|response| response.get("model"))
+            .or_else(|| data.get("model"));
+        if let Some(reported) = reported.filter(|reported| !is_falsy(reported)) {
+            let reported = python_str(reported);
+            let reported = reported.trim();
+            if !reported.is_empty() {
+                model = Some(reported.to_owned());
+            }
+        }
+        if event_type == "response.output_text.delta"
+            && let Some(delta) = data.get("delta").and_then(Value::as_str)
+        {
+            text.push_str(delta);
+        }
+    }
+
+    Ok(ParsedResponse {
+        text,
+        model: Some(model.unwrap_or_else(|| requested_model.to_owned())),
     })
 }
 
@@ -1640,4 +1752,137 @@ fn is_credential_header(name: &str) -> bool {
 /// The URL without its query string, for a log line.
 fn url_without_query(url: &str) -> &str {
     url.split_once('?').map_or(url, |(before, _)| before)
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::{
+            LlmRequest, LlmResponse, LlmTransport, RequestBody, TransportError, llm_call,
+            normalize_chatgpt_subscription_url,
+        },
+        serde_json::{Value, json},
+        std::{collections::BTreeMap, sync::Mutex, time::Duration},
+    };
+
+    /// One recorded provider call: URL, headers and the prepared body.
+    type RecordedCall = (String, BTreeMap<String, String>, Value);
+
+    /// A transport that records the prepared request and answers with `body`.
+    #[derive(Debug)]
+    struct RecordingTransport {
+        body: String,
+        calls: Mutex<Vec<RecordedCall>>,
+    }
+
+    impl RecordingTransport {
+        fn answering(body: &str) -> Self {
+            Self {
+                body: body.to_owned(),
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl LlmTransport for RecordingTransport {
+        fn post(
+            &self,
+            url: &str,
+            headers: &BTreeMap<String, String>,
+            request_body: &RequestBody,
+            _timeout: Duration,
+        ) -> Result<LlmResponse, TransportError> {
+            self.calls.lock().expect("record the call").push((
+                url.to_owned(),
+                headers.clone(),
+                request_body.as_value().clone(),
+            ));
+            Ok(LlmResponse::new(200, self.body.clone()))
+        }
+    }
+
+    const DELTAS: &str = concat!(
+        "event: response.created\n",
+        "data: {\"type\":\"response.created\",\"response\":{\"model\":\"gpt-5-codex\"}}\n\n",
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}\n\n",
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\", there\"}\n\n",
+        "data: {\"type\":\"response.completed\"}\n\n",
+        "data: [DONE]\n\n",
+    );
+
+    /// T4469: the provider accepted by `routes/chat.rs` is the one this call
+    /// layer actually speaks. The proof is on the wire: a Responses body with
+    /// `stream: true`, and the deltas collected into one string.
+    #[test]
+    fn chatgpt_subscription_sends_a_responses_body_and_collects_deltas() {
+        let transport = RecordingTransport::answering(DELTAS);
+        let request = LlmRequest::new(
+            "chatgpt-subscription",
+            "https://chatgpt.com/backend-api",
+            "gpt-5-codex",
+            vec![
+                json!({"role": "system", "content": "be brief"}),
+                json!({"role": "user", "content": "hi"}),
+            ],
+        );
+
+        let answer = llm_call(&transport, &request).expect("the stream is collected");
+        assert_eq!(answer, "Hello, there");
+
+        let calls = transport.calls.lock().expect("read the calls");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "https://chatgpt.com/backend-api/responses");
+        assert_eq!(calls[0].2["stream"], true);
+        assert_eq!(calls[0].2["store"], false);
+        assert_eq!(calls[0].2["model"], "gpt-5-codex");
+        assert!(
+            calls[0].2["instructions"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
+        assert_eq!(calls[0].2["input"][0]["content"][0]["type"], "input_text");
+        assert!(calls[0].2.get("max_output_tokens").is_none());
+        assert_eq!(
+            calls[0].1.get("Content-Type").map(String::as_str),
+            Some("application/json")
+        );
+    }
+
+    /// A terminal SSE error is a provider failure, not an empty success: the
+    /// route must map the provider's own status onto the response.
+    #[test]
+    fn chatgpt_subscription_sse_error_is_a_provider_error() {
+        let transport = RecordingTransport::answering(concat!(
+            "event: error\n",
+            "data: {\"status\":429,\"message\":\"rate limited\"}\n\n",
+        ));
+        let request = LlmRequest::new(
+            "chatgpt-subscription",
+            "https://chatgpt.com/backend-api",
+            "gpt-5-codex",
+            vec![json!({"role": "user", "content": "hi"})],
+        );
+
+        let error =
+            llm_call(&transport, &request).expect_err("a terminal SSE error fails the call");
+        assert_eq!(error.status(), 429);
+        assert_eq!(
+            error.to_string(),
+            "the provider answered HTTP 429: rate limited"
+        );
+    }
+
+    /// The URL normalisation is idempotent, so a base already ending in
+    /// `/responses` is not sent to `/responses/responses`.
+    #[test]
+    fn chatgpt_subscription_url_is_normalised_once() {
+        assert_eq!(
+            normalize_chatgpt_subscription_url("https://chatgpt.com/backend-api/"),
+            "https://chatgpt.com/backend-api/responses"
+        );
+        assert_eq!(
+            normalize_chatgpt_subscription_url("https://chatgpt.com/backend-api/responses"),
+            "https://chatgpt.com/backend-api/responses"
+        );
+    }
 }

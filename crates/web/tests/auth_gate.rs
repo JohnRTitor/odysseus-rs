@@ -40,7 +40,7 @@ use odysseus_web::{
     AppState,
     identity::{API_PSEUDO_USER, AuthContext},
     middleware::{
-        auth::{self, INTERNAL_TOOL_HEADER, OWNER_HEADER},
+        auth::{self, INTERNAL_TOOL_HEADER, OWNER_HEADER, SESSION_COOKIE},
         cors_layer,
     },
 };
@@ -732,7 +732,7 @@ async fn a_cookie_session_resolves_to_itself_for_everything() {
             with_header(
                 "/api/probe",
                 header::COOKIE.as_str(),
-                &format!("theme=dark; session={session}"),
+                &format!("theme=dark; {SESSION_COOKIE}={session}"),
             ),
             remote(),
         ),
@@ -759,7 +759,7 @@ async fn a_bogus_bearer_token_is_refused_even_with_a_valid_session() {
     );
     request.headers_mut().insert(
         header::COOKIE,
-        header::HeaderValue::from_str(&format!("session={session}")).expect("cookie"),
+        header::HeaderValue::from_str(&format!("{SESSION_COOKIE}={session}")).expect("cookie"),
     );
     let response = send(h.router(), from_peer(request, remote())).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -776,7 +776,7 @@ async fn a_non_ody_bearer_header_falls_through_to_the_cookie() {
     );
     request.headers_mut().insert(
         header::COOKIE,
-        header::HeaderValue::from_str(&format!("session={session}")).expect("cookie"),
+        header::HeaderValue::from_str(&format!("{SESSION_COOKIE}={session}")).expect("cookie"),
     );
     let response = send(h.router(), from_peer(request, remote())).await;
     assert_ne!(
@@ -834,7 +834,11 @@ async fn a_token_whose_owner_was_deleted_stops_authenticating() {
 #[tokio::test]
 async fn an_invalid_session_is_refused() {
     let h = Harness::new();
-    for cookie in ["odysseus_session=nope", "odysseus_session=", "session=valid-looking-but-wrong-name"] {
+    for cookie in [
+        "odysseus_session=nope",
+        "odysseus_session=",
+        "session=valid-looking-but-wrong-name",
+    ] {
         let response = send(
             h.router(),
             from_peer(

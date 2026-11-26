@@ -30,7 +30,7 @@ use {
 use odysseus_web::{
     AppState,
     identity::AuthContext,
-    middleware::{auth, cors_layer},
+    middleware::{auth, auth::SESSION_COOKIE, cors_layer},
 };
 
 struct Harness {
@@ -240,7 +240,7 @@ async fn the_cookie_from_login_authenticates_a_gated_route() {
         from_peer(
             Request::builder()
                 .uri("/api/probe")
-                .header(header::COOKIE, format!("session={token}"))
+                .header(header::COOKIE, format!("{SESSION_COOKIE}={token}"))
                 .body(Body::empty())
                 .expect("request"),
             remote(),
@@ -648,7 +648,7 @@ async fn logout_revokes_the_session_so_the_cookie_stops_working() {
             Request::builder()
                 .method("POST")
                 .uri("/api/auth/logout")
-                .header(header::COOKIE, format!("session={token}"))
+                .header(header::COOKIE, format!("{SESSION_COOKIE}={token}"))
                 .body(Body::empty())
                 .expect("request"),
             remote(),
@@ -670,7 +670,7 @@ async fn logout_revokes_the_session_so_the_cookie_stops_working() {
         from_peer(
             Request::builder()
                 .uri("/api/probe")
-                .header(header::COOKIE, format!("session={token}"))
+                .header(header::COOKIE, format!("{SESSION_COOKIE}={token}"))
                 .body(Body::empty())
                 .expect("request"),
             remote(),
@@ -736,7 +736,7 @@ async fn status_reports_anonymous_before_login_and_the_user_after() {
         from_peer(
             Request::builder()
                 .uri("/api/auth/status")
-                .header(header::COOKIE, format!("session={token}"))
+                .header(header::COOKIE, format!("{SESSION_COOKIE}={token}"))
                 .body(Body::empty())
                 .expect("request"),
             remote(),
@@ -805,7 +805,7 @@ async fn policy_is_gated_just_as_it_is_in_python() {
         from_peer(
             Request::builder()
                 .uri("/api/auth/policy")
-                .header(header::COOKIE, format!("session={token}"))
+                .header(header::COOKIE, format!("{SESSION_COOKIE}={token}"))
                 .body(Body::empty())
                 .expect("request"),
             remote(),

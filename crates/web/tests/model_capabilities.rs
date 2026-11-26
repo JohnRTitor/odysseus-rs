@@ -40,6 +40,7 @@ use {
 
 use odysseus_web::{
     AppState,
+    middleware::auth::SESSION_COOKIE,
     routes::{HttpTransport, Outbound, PostBody, RouteClock},
 };
 
@@ -249,7 +250,7 @@ fn get_with_session(session: &str, uri: &str) -> Request<Body> {
     let mut request = Request::builder()
         .method("GET")
         .uri(uri)
-        .header(header::COOKIE, format!("session={session}"))
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={session}"))
         .body(Body::empty())
         .expect("request");
     request.extensions_mut().insert(Outbound {
@@ -428,7 +429,7 @@ async fn without_a_transport_the_capability_probe_fails_loudly() {
         .uri(format!("/api/model-endpoints/{id}/capabilities"))
         .header(
             header::COOKIE,
-            format!("session={}", harness.sessions["alice"]),
+            format!("{SESSION_COOKIE}={}", harness.sessions["alice"]),
         )
         .body(Body::empty())
         .expect("request");

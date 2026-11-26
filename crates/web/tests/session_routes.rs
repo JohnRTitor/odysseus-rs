@@ -43,6 +43,7 @@ use {
 
 use odysseus_web::{
     AppState,
+    middleware::auth::SESSION_COOKIE,
     routes::{Outbound, RouteClock, UnavailableTransport},
 };
 
@@ -253,7 +254,11 @@ impl Harness {
             .get(user)
             .expect("a session for the user")
             .clone();
-        build(method, uri, Some(("cookie", format!("session={session}"))))
+        build(
+            method,
+            uri,
+            Some(("cookie", format!("{SESSION_COOKIE}={session}"))),
+        )
     }
 
     /// Sends a request through the production router.
@@ -393,6 +398,64 @@ async fn the_list_carries_the_callers_sessions_and_nobody_elses() {
         !names.contains(&String::from("bob session")),
         "another user's session must not be listed: {names:?}"
     );
+}
+
+/// T4470 — the main listing has **no** `search` parameter; only the archive
+/// browser does.
+///
+/// The Python source is the specification: `list_sessions(request)`
+/// (`session_routes.py:250-251`) takes no search argument, while
+/// `list_archived_sessions(request, search: str = "", ...)`
+/// (`:799`) filters `DbSession.name.ilike("%search%")` with wildcards escaped
+/// (`:808-810`). A `?search=` on `/api/sessions` is therefore ignored, and
+/// the same query on `/api/sessions/archived` filters the caller's own rows.
+#[tokio::test]
+async fn only_the_archive_browser_filters_by_search() {
+    let harness = Harness::new().await;
+    harness.session("alice", "alpha report", "gpt-4").await;
+    harness.session("alice", "beta plan", "gpt-4").await;
+    let archived = harness.session("alice", "archive report", "gpt-4").await;
+    harness
+        .state
+        .sessions
+        .set_archived(&archived, true, NOW_F64)
+        .await
+        .expect("archive a session");
+
+    // The main listing ignores `search` exactly like the Python handler, and
+    // stays owner-scoped whether or not the query is present.
+    let response = harness
+        .send(harness.request("alice", "GET", "/api/sessions?search=report"))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_of(response).await;
+    let mut names = body
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|item| item["name"].as_str().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(
+        names,
+        ["alpha report", "beta plan"],
+        "the main listing must not filter on `search`"
+    );
+
+    // The archive browser does filter, case-insensitively, on the name.
+    let response = harness
+        .send(harness.request("alice", "GET", "/api/sessions/archived?search=REPORT"))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_of(response).await;
+    assert_eq!(body["total"], 1);
+    let names = body["sessions"]
+        .as_array()
+        .expect("a page")
+        .iter()
+        .map(|item| item["name"].as_str().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["archive report"]);
 }
 
 /// Another user's session is a **404**, never a 403.
