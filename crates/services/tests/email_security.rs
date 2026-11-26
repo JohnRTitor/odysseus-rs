@@ -432,13 +432,16 @@ fn every_endpoint_denies_a_row_owned_by_another_user() {
 }
 
 #[test]
-fn every_endpoint_denies_an_ownerless_row_to_a_named_user_even_on_mailbox_match() {
-    // This is the stricter-than-require_user invariant: auth alone must never
-    // expose a shared row, even when its mailbox belongs to that user.
+fn every_endpoint_denies_an_ownerless_row_to_an_unrelated_named_user() {
+    // The stricter-than-require_user invariant: a named caller with NO
+    // mailbox match must never see a shared legacy row. Python DOES grant a
+    // match on the row's imap_user/from_address, so the non-match is the case
+    // to deny here (a critic found that denying the match locked out real
+    // owners of legacy accounts).
     for endpoint in EmailEndpoint::ALL {
         let row = RowOwner {
             owner: None,
-            mailbox_logins: &["bob@example.com"],
+            mailbox_logins: &["carol@example.com"],
         };
         assert_eq!(
             endpoint_isolation(endpoint, &principal_for(endpoint, "bob"), &row),
@@ -612,9 +615,14 @@ fn callback_refuses_a_state_from_another_owner_and_ownerless_rows_for_named_user
         oauth_callback_decision(Some("code"), Some(&token), None, Some("alice"), KEY),
         OAuthCallbackDecision::OwnerMismatch
     );
+    // Python rejects only when BOTH owners are set and differ. An ownerless
+    // row falls through to the signed state + mailbox identity safeguard.
     assert_eq!(
         oauth_callback_decision(Some("code"), Some(&token), None, None, KEY),
-        OAuthCallbackDecision::OwnerMismatch
+        OAuthCallbackDecision::Accepted {
+            account_id: "acct-x".to_owned(),
+            owner: "bob".to_owned(),
+        }
     );
     let single_user = make_oauth_state("acct-legacy", "", "nonce", KEY);
     assert_eq!(
@@ -643,4 +651,21 @@ fn provider_error_and_empty_code_are_refused_before_state_use() {
         oauth_callback_decision(Some(""), Some(&token), None, Some("alice"), KEY),
         OAuthCallbackDecision::MissingCodeOrState
     );
+}
+
+#[test]
+fn a_legacy_ownerless_row_is_visible_to_its_mailbox_owner() {
+    // Python's test_email_ownerless_account_owner_scope.py:73 pins this:
+    // _assert_owns_account allows a named caller equal to imap_user/from_address.
+    for endpoint in EmailEndpoint::ALL {
+        let row = RowOwner {
+            owner: None,
+            mailbox_logins: &["alice@corp.com"],
+        };
+        assert_eq!(
+            endpoint_isolation(endpoint, &principal_for(endpoint, "alice@corp.com"), &row),
+            IsolationDecision::Allow,
+            "{endpoint:?}: the legacy mailbox owner must be able to read their account"
+        );
+    }
 }

@@ -5,3 +5,6 @@
 //! adapters live elsewhere.
 
 pub mod ranking;
+
+/// Pure search provider and extraction decisions.
+pub mod more;

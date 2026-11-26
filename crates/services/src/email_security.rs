@@ -857,8 +857,15 @@ impl Principal<'_> {
 pub struct RowOwner<'a> {
     /// Stored owner; `None` and `""` are the shared legacy scope.
     pub owner: Option<&'a str>,
-    /// Mailbox identities on a legacy row. Deliberately ignored for a named
-    /// caller: a mailbox match is not an ownership grant.
+    /// Mailbox identities on a legacy (ownerless) row.
+    ///
+    /// Python's `_account_visible_to_owner` (`routes/email_helpers.py:499`)
+    /// grants a named caller access when it equals the row's `imap_user` or
+    /// `from_address` — legacy rows are deliberately excluded from the owner
+    /// backfill, so this is the ONLY way their real owner can read them. A
+    /// critic found that ignoring this field locked legitimate owners out;
+    /// the match must be exact, and a row with no match is still denied to
+    /// every named caller (stricter than `require_user`).
     pub mailbox_logins: &'a [&'a str],
 }
 
@@ -904,7 +911,11 @@ pub fn endpoint_isolation(
     let caller = principal.effective_owner();
     let row_owner = normalized_owner(row.owner);
     let allowed = if row_owner.is_empty() {
-        caller.is_empty()
+        // A legacy ownerless row is visible in single-user mode, or to a named
+        // caller whose identity is one of the row's mailbox logins — Python's
+        // _account_visible_to_owner. A named caller with NO mailbox match is
+        // still denied (stricter than require_user).
+        caller.is_empty() || (!caller.is_empty() && row.mailbox_logins.contains(&caller))
     } else {
         caller == row_owner
     };
@@ -1056,11 +1067,10 @@ pub fn oauth_callback_decision(
     };
 
     let row_owner = normalized_owner(account_owner);
-    let owners_match = if row_owner.is_empty() {
-        signed.owner.is_empty()
-    } else {
-        signed.owner == row_owner
-    };
+    // Python's callback rejects only when BOTH the signed owner and the row
+    // owner are set and differ (email_routes.py:6097). For a legacy ownerless
+    // row, the signed state plus the mailbox-identity check is the safeguard.
+    let owners_match = row_owner.is_empty() || signed.owner == row_owner;
     if !owners_match {
         return OAuthCallbackDecision::OwnerMismatch;
     }

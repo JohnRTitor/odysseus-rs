@@ -75,3 +75,24 @@ pub mod shell_policy;
 
 /// Pure email security and lifecycle decisions.
 pub mod email_security;
+
+/// Pure document CRUD, streaming bridge and export decisions.
+pub mod document_more;
+
+/// Pure email lifecycle and protocol decisions.
+pub mod email_lifecycle;
+
+/// Pure upload and vision decisions.
+pub mod upload_more;
+
+/// Pure settings registry and admin decisions.
+pub mod settings_more;
+
+/// Pure cookbook serving and hardware decisions.
+pub mod cookbook_more;
+
+/// Pure skills, slash commands and audit decisions.
+pub mod skills_more;
+
+/// Pure calendar CRUD, sync and reminder decisions.
+pub mod calendar_more;

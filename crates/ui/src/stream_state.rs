@@ -257,7 +257,10 @@ mod detach_tests {
 
     #[test]
     fn a_single_model_run_may_detach() {
-        assert_eq!(detach_decision(ChatRunMode::Single), DetachDecision::Allowed);
+        assert_eq!(
+            detach_decision(ChatRunMode::Single),
+            DetachDecision::Allowed
+        );
     }
 
     #[test]

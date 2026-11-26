@@ -342,6 +342,8 @@ pub fn sanitize_zip_basename(title: &str, fallback_id: &str) -> String {
 }
 
 /// Archive extension selected by a document language.
+///
+/// `text` and every unrecognised language use `.txt`.
 #[must_use]
 pub fn extension_for_language(language: &str) -> &'static str {
     match language {

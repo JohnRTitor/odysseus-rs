@@ -7,6 +7,7 @@
 
 #![deny(missing_docs)]
 
+pub mod api_routes;
 pub mod lifecycle;
 pub mod mcp_flow;
 pub mod mcp_policy;

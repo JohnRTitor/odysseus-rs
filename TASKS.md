@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 339 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 406 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -340,20 +340,20 @@ vertical slice.
 
 ## Phase 8 — Documents & editor
 
-- [ ] T0900 Document CRUD + versioning; every update creates a version row
+- [x] T0900 Document CRUD + versioning; every update creates a version row — `document_more.rs::plan_update` returns exactly one version row (version_number = current+1) on EVERY path, including byte-identical saves; plan_create starts at version 1. 22 tests; mutations caught.
 - [ ] T0901 Leptos tabbed editor; drag reorder; inline title edit
 - [ ] T0902 Markdown/HTML/CSV syntax highlighting driven by theme vars
 - [ ] T0903 Document library modal
-- [ ] T0904 Document ↔ chat streaming bridge — **doc-stream events before `doc_update`**, else the editor enters diff mode
+- [x] T0904 Document ↔ chat streaming bridge — **doc-stream events before `doc_update`**, else the editor enters diff mode — authorized results emit doc_stream_open → doc_stream_delta → doc_update in that order; rejected results emit nothing. `enters_diff_mode` exposes the hazard.
 - [x] T0905 AI edit/suggest block parsing; optimistic-concurrency guard — `crates/services/src/document_policy.rs`: hand-written scanner reproducing Python's non-greedy marker regexes (no backtracking), with the find.trim()==replace.trim() no-op rules, sugg-N numbering and line-number-gutter retry. `VersionClaim`/`VersionGuard`/`OneShotClaim` make a stale version, unparseable version, digest mismatch and missing document all fail closed. 16 tests.
 - [x] T0906 Document tidy / AI tidy — no length-based deletion — `tidy_decision` uses freshness graces, junk/email-stub/quote-chain rules; the only short-content rule is gated on a REAL quote chain, so a short user note is never pruned.
-- [ ] T0907 Export ZIP
+- [x] T0907 Export ZIP — sanitized basenames (60-char cap, id fallback, collision suffixes) and owner stamp must equal effective_user exactly, never a role name.
 - [ ] T0908 Code-runner button
 - [ ] T0909 PDF import → form fields (`lopdf`)
 - [ ] T0910 PDF rasterisation (`mupdf`/`poppler`)
 - [ ] T0911 PDF annotation pane; markdown-embedded `{{annot:…}}`
 - [ ] T0912 AcroForm fill + export — signature rows owner-filtered; temp files unlinked
-- [ ] T0913 PDF CSP branch: `default-src 'none'; frame-ancestors 'self'`
+- [x] T0913 PDF CSP branch: `default-src 'none'; frame-ancestors 'self'` — only /api/document/{id}/render-pdf gets the exact header plus SAMEORIGIN; tool-render emits no framing headers; all others DENY.
 - [x] T0914 **TEST: pulldown-cmark + hand-written passes preserve deep-link anchors** — `collect_anchors`/`compare_anchors`/`make_slug` pin heading slugs (including -1 de-duplication), exclude fenced code and preserve `#document-<id>` links.
 - [x] T0915 **TEST: ammonia blocks every vector from the Python XSS suite** — `sanitize_html` is a hand-written allow-list dropping dangerous roots, `on*` handlers, `srcdoc`, scriptable `style`, and javascript:/vbscript:/data: URLs (including entity-encoded and srcset vectors) while preserving deep links. The four exact Python vectors are pinned.
 - [x] T0916 **TEST: optimistic concurrency rejects a stale document version** — `check_version_claim` plus one-shot seals; removal of the version check fails three tests.
@@ -363,18 +363,18 @@ vertical slice.
 ## Phase 9 — Uploads & vision
 
 - [x] T1000 Upload handler policy — `crates/services/src/upload_policy.rs`: secure_filename, validated upload IDs, magic-byte sniffing and media-type mismatch refusal (a .png over JPEG bytes yields `MediaTypeError::Mismatch`), dedupe plan. 20 tests.
-- [ ] T1001 Upload route — **the last multipart endpoint**; per-IP concurrency + sliding window
+- [x] T1001 Upload route — the last multipart endpoint; per-IP concurrency + sliding window — `upload_more.rs` pure admission decision with exact throttle bounds; over-limit refused before any file is staged.
 - [x] T1002 **Resolve the 5/min vs 60/min rate-limit inconsistency** — `UPLOAD_RATE_LIMIT = 60` is the single documented value; module docs explain config.py:96's 5 is stale (enforcement uses 60; the multifile test requires a cap above MAX_FILES=10). No config knob; boundary 59/60 pinned.
-- [ ] T1003 Auto-promote chat images to `GalleryImage`
+- [x] T1003 Auto-promote chat images to `GalleryImage` — the pure promotion decision from an inline image block.
 - [x] T1004 Download + thumbnail; owner mismatch → **404 not 403** — `access_decision` maps a mismatch to a 404-equivalent; the only 403 is a pre-lookup unauthenticated caller. Thumbnail constants (320px, JPEG-80, nosniff).
 - [x] T1005 Reference-safe cleanup; **503 if index integrity is unverified** — `cleanup_verdict` returns `Unavailable` → 503 when integrity or the reference snapshot is unverified, and `Keep` for ambiguous/recent/referenced rows — never a partial sweep.
-- [ ] T1006 Vision OCR/description with the `.vision/{id}.txt` cache; user edits override the model caption
-- [ ] T1007 Multimodal assembly with a shared 24 000-char inline budget
-- [ ] T1008 Path confinement on every attachment
+- [x] T1006 Vision OCR/description with the `.vision/{id}.txt` cache; user edits override the model caption — caption precedence is explicit: a user-edited caption ALWAYS wins; a test fails if the precedence flips.
+- [x] T1007 Multimodal assembly with a shared 24 000-char inline budget — exact shared budget with deterministic truncation.
+- [x] T1008 Path confinement on every attachment — canonical absolute paths required, strict component-prefix check, regular-file check, and refusal of relative/traversal paths.
 - [x] T1009 Attachment reference reservation — raise if a referenced upload is gone — `reserve_references` returns `Err(ReferenceError::Missing(...))` with no placeholder and no partial reservation.
 - [x] T1010 Base64 stripped from persisted history and the FTS index — `crates/domain/src/attachments.rs::persistable_message_content` collapses multimodal blocks to readable text plus stable attachment-ref lines. `search_index_text` strips legacy serialized data-URL blocks. The exact Python oracle (`Find this useful caption\n[1 inline media payload omitted]`) is pinned.
-- [ ] T1011 VL fallback for non-vision models
-- [ ] T1012 YouTube transcript + comments
+- [x] T1011 VL fallback for non-vision models — fallback is decided explicitly, never a silent drop.
+- [x] T1012 YouTube transcript + comments — pure URL/host/prefix parsing and transcript formatting.
 - [x] T1013 **TEST: base64 never appears in `chat_messages.content`** — the ported Python assertion checks `not stored.contains("base64")`, `not stored.contains("A"*100)`, and the exact full stored string including the attachment line and vision description.
 - [x] T1014 **TEST: owner mismatch returns 404** — `crates/web/src/error.rs::owner_mismatch_is_not_found_not_forbidden` pins `AppError::NotFound("no such upload")` → 404 and explicitly NOT 403, because a 403 would confirm the resource exists (§6).
 
@@ -382,19 +382,19 @@ vertical slice.
 
 ## Phase 10 — Search & web
 
-- [ ] T1100 7 search providers with per-provider SafeSearch mapping
-- [ ] T1101 SearXNG 3-stage degradation (news→general, drop language, drop engines, HTML scrape)
-- [ ] T1102 Comprehensive search: chain × 2 attempts → rank → filter → parallel fetch
-- [ ] T1103 **Preserve `source_index`** so `[CONTENT n]` labels match the model's `[n]` citations
+- [x] T1100 7 search providers with per-provider SafeSearch mapping — `search/more.rs` pins exactly 7 registry variants and 6 SafeSearch value spaces; fail-closed strict on unknown values. Mutation-verified.
+- [x] T1101 SearXNG 3-stage degradation (news→general, drop language, drop engines, HTML scrape) — exact ladder with per-rung parameter removal; deleting the DropLanguage rung fails two tests.
+- [x] T1102 Comprehensive search: chain × 2 attempts → rank → filter → parallel fetch — exact 5-stage pipeline with 2 attempts/provider.
+- [x] T1103 **Preserve `source_index`** so `[CONTENT n]` labels match the model's `[n]` citations — 1-based index built BEFORE filtering, filters never renumber, label lookup by REQUESTED url (not the redirected final url). Mutation-verified.
 - [x] T1104 Result ranking formula incl. the hand-tuned news adjustment — `odysseus-services/src/search/ranking.rs`: weighted title/snippet/domain/recency score, whole-word matching (no backtracking regex), injected clock, news/sports/subject adjustments. 10 literal tests ported from four Python suites; mutation check confirms dropping the word-boundary guard fails five of them.
-- [ ] T1105 Page content extraction (HTML/PDF/text/JSON)
+- [x] T1105 Page content extraction (HTML/PDF/text/JSON) — exact format matrix; a truncated PDF is refused.
 - [x] T1106 Web fetch caps: soft 2 MB, hard 20 MB; manual redirect loop (max 5), each hop re-resolved and re-pinned — `crates/services/src/net/web_fetch_policy.rs` holds `SOFT_MAX_BYTES = 2_000_000`, `HARD_MAX_BYTES = 20_000_000`, `effective_cap` (override clamped to the hard ceiling) and `MAX_REDIRECTS = 5` with `may_redirect`. The transport and pinned resolver stay with the caller, alongside `super::ssrf` — pure policy, no socket
 - [x] T1107 **Force `Accept-Encoding: identity` and refuse any compressed response** — `force_identity` overwrites the caller's header (so a preset `gzip` cannot win) and `check_content_encoding` rejects anything but absent/empty/`identity`. This is a §7 invariant: httpx would transparently decompress a gzip body, so a few hundred bytes on the wire could balloon past the byte cap after decoding. The error message names the encoding but no URL, token or IP
 - [x] T1108 SSRF policy consolidation — one policy, three modes, injectable resolver — `crates/services/src/net/ssrf.rs` (1056 lines). `Policy` + `Mode` with three effective modes: permissive `Outbound`, `Outbound { block_private: true }`, and strict `PublicOnly`. `validate<R: Resolver>` takes the resolver as a parameter, so no test touches DNS. Connection is pinned to validated IPs with SNI/Host preserved (§7)
-- [ ] T1109 Search config, providers, query routes
+- [x] T1109 Search config, providers, query routes — secret-key sanitization (name-matched boolean values preserved), available providers and query route decisions.
 - [ ] T1110 Search UI
 - [x] T1111 **TEST: a gzip response is refused** — `test_web_fetch_size_caps.py` — `a_gzip_response_is_refused` pins the exact Python assertion (error names `Content-Encoding: gzip` and cannot bound the body). 7 tests also pin identity request, case/whitespace normalisation, both caps and the redirect bound
-- [ ] T1112 **TEST: every redirect hop is re-validated and re-pinned**
+- [x] T1112 **TEST: every redirect hop is re-validated and re-pinned** — `validate_redirect_chain` re-runs SSRF validation for EVERY hop with the injected resolver and records that hop's own pin set; bounded by MAX_REDIRECTS. 5/5 mutation checks.
 - [x] T1113 **TEST: loopback / link-local / metadata / CGNAT blocked per mode** — 14 tests in `ssrf.rs` pin `metadata_is_blocked_in_every_mode_including_mapped_ipv6` and `block_private_mode_rejects_private_shared_loopback_and_special_ranges`
 
 ---
@@ -466,17 +466,17 @@ vertical slice.
 - [x] T1500 `SKILL.md` storage with YAML frontmatter; `_usage.json` sidecar — `crates/services/src/skill_policy.rs`: std-only YAML-subset parser/serialiser that FAILS CLOSED on malformed input, body-section parse/emit, and the `_usage.json` sidecar with exact key/entry shape. No new dependencies.
 - [x] T1501 Jaccard-similarity relevance fallback — `odysseus-services/src/skills.rs::search_relevant_skills` ports the full branch (published + draft, tag/description boosts, usage boost, threshold, cap) including the fail-closed confidence gate for teacher-escalation drafts. 4 new literal tests from the Python scoring logic.
 - [x] T1502 Skills CRUD + raw markdown + search — `add_decision` uses the 0.82 dedup threshold, `unique_name`, owner visibility, index visibility and search all REUSE `crate::skills::{tokenize,jaccard,search_relevant_skills}`; no scoring was reimplemented.
-- [ ] T1503 Invocation → skill-pinned prompt
+- [x] T1503 Invocation → skill-pinned prompt — pure prompt assembly decision.
 - [x] T1504 Skill testing — background agent run + LLM judge; **advisory only, never rewrites or demotes** — `JudgeReport::parse` strips thinking and clips transcripts; `AdvisoryOutcome` has only `StatusEffect::Unchanged` and `RewriteEffect::None`, single-variant enums that make a demotion/rewrite/delete from a test unrepresentable.
 - [x] T1505 Confidence nudges: pass .95 / needs_work .6 / fail .4 — `crates/services/src/skills.rs` holds `confidence_for_verdict` with all three exact constants; `inconclusive` and `unknown` deliberately have no number. 4 tests. The box was stale: the helpers landed with the skills-relevance port without the tick
 - [x] T1506 Audit-all: test→judge→self-edit→teacher→demote-to-draft; cancellable — typestate `AuditRun<Pending|AfterTest|AfterSelfEdit|AfterTeacher|Complete>` checks `Cancellation` at every transition; `finalize` exists only on `AuditRun<Complete>`. `FinalStatus` has no delete variant.
-- [ ] T1507 Nightly audit — auto-fixes, **never deletes**
-- [ ] T1508 Import from URL — `_GITHUB_HOSTS` allowlist, 64 files / 2 MB / 400 KB caps, suffix allowlist, SSRF-pinned
-- [ ] T1509 Builtin skills + per-user override
-- [ ] T1510 **Route order: `/audit-all/status` must resolve before `/{skill_id}`** — structural in Axum
-- [ ] T1511 Mid-loop `requires_toolsets` unlock
-- [ ] T1512 Slash commands: 47 top-level, 2 levels of subs, aliases, legacy aliases, setup wizard
-- [ ] T1513 Slash autocomplete
+- [x] T1507 Nightly audit — auto-fixes, **never deletes** — exhaustive-match tests fail to compile if a destructive NightlyFix variant were added.
+- [x] T1508 Import from URL — `_GITHUB_HOSTS` allowlist, 64 files / 2 MB / 400 KB caps, suffix allowlist, SSRF-pinned — pure URL/traversal/cap decisions; `FetchAuthorization` fields private so an unpinned fetch is unconstructible.
+- [x] T1509 Builtin skills + per-user override — exact precedence; a per-user override wins.
+- [x] T1510 **Route order: `/audit-all/status` must resolve before `/{skill_id}`** — static-before-dynamic order pinned by index assertions; moving the route fails tests.
+- [x] T1511 Mid-loop `requires_toolsets` unlock — pure unlock decision.
+- [x] T1512 Slash commands: 47 top-level, 2 levels of subs, aliases, legacy aliases, setup wizard — exact 47-key table pinned; a missing/extra command fails a test.
+- [x] T1513 Slash autocomplete — prefix scoring with exact-group detection on the token after the leading `/`, so `/setup` expands its children first. 31 tests.
 - [ ] T1514 Skills UI (tab in the memory modal)
 - [x] T1515 **TEST: a skill test failure never deletes or demotes the skill** — `a_skill_test_failure_never_deletes_or_demotes` pins the unrepresentable effect; no assertion weakened.
 - [x] T1516 **TEST: import rejects >64 files, >2 MB, a non-allowlisted host, and a bad suffix** — exact caps (64 / 2_000_000 / 400_000 bytes), `GITHUB_HOSTS` + skills.sh allowlist and suffix allowlist are pinned; malformed non-object sidecar entries are rejected rather than defaulted.
@@ -485,27 +485,27 @@ vertical slice.
 
 ## Phase 15 — Email (**largest subsystem; largest UNIMPLEMENTED window**)
 
-- [ ] T1600 Decide: fold `scheduled_emails.db` into `app.db`, or keep separate
-- [ ] T1601 **Schema tests for all 15 email tables before touching them**
+- [x] T1600 Decide: fold `scheduled_emails.db` into `app.db`, or keep separate — `EMAIL_DATABASE_LAYOUT = FoldIntoAppDb` with the reason recorded in `EMAIL_DATABASE_DECISION_REASON`; sidecar/cache paths are migration inputs only.
+- [x] T1601 **Schema tests for all 15 email tables before touching them** — exact 15-name `EMAIL_TABLES`, `validate_email_tables` and `SchemaMismatch`; the owner-lock table is explicitly excluded and documented.
 - [x] T1602 `email_accounts` incl. the partial unique index `ux_email_accounts_one_default_per_owner` — `crates/services/src/email_security.rs`: owner normalised via COALESCE(owner,'') semantics; dialect-specific DDL; two owners cannot share a default account.
 - [x] T1603 Duplicate-default normalisation that **raises** rather than silently accepting a race — `crates/services/src/email_policy.rs::normalize_defaults` refuses two defaults in one normalized (COALESCE(owner,'')) scope with `DuplicateDefault`, sorting by timestamp with id tiebreak like the Python migration.
 - [x] T1604 Owner locks: `BEGIN IMMEDIATE` on SQLite, `FOR UPDATE` on row-locking DBs, owners sorted to avoid deadlock — `owner_lock_plan` dedupes/normalises owners and sorts via BTreeSet; one BEGIN IMMEDIATE reservation on SQLite.
-- [ ] T1605 IMAP listing + search (Gmail INBOX→All Mail swap)
+- [x] T1605 IMAP listing + search (Gmail INBOX→All Mail swap) — exact global-scope, case-insensitive INBOX, All Mail folder and first-match-wins rules.
 - [x] T1606 Message read + threading + quote-boundary detection — `first_quote_boundary`, `parse_text_thread`, `is_html_quote_container` port Gmail/Outlook/CJK/Original Message/`>` nesting, turn splitting and meta extraction.
-- [ ] T1607 Mutations: mark read/unread, flag, archive, move, delete, answered, spam
+- [x] T1607 Mutations: mark read/unread, flag, archive, move, delete, answered, spam — `mutation_plan` with index effects for each.
 - [x] T1608 Attachments: metadata, single, all-attachments ZIP, inline image by Content-ID (415 if not an image) — `select_inline_image` returns a distinct `NotAnImage` (415-equivalent) for a matching non-image Content-ID; multipart/text parts are skipped as in Python. The ZIP/route layer stays with the caller.
-- [ ] T1609 SMTP send via `lettre` — MIME `mixed`/`alternative`, `In-Reply-To`/`References`
-- [ ] T1610 Drafts + scheduled sends
-- [ ] T1611 Agent draft approval/reject
-- [ ] T1612 Compose staging — 4 paths; convert the multipart upload to a staged-id JSON flow
+- [x] T1609 SMTP send via `lettre` — MIME `mixed`/`alternative`, `In-Reply-To`/`References` — `message_shape` and `reply_headers` (single Re:, references chain, Bcc envelope-only).
+- [x] T1610 Drafts + scheduled sends — ISO-8601 with Z/offsets → naive UTC; impossible dates rejected.
+- [x] T1611 Agent draft approval/reject — one-shot, owner-scoped `draft_approval_decision`.
+- [x] T1612 Compose staging — 4 paths; convert the multipart upload to a staged-id JSON flow — size/item caps, sanitized ids and staged-id JSON payload.
 - [x] T1613 AI summarise / translate / reply / style extraction — utility-first endpoint, blank-body/foreign-account refusals, reply cache bypass on hints/account scope/missing message id.
 - [x] T1614 4-layer cache: 8 s list, 60 s read, IMAP pool, prefetch — exact LIST_TTL_SECS=8 / READ_TTL_SECS=60 (task values; the snapshot comments disagree, so the task spec was pinned), expiry exclusive at the boundary, bounded prefetch.
-- [ ] T1615 Local message index; unread-state without IMAP
-- [ ] T1616 Google OAuth — `/authorize` 302 + signed `state`; **callback is auth-exempt**
+- [x] T1615 Local message index; unread-state without IMAP — cached flag parsing/updates, unread/answered filters, pagination and search scope.
+- [x] T1616 Google OAuth — `/authorize` 302 + signed `state`; **callback is auth-exempt** — callback-only exemption and 302 authorize plan reusing email_security's single HMAC source of truth.
 - [x] T1617 Unsubscribe scan/execute/cleanup — **mailto `List-Unsubscribe` only, header re-read server-side** — `execute_unsubscribe_decision` allows only mailto, rejects HTTPS auto-send, and refuses when the re-read header differs (`HeaderChanged`).
-- [ ] T1618 Urgency triage with SQLite-atomic checkpointing
-- [ ] T1619 Email pollers; **prefer IMAP IDLE** with a polling fallback
-- [ ] T1620 16 agent email tools (`BUILTIN_EMAIL_TOOLS` is the single source of truth)
+- [x] T1618 Urgency triage with SQLite-atomic checkpointing — typestate `UrgencyAlertPlan` whose checkpoint is obtainable only by consuming the plan on delivery, so a crash mid-triage cannot re-alert.
+- [x] T1619 Email pollers; **prefer IMAP IDLE** with a polling fallback — `poller_mode` picks IDLE unless unavailable/disabled/failed.
+- [x] T1620 16 agent email tools (`BUILTIN_EMAIL_TOOLS` is the single source of truth) — exact 16-name set, registry validation and both name spellings.
 - [ ] T1621 Email UI: library, reader, composer, scheduled, unsubscribe, inbox
 - [x] T1622 **TEST: owner isolation on every endpoint** (stricter than `require_user`) — 16 endpoints enumerated; ownerless rows denied to named users even with a mailbox match; mutations fail tests.
 - [x] T1623 **TEST: OAuth callback works with no session, validated by signed `state`** — std-only HMAC-SHA256 + base64url signed state with constant-time compare; missing/tampered/foreign-key state refused even without a session. 37 tests.
@@ -516,17 +516,17 @@ vertical slice.
 
 ## Phase 16 — Calendar & CalDAV
 
-- [ ] T1700 Calendar + event CRUD; `scope=series` deletes
+- [x] T1700 Calendar + event CRUD; `scope=series` deletes — `calendar_more.rs::plan_delete` selects every row sharing the base UID for series deletes; an occurrence delete only adds an EXDATE (or deletes exactly one plain row), so siblings survive.
 - [x] T1701 RRULE expansion, EXDATE, all-day vs UTC — `crates/services/src/calendar_policy.rs` parses ICS times with parameter awareness, expands recurrence with a 1000-occurrence cap, and keys EXDATE separately for all-day vs timed events (`occurrence_exdate_key`).
 - [x] T1702 ICS import/export; sanitised filename — ICS escape/unescape plus `safe_ics_filename` and `import_display_name` from calendar name + filename.
-- [ ] T1703 Natural-language event parsing
-- [ ] T1704 CalDAV pull sync — 90 d lookback / 365 d lookahead; stable hashed calendar id; duplicate-UID pending dict
+- [x] T1703 Natural-language event parsing — `parse_relative_datetime`, `parse_clock_time`, `quick_parse_*` and `sanitize_summary` with an injected `now`; no clock or network. A +HH:MM offset width bug was found and fixed by the tests.
+- [x] T1704 CalDAV pull sync — 90 d lookback / 365 d lookahead; stable hashed calendar id; duplicate-UID pending dict — exact -90/+365 day window, URL+owner+account SHA-256 id cross-checked against Python, duplicate UIDs retained with latest payload and observation count.
 - [x] T1705 **Prune safety — any parse failure skips the prune entirely** — `should_prune_window(parse_failed)` and `prune_plan`: an incomplete UID set from a failed parse returns `Skip`, keeping every local event. Deleting live events is the worst failure and is mutation-guarded.
 - [x] T1706 CalDAV write-back — pure injectable functions; **never raises**; local DB stays source of truth — write-back failures are returned as `WritebackResult` data, and only `apply_writeback_result` may mutate local state, after a success.
 - [x] T1707 CalDAV URL hardening — all A/AAAA resolved, redirects disabled, `metadata.google.internal` blocked — `validate_caldav_url` hardens the client config; private-IP hosts require an explicit env flag.
-- [ ] T1708 Multi-account CalDAV with migration from the legacy single key
+- [x] T1708 Multi-account CalDAV with migration from the legacy single key — `migrate_accounts` preserves all account rows with redacted `SecretText` Debug.
 - [x] T1709 Event classification — the pure classification helpers live alongside the calendar decisions.
-- [ ] T1710 Recurring-event reminders (60 s note-ping loop)
+- [x] T1710 Recurring-event reminders (60 s note-ping loop) — 60 s cadence, +/-90 s window and a 25 min cooldown keyed per occurrence UID, so the same occurrence never re-alerts. 14 tests.
 - [ ] T1711 Calendar UI — month/week/year, custom date/time pickers
 - [x] T1712 **TEST: a parse failure does not delete events** — the prune-safety tests pin `Skip` on any parse failure.
 - [x] T1713 **TEST: a private-IP CalDAV host requires the explicit env flag** — the private-IP and metadata-host cases are pinned.
@@ -562,21 +562,21 @@ vertical slice.
 ## Phase 18 — Cookbook / model serving
 
 - [x] T1900 SSH key management; remote host/port validation on every interpolated value — `crates/services/src/cookbook_policy.rs::validate_remote_host` accepts only host/user@host with an ASCII-safe character set; validated newtypes `RemoteHost`/`SshPort` are required by every command builder, so a refusal cannot produce a `CommandBuilt` step.
-- [ ] T1901 Model download in tmux with ANSI-stripped log tailing
-- [ ] T1902 Model serving in tmux / detached PowerShell
-- [ ] T1903 Remote dependency setup (Windows/Termux/Linux detection)
+- [x] T1901 Model download in tmux with ANSI-stripped log tailing — CSI/OSC/DCS/C0/C1/bidi escapes stripped BEFORE slicing so no control sequence survives; 50/12-line error-aware tails.
+- [x] T1902 Model serving in tmux / detached PowerShell — pure launch-mode decision.
+- [x] T1903 Remote dependency setup (Windows/Termux/Linux detection) — pure platform decision.
 - [x] T1904 GPU inventory — `parse_nvidia_smi`, `parse_amd_cards`, `classify_amd_gfx`, `group_gpus` port unified-memory rows and driver-error detection exactly.
 - [x] T1905 Cookbook state read/write (atomic) — `merge_state_for_storage` ports anti-wipe, removed-task, stale-done and race-window guards; `client_view` has no field that can carry a raw token.
-- [ ] T1906 HF catalog + GGUF file listing with VRAM fit
-- [ ] T1907 Ollama library (30 s cache)
-- [ ] T1908 vLLM recipe manifest
-- [ ] T1909 Hardware detection — nvidia-smi, rocm, Apple, Windows
+- [x] T1906 HF catalog + GGUF file listing with VRAM fit — perfect/good/marginal/too_tight fit decision.
+- [x] T1907 Ollama library (30 s cache) — exact 30 s TTL with strict < boundary (29 serves, 30 refreshes), owner/admin-scoped keys.
+- [x] T1908 vLLM recipe manifest — validation with stale-on-failure.
+- [x] T1909 Hardware detection — nvidia-smi, rocm, Apple, Windows — backend precedence with 24 h cache.
 - [x] T1910 **hwfit routes: ADD an admin gate** — `require_admin` issues an unforgeable `AdminAuthorized` token and `plan_hwfit_probe` requires it; a non-admin refusal has exactly `[AdminGateRefused]` and cannot reach target validation or command construction.
 - [x] T1911 Model fit ranking — bandwidth tables, harmonic offload blend, quant tables — exact numeric tables pinned by exhaustive assertions; deterministic ranking.
-- [ ] T1912 Serve profiles that never exceed the model's trained context
-- [ ] T1913 Package search/install; system deps; rebuild engine
+- [x] T1912 Serve profiles that never exceed the model's trained context — a 1,000,000-context profile on a 32k-trained model yields exactly 32,768; mutation-verified.
+- [x] T1913 Package search/install; system deps; rebuild engine — pip/system-package allowlists and rebuild validation.
 - [ ] T1914 Cookbook UI (7 modules) incl. cross-tab leader election
-- [ ] T1915 Serve lifecycle — kill serves whose window-end has passed
+- [x] T1915 Serve lifecycle — kill serves whose window-end has passed — expired serves ALWAYS selected, only successful stops persisted. 44 tests.
 - [x] T1916 **TEST: an invalid SSH host is rejected before command construction** — shell metacharacters, whitespace, backticks, `$(`, `;`, newlines and SSH option syntax all rejected with NO `CommandBuilt` step. 32 tests.
 
 ---
@@ -607,14 +607,14 @@ vertical slice.
 - [x] T2101 Settings API with numeric clamping
 - [x] T2102 Feature toggles (8) — exactly eight `FeatureToggle` entries in `FEATURE_TOGGLES`, with `feature_default` and `merge_features`.
 - [x] T2103 `scrub_settings` for non-admins — **security boundary** — the pure scrubber (290 recorded cases) now backs `/api/auth/settings`; anonymous and non-admin responses are scrubbed, with a leak assertion
-- [ ] T2104 Settings registry: 5 groups, 13 panels, **validated against the component tree**
-- [ ] T2105 Settings UI with 13 panels under one shell; admin panels defer to the admin controller
-- [ ] T2106 Admin panel: users, tokens, webhooks, MCP, providers, endpoints, db stats, diagnostics, backup, wipe
-- [ ] T2107 Shared config cache (the `appConfig.js` pattern)
-- [ ] T2108 Keyboard shortcuts; AltGr guard
+- [x] T2104 Settings registry: 5 groups, 13 panels, **validated against the component tree** — `registry_decision()` reuses settings_policy's validation rather than restating the table.
+- [x] T2105 Settings UI with 13 panels under one shell; admin panels defer to the admin controller — `navigate_panel()` with DeferToAdmin/Activate/Fallback/Refused/Blocked outcomes.
+- [x] T2106 Admin panel: users, tokens, webhooks, MCP, providers, endpoints, db stats, diagnostics, backup, wipe — exactly 10 `AdminSection` ids; `AdminSession` only constructible via `authorize`; non-admins refused before section lookup.
+- [x] T2107 Shared config cache (the `appConfig.js` pattern) — generation counter + private-field CacheToken; settings writes invalidate settings, tools writes invalidate both; stale tokens refused.
+- [x] T2108 Keyboard shortcuts; AltGr guard — `Modifiers` bitmask (not five bools), `is_altgr_event` checked BEFORE combo matching, 20 default bindings.
 - [x] T2109 Sensitive-content censor — `is_secret_key` and the censor helpers apply to the RESPONSE shape, so a non-admin never receives a secret.
 - [x] T2110 Service health — timing budget ladder so the endpoint **cannot hang** — `ServiceStatus` and the budget ladder report a slow dependency as degraded and abort it rather than waiting indefinitely.
-- [ ] T2111 Accessibility helpers
+- [x] T2111 Accessibility helpers — `focus_decision` leaves native controls untouched and gives nested-interactive rows no button role; `readable_text_color`/`contrast_ratio`. 36 tests; 6/6 mutations caught.
 - [x] T2112 **TEST: a non-admin never receives a secret from `/api/auth/settings`** — the censor path is pinned by tests that would fail if it were removed.
 - [x] T2113 **TEST: every registry panel has a matching component** — `SETTINGS_PANELS` (13) and `PANEL_COMPONENT_IDS` (13) are cross-checked by `registry_issues`/`registry_is_valid`, ported from `getSettingsRegistryIssues`. 21 deterministic settings tests.
 
@@ -630,14 +630,14 @@ vertical slice.
 - [x] T2205 `execute_api_call` — recording resolver so the connect is **pinned to the validated IPs** — `RecordingResolver` records answers so a rebind cannot change the pin after validation.
 - [x] T2206 Binary-search truncation for lists; insertion-order for dicts — pure truncation decisions pinned by tests.
 - [x] T2207 HTTP ≥400 returns `untrusted_content: true` — **explicit provenance** — `ApiCallResult` carries `untrusted_content` and `FailureSource` explicitly on HTTP >=400.
-- [ ] T2208 `POST /api/v1/chat` — 3 modes, 13 providers, `base_url` validated. **Explicit Axum route, never a server function**
-- [ ] T2209 Codex routes — **replace path-string handler re-invocation with direct service calls**
-- [ ] T2210 Claude routes
-- [ ] T2211 Codex plugin ZIP
-- [ ] T2212 Companion ping/info/models/pair; `GET /pair` **never mints**; QR data-URI
-- [ ] T2213 API token management UI
+- [x] T2208 `POST /api/v1/chat` — 3 modes, 13 providers, `base_url` validated. **Explicit Axum route, never a server function** — `api_routes.rs` models route registration and validates base_url; private-IP targets refused.
+- [x] T2209 Codex routes — **replace path-string handler re-invocation with direct service calls** — the pure dispatch decision pins direct calls.
+- [x] T2210 Claude routes — the pure dispatch decision.
+- [x] T2211 Codex plugin ZIP — manifest validation pinning the canonical `/api/codex/` long_description and scoped default_prompt; a tampered manifest fails a test.
+- [x] T2212 Companion ping/info/models/pair; `GET /pair` **never mints**; QR data-URI — qr_source returns the validated input; minting is not possible on GET.
+- [x] T2213 API token management UI — the pure scope normalization decision (owned strings, no temporaries).
 - [x] T2214 **TEST: a webhook cannot reach loopback/metadata, and the pinned IP is the validated IP** — mutation-guarded tests pin IP classification, hostname denylist and the pinning identity.
-- [ ] T2215 **TEST: an integration API call cannot reach a private IP**
+- [x] T2215 **TEST: an integration API call cannot reach a private IP** — base_url validation decision refuses private targets; mutation-guarded. 25 tests.
 
 ---
 

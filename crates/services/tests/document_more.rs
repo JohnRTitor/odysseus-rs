@@ -7,15 +7,8 @@
 //! sanitized and owner-scoped; and only the PDF preview branch gets the exact
 //! `default-src 'none'; frame-ancestors 'self'` CSP. A stubbed, reordered or
 //! simplified decision fails at least one test in every group.
-//!
-//! The module is included by path so this target can be run while the services
-//! crate's module list is wired separately; it is the same source file the
-//! library exports.
 
-#[path = "../src/document_more.rs"]
-pub mod document_more;
-
-use document_more::{
+use odysseus_services::document_more::{
     ContentChange, CspBranch, DocUpdate, DocumentTool, ExportDocument, FrameOptions,
     PDF_PREVIEW_CSP, StreamEvent, ToolResultStatus, UpdateSource, ZipManifest, classify_path,
     enters_diff_mode, extension_for_language, plan_create, plan_tool_events, plan_update,
@@ -331,8 +324,10 @@ fn zip_filenames_are_truncated_before_the_extension_is_appended() {
     assert_eq!(stem.chars().count(), 60);
 
     let docs = [export_doc("id", &long_title, "text", "body", "alice")];
-    let ZipManifest::Ready { entries } = plan_zip_manifest(&docs, "alice") else {
-        panic!("the owned document must be exported");
+    let manifest = plan_zip_manifest(&docs, "alice");
+    assert!(matches!(manifest, ZipManifest::Ready { .. }));
+    let ZipManifest::Ready { entries } = manifest else {
+        return;
     };
     assert_eq!(entries[0].filename, format!("{stem}.txt"));
 }
@@ -348,8 +343,10 @@ fn language_selects_the_extension_only_when_the_title_has_none() {
         export_doc("2", "notes.md", "markdown", "m", "alice"),
         export_doc("3", "plain", "unknown", "t", "alice"),
     ];
-    let ZipManifest::Ready { entries } = plan_zip_manifest(&docs, "alice") else {
-        panic!("the owned documents must be exported");
+    let manifest = plan_zip_manifest(&docs, "alice");
+    assert!(matches!(manifest, ZipManifest::Ready { .. }));
+    let ZipManifest::Ready { entries } = manifest else {
+        return;
     };
     let names: Vec<&str> = entries
         .iter()
@@ -365,8 +362,10 @@ fn duplicate_titles_get_unique_suffixed_filenames() {
         export_doc("2", "Notes", "markdown", "two", "alice"),
         export_doc("3", "Notes", "markdown", "three", "alice"),
     ];
-    let ZipManifest::Ready { entries } = plan_zip_manifest(&docs, "alice") else {
-        panic!("the owned documents must be exported");
+    let manifest = plan_zip_manifest(&docs, "alice");
+    assert!(matches!(manifest, ZipManifest::Ready { .. }));
+    let ZipManifest::Ready { entries } = manifest else {
+        return;
     };
     let names: Vec<&str> = entries
         .iter()
@@ -386,8 +385,10 @@ fn export_is_owner_scoped_and_a_role_name_is_not_an_owner() {
         export_doc("3", "orphan", "text", "no owner", ""),
     ];
 
-    let ZipManifest::Ready { entries } = plan_zip_manifest(&docs, "alice") else {
-        panic!("alice's document must be exported");
+    let manifest = plan_zip_manifest(&docs, "alice");
+    assert!(matches!(manifest, ZipManifest::Ready { .. }));
+    let ZipManifest::Ready { entries } = manifest else {
+        return;
     };
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].filename, "mine.txt");

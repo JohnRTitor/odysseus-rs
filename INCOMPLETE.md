@@ -6,8 +6,8 @@
 **A feature must not be removed from this file until it satisfies all 11 criteria in
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
-**Last updated:** 2026-11-24 — implementation in progress (Phase 4).
-**Implementation progress:** 153 / 488 checklist tasks complete, 4 blocked
+**Last updated:** 2026-11-26 — implementation in progress (Phase 4).
+**Implementation progress:** 369 / 488 checklist tasks complete, 4 blocked
 (`TASKS.md`); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
 
 ---

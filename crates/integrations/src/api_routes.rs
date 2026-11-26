@@ -97,8 +97,11 @@ impl RouteSpec {
 pub const API_CHAT_PATH: &str = "/api/v1/chat";
 
 /// The synchronous chat route: an explicit route, never a server function.
-pub const API_CHAT_ROUTE: RouteSpec =
-    RouteSpec::new(API_CHAT_PATH, HttpMethod::Post, RouteKind::ExplicitAxumRoute);
+pub const API_CHAT_ROUTE: RouteSpec = RouteSpec::new(
+    API_CHAT_PATH,
+    HttpMethod::Post,
+    RouteKind::ExplicitAxumRoute,
+);
 
 /// The registration decision for `POST /api/v1/chat`.
 #[must_use]
@@ -264,11 +267,8 @@ pub fn chat_plan(
         }),
         ChatMode::DirectCredentials => {
             if present(fields.base_url) {
-                let base = validate_chat_base_url(
-                    fields.base_url.unwrap_or_default(),
-                    resolver,
-                )
-                .map_err(ChatPlanError::BaseUrl)?;
+                let base = validate_chat_base_url(fields.base_url.unwrap_or_default(), resolver)
+                    .map_err(ChatPlanError::BaseUrl)?;
                 return Ok(ChatPlan {
                     mode: ChatMode::DirectCredentials,
                     endpoint: ChatEndpoint::ValidatedDirect(base),
@@ -413,11 +413,14 @@ pub fn provider_for_model(model: &str) -> Option<Provider> {
 
 /// Resolve a known base URL from a provider key, then from a model prefix.
 #[must_use]
-pub fn resolve_provider_base_url(model: Option<&str>, provider: Option<&str>) -> Option<&'static str> {
-    if let Some(name) = provider {
-        if let Some(found) = Provider::from_key(name) {
-            return Some(found.base_url());
-        }
+pub fn resolve_provider_base_url(
+    model: Option<&str>,
+    provider: Option<&str>,
+) -> Option<&'static str> {
+    if let Some(name) = provider
+        && let Some(found) = Provider::from_key(name)
+    {
+        return Some(found.base_url());
     }
     model.and_then(provider_for_model).map(Provider::base_url)
 }
@@ -695,8 +698,11 @@ impl TokenScope {
 
     /// Look up a scope by its wire spelling.
     #[must_use]
-    pub fn from_str(value: &str) -> Option<Self> {
-        ALL_TOKEN_SCOPES.iter().copied().find(|scope| scope.as_str() == value)
+    pub fn from_wire(value: &str) -> Option<Self> {
+        ALL_TOKEN_SCOPES
+            .iter()
+            .copied()
+            .find(|scope| scope.as_str() == value)
     }
 }
 
@@ -775,8 +781,7 @@ pub const COOKBOOK_READ_SCOPES: &[TokenScope] =
 /// Cookbook launch scopes (`COOKBOOK_LAUNCH_SCOPES`).
 pub const COOKBOOK_LAUNCH_SCOPES: &[TokenScope] = &[TokenScope::CookbookLaunch];
 
-const DRAFT_DOCUMENT_SCOPES: &[TokenScope] =
-    &[TokenScope::EmailDraft, TokenScope::DocumentsWrite];
+const DRAFT_DOCUMENT_SCOPES: &[TokenScope] = &[TokenScope::EmailDraft, TokenScope::DocumentsWrite];
 
 impl DispatchRoute {
     /// The service this route calls, without an intermediate path lookup.
@@ -819,8 +824,7 @@ impl DispatchRoute {
             Self::Capabilities | Self::CodexPluginZip | Self::ClaudePluginZip => ScopeRule::None,
             Self::TodoList => ScopeRule::Any(TODO_READ_SCOPES),
             Self::TodoWrite => ScopeRule::Any(TODO_WRITE_SCOPES),
-            Self::EmailList => ScopeRule::Any(EMAIL_READ_SCOPES),
-            Self::EmailRead => ScopeRule::Any(EMAIL_READ_SCOPES),
+            Self::EmailList | Self::EmailRead => ScopeRule::Any(EMAIL_READ_SCOPES),
             Self::EmailDraftDocument => ScopeRule::All(DRAFT_DOCUMENT_SCOPES),
             Self::EmailDraft => ScopeRule::Any(EMAIL_DRAFT_SCOPES),
             Self::EmailSend => ScopeRule::Any(EMAIL_SEND_SCOPES),
@@ -993,7 +997,13 @@ impl PluginManifest<'_> {
             return Err(ManifestError::MissingCapability);
         }
         let prompt = self.default_prompt.to_ascii_lowercase();
-        if !prompt.contains("scoped") || !self.default_prompt.contains("/api/codex/") {
+        if !prompt.contains("scoped") {
+            return Err(ManifestError::Prompt);
+        }
+        // The long description is where the manifest pins the canonical
+        // scope-gated route family; a bundle that omits it cannot teach an
+        // agent to stay off direct/private endpoints.
+        if !self.long_description.contains("/api/codex/") {
             return Err(ManifestError::Prompt);
         }
         Ok(())
@@ -1001,15 +1011,11 @@ impl PluginManifest<'_> {
 }
 
 fn is_dotted_version(version: &str) -> bool {
-    let mut parts = version.split('.');
-    let mut count = 0;
-    for part in parts.by_ref() {
-        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-            return false;
-        }
-        count += 1;
-    }
-    count == 3
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// What to do with one candidate archive entry.
@@ -1034,7 +1040,9 @@ pub fn zip_entry_decision(kind: PluginKind, relative_path: &str) -> ZipEntryDeci
     if relative_path.is_empty()
         || relative_path.starts_with('/')
         || relative_path.contains('\\')
-        || relative_path.ends_with(".pyc")
+        || std::path::Path::new(relative_path)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("pyc"))
     {
         return ZipEntryDecision::Exclude;
     }
@@ -1171,9 +1179,8 @@ pub const PAIRING_VERSION: u8 = 1;
 #[must_use]
 pub const fn pair_request(method: HttpMethod) -> CompanionAccess {
     match method {
-        HttpMethod::Get => CompanionAccess::PairForm,
         HttpMethod::Post => CompanionAccess::MintPairingToken,
-        HttpMethod::Patch | HttpMethod::Delete => CompanionAccess::PairForm,
+        HttpMethod::Get | HttpMethod::Patch | HttpMethod::Delete => CompanionAccess::PairForm,
     }
 }
 
@@ -1200,10 +1207,7 @@ fn json_string(value: &str) -> String {
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
             c if c.is_control() => {
-                let _ = fmt::Write::write_fmt(
-                    &mut out,
-                    format_args!("\\u{:04x}", u32::from(c)),
-                );
+                let _ = fmt::Write::write_fmt(&mut out, format_args!("\\u{:04x}", u32::from(c)));
             }
             c => out.push(c),
         }
@@ -1246,7 +1250,11 @@ impl QrDataUri {
             return Err(QrError::EmptyPayload);
         }
         let body = encoded.trim_end_matches('=');
-        if body.is_empty() || !body.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/')) {
+        if body.is_empty()
+            || !body
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+        {
             return Err(QrError::InvalidBase64);
         }
         Ok(Self(value.to_owned()))
@@ -1282,9 +1290,13 @@ pub enum QrSource<'a> {
 /// Decide what the pairing page may put in the image source.
 #[must_use]
 pub fn qr_source(encoded: Option<&str>) -> QrSource<'_> {
-    encoded
-        .and_then(|value| QrDataUri::from_png_data_uri(value).ok())
-        .map_or(QrSource::Unavailable, |uri| QrSource::DataUri(uri.as_str()))
+    let Some(value) = encoded else {
+        return QrSource::Unavailable;
+    };
+    if QrDataUri::from_png_data_uri(value).is_err() {
+        return QrSource::Unavailable;
+    }
+    QrSource::DataUri(value)
 }
 
 // ── Token management UI scope decision (T2213) ───────────────────────────────
@@ -1295,7 +1307,10 @@ pub const DEFAULT_TOKEN_SCOPE: &str = "chat";
 /// A named scope preset offered by the token management UI.
 pub const TOKEN_PROFILES: [(&str, &[TokenScope]); 4] = [
     ("chat", &[TokenScope::Chat]),
-    ("codex_todos", &[TokenScope::TodosRead, TokenScope::TodosWrite]),
+    (
+        "codex_todos",
+        &[TokenScope::TodosRead, TokenScope::TodosWrite],
+    ),
     (
         "codex_documents",
         &[TokenScope::DocumentsRead, TokenScope::DocumentsWrite],
@@ -1351,21 +1366,24 @@ pub fn token_profile(name: &str) -> Option<&'static [TokenScope]> {
 /// Returns [`ScopeError::UnknownProfile`] or [`ScopeError::UnknownScope`];
 /// unknown scopes never silently widen or narrow a token.
 pub fn normalize_token_scopes(input: ScopeInput<'_>) -> Result<Vec<TokenScope>, ScopeError> {
-    let requested: Vec<&str> = match input {
-        ScopeInput::Default => vec![DEFAULT_TOKEN_SCOPE],
-        ScopeInput::List(values) => values.iter().map(|value| value.trim()).collect(),
+    // Own the trimmed values: the delimited form allocates a normalized copy,
+    // and a `Vec<&str>` would borrow from that temporary.
+    let requested: Vec<String> = match input {
+        ScopeInput::Default => vec![DEFAULT_TOKEN_SCOPE.to_owned()],
+        ScopeInput::List(values) => values.iter().map(|value| value.trim().to_owned()).collect(),
         ScopeInput::Delimited(raw) => raw
             .replace(' ', ",")
             .split(',')
             .map(str::trim)
+            .map(str::to_owned)
             .collect(),
     };
     let mut normalized: Vec<TokenScope> = Vec::with_capacity(requested.len());
-    for value in requested {
+    for value in &requested {
         if value.is_empty() {
             continue;
         }
-        let Some(scope) = TokenScope::from_str(value) else {
+        let Some(scope) = TokenScope::from_wire(value) else {
             return Err(ScopeError::UnknownScope);
         };
         if !normalized.contains(&scope) {
@@ -1402,7 +1420,10 @@ pub fn normalize_token_scopes(input: ScopeInput<'_>) -> Result<Vec<TokenScope>, 
 pub fn scopes_for_profile(name: &str) -> Result<Vec<TokenScope>, ScopeError> {
     let scopes = token_profile(name).ok_or(ScopeError::UnknownProfile)?;
     normalize_token_scopes(ScopeInput::List(
-        &scopes.iter().map(|scope| scope.as_str()).collect::<Vec<_>>(),
+        &scopes
+            .iter()
+            .map(|scope| scope.as_str())
+            .collect::<Vec<_>>(),
     ))
 }
 
