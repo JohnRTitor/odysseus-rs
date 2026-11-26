@@ -1039,6 +1039,11 @@ pub enum OAuthCallbackDecision {
     },
 }
 
+/// Minimum HMAC key length, from Python's random 32-byte Fernet key
+/// (`routes/email_helpers.py:68-99`). Both auth-exempt callback paths must
+/// refuse a shorter key or the state becomes forgeable.
+pub const OAUTH_KEY_MIN_BYTES: usize = 32;
+
 /// Decide whether an OAuth callback may proceed without a session.
 ///
 /// No session is consulted: the signed `state` is the only authority. A
@@ -1061,6 +1066,13 @@ pub fn oauth_callback_decision(
     };
     if code.is_empty() || state.is_empty() {
         return OAuthCallbackDecision::MissingCodeOrState;
+    }
+    // The twin callback in email_lifecycle.rs refuses a weak key, but this
+    // one did not — an unset config key (&[]) let an attacker mint a valid
+    // state with the public make_oauth_state and write another user's tokens
+    // through the auth-exempt callback. Both paths must use the same guard.
+    if key.len() < OAUTH_KEY_MIN_BYTES {
+        return OAuthCallbackDecision::InvalidState;
     }
     let Some(signed) = verify_oauth_state(state, key) else {
         return OAuthCallbackDecision::InvalidState;

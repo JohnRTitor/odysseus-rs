@@ -42,3 +42,9 @@ pub use {
     },
     theme::{SyntaxVars, THEMES, Theme, syntax_vars, theme},
 };
+
+/// Pure panel and navigation decisions for the remaining UI surfaces.
+pub mod route_panels;
+
+/// Pure streaming renderer decisions.
+pub mod renderer;

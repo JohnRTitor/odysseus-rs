@@ -961,12 +961,18 @@ fn fit_inline_attachment_text(text: &str, remaining: usize, display_name: &str) 
         basename(display_name)
     };
     if remaining < MIN_INLINE_ATTACHMENT_SLICE {
+        // Python's `_fit_inline_attachment_text` returns a NEW REMAINING of 0
+        // on the omit branch, not an unchanged budget. Returning 0 here lets
+        // the caller subtract it: `remaining -= 0` would leave room for a
+        // later small file even though the "budget already used" marker was
+        // emitted (the critic's finding). The returned amount is an amount to
+        // SUBTRACT from remaining, so it must equal all of it.
         return (
             format!(
                 "\n\n[Attachment omitted from inline context: {name}. The {}-character shared inline attachment budget was already used by earlier attachments. Ask to inspect this file specifically if more detail is needed.]",
                 grouped(MAX_INLINE_ATTACHMENT_CHARS)
             ),
-            0,
+            remaining,
         );
     }
     let marker = format!(

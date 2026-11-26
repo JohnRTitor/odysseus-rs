@@ -20,3 +20,6 @@ pub mod gallery_policy;
 
 /// Pure gallery serving and disabled-endpoint decisions.
 pub mod gallery_serving;
+
+/// Pure image proxy and editor decisions.
+pub mod gallery_proxy;

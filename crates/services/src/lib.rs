@@ -96,3 +96,12 @@ pub mod skills_more;
 
 /// Pure calendar CRUD, sync and reminder decisions.
 pub mod calendar_more;
+
+/// Pure notes panel and AI-generation decisions.
+pub mod notes_policy;
+
+/// Pure tail utilities and compare decisions.
+pub mod tail_more;
+
+/// Pure PDF and document editor decisions.
+pub mod document_pdf;

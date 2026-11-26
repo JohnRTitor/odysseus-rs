@@ -496,7 +496,9 @@ fn an_attachment_is_omitted_below_the_minimum_slice() {
             },
         ],
     );
-    assert_eq!(assembled.inline_chars_used, 23_900);
+    // Python's omit branch sets remaining=0, so the FULL 24,000 budget is
+    // consumed — not merely the 23,900 chars of the first attachment.
+    assert_eq!(assembled.inline_chars_used, 24_000);
     assert!(
         assembled
             .text
@@ -751,4 +753,40 @@ fn owner_mismatch_is_404_never_403() {
     assert!(owner_access(true, Some("bob"), Some("bob"), Privilege::Caller).is_allowed());
     assert!(owner_access(true, Some("alice"), Some("bob"), Privilege::Administrator).is_allowed());
     assert!(owner_access(false, None, Some("bob"), Privilege::Caller).is_allowed());
+}
+
+#[test]
+fn an_omitted_attachment_consumes_the_remaining_budget() {
+    // The critic's finding: a 200-char file omitted with 100 chars left must
+    // leave 0, so a later 50-char file is also omitted. Returning `used = 0`
+    // contradicted the "budget already used" marker and under-reported usage.
+    use odysseus_services::upload_more::{
+        AttachmentPayload, ContentAttachment, MAX_INLINE_ATTACHMENT_CHARS, assemble_user_content,
+    };
+    let text = "x".repeat(23_900);
+    let y = "y".repeat(200);
+    let z = "z".repeat(50);
+    let plan = assemble_user_content(
+        "",
+        &[
+            ContentAttachment {
+                name: "a.txt",
+                payload: AttachmentPayload::Document { text: &text },
+            },
+            ContentAttachment {
+                name: "b.txt",
+                payload: AttachmentPayload::Document { text: &y },
+            },
+            ContentAttachment {
+                name: "c.txt",
+                payload: AttachmentPayload::Document { text: &z },
+            },
+        ],
+    );
+    assert!(
+        !plan.text.contains("zzzz"),
+        "the third file must not be inlined"
+    );
+    assert!(plan.text.contains("budget was already used"));
+    assert_eq!(plan.inline_chars_used, MAX_INLINE_ATTACHMENT_CHARS);
 }

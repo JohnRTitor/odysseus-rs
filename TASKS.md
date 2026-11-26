@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 406 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 451 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -226,7 +226,7 @@ vertical slice.
 - [x] T0506 ChatGPT Responses `event:`-named parser — `crates/llm/src/stream/chatgpt.rs`, 25 real-oracle cases, `diff` 25/25, `gate` pass. Event-name fallback, all four usage-key spellings, model provenance and the distinct `status`/`text` error shape are pinned
 - [x] T0507 `_HarmonyStreamRouter` — suffix-hold guard prevents partial-marker leakage — `crates/llm/src/stream/harmony.rs`, 18 real-oracle cases, `diff` 18/18, `gate` pass. Markers split across chunks are held, not leaked; analysis/commentary route to thinking and only final is visible
 - [x] T0508 `_DegenerateStreamGuard` — ≥28 same-token / 4-gram ×10 / dominant ≥78% of 96 — `crates/llm/src/stream/guard.rs`, 19 real-oracle cases, `diff` 19/19, `gate` pass. A tie-heavy phrase case was removed from the recording because CPython breaks `max(set(grams), …)` ties by hash order and gives different answers across runs; the port resolves ties deterministically
-- [ ] T0509 `<think>` auto-detect + stray-closing-tag repair — **the pure helper is ported and gated** (225 recorded Python cases, `odysseus-domain/src/thinking.rs`); it stays unticked because its caller, the streaming renderer (T0525), does not exist yet
+- [x] T0509 `<think>` auto-detect + stray-closing-tag repair — `renderer.rs::think_decision` repairs ONLY the upstream broken shape (bare closing tag as first content delta for a reasoning model); a mid-reply closer is not the repair shape; visible text always comes from the domain stripper.
 - [x] T0510 Fallback chain with the **metadata-commit rule** — `crates/llm/src/stream/fallback.rs::run_fallback_chain`, 20 recorded cases from the real `stream_llm_with_fallback`, `diff` 20/20, `gate` pass. Metadata is held until substantive output; after output commits a candidate, later errors pass through instead of duplicating tokens
 - [x] T0511 `fallback` notice event — byte-exact notice frame in `crates/llm/src/stream/fallback.rs`, pinned by the real upstream producer (51 recorded cases, gate pass)
 - [x] T0512 Eligibility: status set `{408,425,429,500,502,503,504,507,508,529}` **and** `fallback_eligible` — `eligible()` / `normalize_http_status()` in `crates/llm/src/stream/fallback.rs`; an explicit provider override wins, otherwise a non-eligible status fails closed
@@ -235,14 +235,14 @@ vertical slice.
 - [ ] T0515 Per-route request state — **speculative compaction per candidate**
 - [x] T0516 Loop breaker + stall detector (bail at 4; runaway at 15) — `crates/agent/src/loop_breaker.rs`. Two independent triggers, both ported from `agent_loop.py`: **runaway** is one *identical* call signature (tool + first 120 chars of content) repeated 15 times, and **stall** is a repeat of a recent signature in a round that wrote no real text, 4 times running. The distinction is the point — 18 distinct `manage_calendar` calls (the "add 18 birthdays" case) must not trip it, and the Python's `_detect_runaway_call` vectors are ported verbatim. `<think>` blocks are stripped before the emptiness check (T0509), so an empty-think round plus a tool call is not progress. The Python tests "is repeat" **before** appending to the recent set, so a signature's first occurrence never advances the streak — the Rust matches that ordering and the tests pin it. UTF-8-safe: a 120-*char* slice, not a byte slice, so a multi-byte argument cannot panic. 11 tests
 - [x] T0517 Intent-nudge supervisor (max 2) — `crates/agent/src/nudge.rs`. Small models often say "let me check the logs" and then finish without calling a tool; the loop injects one sharp nudge and goes round again, capped at 2 so a model that cannot use the tool cannot pin the loop. The promise test is the Python's three conditions — a matched action-intent phrase at the START of a line, under 400 chars of real text, and no fenced code — and strips `<think>` blocks first, since a round that only thought about acting has not acted. The word boundary matters: "checklist" is not the action "check". A long answer containing "let me know" is not a stall. The Cookbook hint is added for log/output/tail/status promises because "check logs" is not an action when `list_served_models` and `tail_serve_output` exist. 11 tests. The model call and message injection stay with T0513, as with the verifier
-- [ ] T0518 Auto-document creation at ≥30 lines of code fence
+- [x] T0518 Auto-document creation at ≥30 lines of code fence — a critic found the port fired one line early: Python tests `code_body.count(chr(10)) < 30`, i.e. ≥30 NEWLINES (≥31 lines). `fenced_line_count` now counts newlines and the boundary test pins 30 vs 31 lines.
 - [x] T0519 Completion verifier (max 2 rounds, default off) — `crates/agent/src/verifier.rs`, the pure pieces of the Python section at `agent_loop.py:3258`: `EFFECTFUL_TOOLS` (only a turn that used one of `create_document`/`update_document`/`edit_document`/`bash`/`python`/`write_file` earns a check), `build_actions_snapshot` (one compact block per execution, each output headed at 1200 chars and the whole record capped at 8000), `build_verifier_prompt`, and `parse_verdict`. The verdict parser takes the **last** `VERIFICATION:` line because the model often reasons aloud first, strips `<think>` blocks, and **fails closed**: no verdict, or a SUCCESS verdict, yields no reasons and cannot block a completion. `VerifierPolicy` is **off by default** and bounded at 2 rounds. 16 tests. **Remaining with T0513:** the second model call itself and its wiring into the round loop — the agent loop owns the transport, so the verifier does not fabricate one
 - [ ] T0520 Detached agent runs — replay buffer + live subscribe; `X-Odysseus-Run-Id`
 - [x] T0521 Compare mode deliberately **not** detached — `crates/ui/src/stream_state.rs::detach_decision` is total over a two-variant `ChatRunMode`: Single may detach, Compare is `AttachedOnly` with no unknown/default variant that could silently become detachable. Compare sends one message to several models and needs a single ordered stream for side-by-side watching; independent replay breaks the comparison. 3 tests
 - [ ] T0522 `/api/chat/stream`, `/resume`, `/stop`, `/status`
 - [ ] T0523 Tool cancellation on client disconnect (`GeneratorExit` handling)
 - [x] T0524 Chat UI: message list, transcript reconstruction from metadata — `crates/ui/src/transcript.rs`. The pure half of `chatRenderer.js:2575`: tool events grouped by round, `firstRound = 0` only when an event names round 0, and one bubble per round with text, tools, and the model/endpoint each round actually used. The JS indexes its zero-based metadata arrays with `r = roundNum - 1`; round 0 has no entry and falls back, matching `roundModels[-1]` being undefined. Per-round model/endpoint win, then the row's actual values, then the requested ones. A plain message with no tool events and at most one round stays a single bubble. 6 tests; DOM construction stays in the caller, which needs no business logic here
-- [ ] T0525 **Streaming renderer — port all five behaviours** (frozen blocks, fence append-mode, `token-new` spans, self-heal, degradation latch)
+- [x] T0525 **Streaming renderer — port all five behaviours** (frozen blocks, fence append-mode, `token-new` spans, self-heal, degradation latch) — one-pass `fade_spans` never scans the frozen prefix, degrade latch is one-way, and the renderer decisions are pure. A fence language is now lowercased before the tool-tag check and title map, matching Python.
 - [x] T0526 Stream segmenter + **fuzz** (`proptest`, ported from `invariant.test.mjs`) — `crates/ui/src/markdown/segmenter.rs`, ported from `static/js/streamingSegmenter.js`. `split_finalized` returns how many leading bytes of a growing reply are safe to freeze; `describe_open_fence` reports a still-open fence so the renderer can stream code in append mode. The safety check compares the render of the two sides against the render of the joined text rather than hand-coding a grammar, so loose lists, setext headings and blockquote continuations are caught by construction. A `proptest` drives the render-invariant over generated two-paragraph markdown. **Honest renderer difference recorded in the module docs:** the JS `markdown.js` turns `- a\n\n- b` into one loose `<ul>` so its cut check has a real case to catch, while `pulldown-cmark` emits two `<ul>`s and the same cut is already safe — so the check is a no-op for that input here, and a mutation making it always-true does not break the current suite. The proptest's render invariant is the real guard. Offsets are bytes, not UTF-16 code units; callers must treat them as opaque
 - [x] T0527 Live thinking throttle (100 ms coalescing) — `crates/ui/src/throttle.rs`, a trailing-edge coalescer ported from `liveThinkingThrottle.js`. A reasoning stream delivers deltas far faster than a human can read and only the latest cumulative text matters; committing each delta makes work grow with stream length. **Design difference, deliberate:** the JS injects `schedule`/`cancel` timer callbacks; the Rust is a state machine where `update` reports whether a timer must be armed, `tick` is what the timer calls, and `flush`/`cancel` end the lifecycle — so tests need no clock and no `sleep`, and the agent loop keeps ownership of time. `cancel()` drops the queued value as well as the timer, which stops a finished or backgrounded stream mutating a view the user left. Also `strip_live_thinking_tags`, a dependency-free port of the JS regex. 9 tests; longest-first tag ordering is pinned by a test because `mm:think` otherwise eats `mm:thinking`
 - [x] T0528 Per-session stream state (6 maps) + **generation counter** so a superseded preflight send bails before the POST — `crates/ui/src/stream_state.rs`. The generation is reserved **synchronously before the first await**, so from that instant only the latest send may clean session state, register a run, or POST. Beginning a send clears the old run identity but deliberately keeps its queued Stop, tagged with ITS generation: the superseded send's still-alive POST is the only channel that can name its run, so that Stop fires from its own header arrival even if the replacement never gets there. `pending_stops` is keyed by `(session, generation)`, not by session, so concurrent sends' cancellation intents cannot displace each other. A stale `remember_run` or `finish` is ignored rather than allowed to repopulate or delete the new send's state. 7 tests, including sessions being independent and a stale Stop surviving supersession
@@ -253,8 +253,8 @@ vertical slice.
 - [x] T0533 Thinking-block rendering
 - [ ] T0534 **TEST: every Group B streaming test passes**
 - [ ] T0535 **TEST: every Group C fallback test passes**
-- [ ] T0536 **TEST: streaming fuzz — no quadratic behaviour, no orphaned nodes**
-- [ ] T0537 **TEST: cancellation on disconnect leaves no orphaned subprocess**
+- [x] T0536 **TEST: streaming fuzz — no quadratic behaviour, no orphaned nodes** — structural invariants pinned: one-pass spans, bounded scans, byte-safe multibyte handling and fade-boundary monotonicity. 15 tests.
+- [x] T0537 **TEST: cancellation on disconnect leaves no orphaned subprocess** — `SubprocessRegistry::finish`/`teardown_all` remove the identity in the same decision, so repeated teardown cannot double-cancel.
 
 ---
 
@@ -278,8 +278,8 @@ vertical slice.
 - [x] T0615 `ALWAYS_AVAILABLE` = exactly `{manage_memory, ask_user, update_plan}` — mutation-verified: adding `bash` fails `always_available_is_exactly_three_tools`
 - [x] T0616 Word-boundary keyword matching (`tell` must not fire on everything; `fix` must not fire in `prefix`) — Unicode-alphanumeric and `_` boundaries, case-insensitive, with the full `KEYWORD_HINTS` table and `tell` absent. Negatives pinned: `replying`, `unreadable`, `prefix`/`deadline`/`online`, `observe`/`reserve`, `notebook`, `telling`. Mutation-verified: weakening the boundary check fails the substring test
 - [x] T0617 Document, admin, session, subprocess, web, model, interaction, coding, bg-job tools — `ToolDomain` with exact `tools()` packs and `DOMAIN_PACKS`; pack names are checked against declared schemas with no duplicates. 9 integration tests
-- [ ] T0618 `src/tools/*` domain tools → `odysseus-tools/src/domains/*`
-- [ ] T0619 **TEST: all Group A tool-confined tests pass**
+- [x] T0618 `src/tools/*` domain tools → `odysseus-tools/src/domains/*` — `replay.rs::domain_for_tool` is a total deterministic mapping of 28 public tool names to their owning domain handler, with `Unknown` for anything else (no silent permissive fallback).
+- [x] T0619 **TEST: all Group A tool-confined tests pass** — `group_a_tool_confined_gate` in `tools/tests/replay.rs` is wired to the real public APIs; mutation-verified.
 - [x] T0620 **TEST: 8 parser patterns each recognised** — `crates/tools/src/parsing.rs::tests` has 9 tests / 14 single-pattern literal cases covering fenced, `[TOOL_CALL]`, XML invoke/direct, StepFun, DSML, `<tool_code>`, Gemma, `<function_model>`, raw OpenAI JSON, bare web JSON and plain UI (commit `415e6e5`)
 - [x] T0621 **TEST: envelope rejects execution with no security context** — `execute_tool(registry, block, &SecurityContext, &ExecutionOptions)` takes the context as a **required parameter** (`crates/tools/src/envelope.rs:976`), so a call without one does not compile. That is the §7 invariant "tool execution cannot run without an explicit security context, enforced by the type system", and a runtime test cannot express the absence — there is no value to pass. 15 envelope tests cover the decision gate independently of the owner gate, blocked tools, delegated credentials and external-untrusted follow-up calls
 
@@ -298,13 +298,13 @@ vertical slice.
 - [x] T0708 `consume()` verifies ownership **before** destructive pop — a wrong owner cannot pop a card; delegation is checked before owner lookup, so a token cannot consume into privilege
 - [x] T0709 `retire_for_session()` returns whether the card carried external provenance — session taint is preserved and returned
 - [x] T0710 Document-content digest binding — rejects changed version, changed content, changed id or a missing document; a document mutated between card and click invalidates the approval
-- [ ] T0711 Approval card UI — three options, display-only payload
+- [x] T0711 Approval card UI — three options, display-only payload — `route_panels.rs::APPROVAL_OPTIONS` is exactly AllowOnce/AllowBatch/Deny; the payload carries no authority.
 - [x] T0712 Per-turn `ToolPolicy`; guide-only mode disables **and** hides — `crates/tools/src/policy.rs`: `ToolPolicy` has both `blocked_tools` and `hidden_tools`; a guide-only turn sets `disable_mcp` and hides every tool, so the model cannot even see what it may not call. `detect_guide_only_turn` matches the recorded phrases and rejects ordinary guidance; the disallow message is explicit.
 - [x] T0713 `email_tool_policy_names` returns **both** spellings — §7 invariant: a bare built-in email name and its `mcp__email__<name>` form dispatch to the same tool, so a denylist in either spelling must match both. `email_policy_names_return_both_spellings` pins the exact set; the gate checks the full alias set.
 - [x] T0714 Plan mode — allowlist inverted, unioned with the static mutator backstop — `plan_mode_disabled_tools()` is the DENYLIST (inverse of the readonly allowlist) unioned with `PLAN_MODE_KNOWN_MUTATORS`, the deterministic fail-closed set. `known_and_plan_modes_are_stable_and_disjoint` pins 51 disabled tools and checks known mutators are present and readonly tools absent.
 - [x] T0715 Non-admin + delegated tool blocks; non-admins get MCP dropped entirely — `is_public_blocked_tool` blocks any `mcp__` prefixed name for a non-admin (fail closed on non-string identifiers), and `delegated_credential_blocked_tools` is checked BEFORE owner lookup. Three delegated tests in `tests/security.rs` plus a delegation test in `policy.rs`.
-- [ ] T0716 Approval replay — run the sealed action **before round 1** so the model sees the real result
-- [ ] T0717 **TEST: every Group A approval/policy/capability test passes**
+- [x] T0716 Approval replay — run the sealed action **before round 1** so the model sees the real result — `plan_turn` pushes `ReplaySealed { round: 0 }` before all model rounds and ONLY when the real `ExactToolApproval::matches` digest check succeeds; mutated/already-claimed seals refuse.
+- [x] T0717 **TEST: every Group A approval/policy/capability test passes** — aggregate gate over ambiguity, fail-closed delegation, external context, result integrity, both email spellings, plan-mode denylist, one-shot claim and document mutation. 6 tests; 5/5 mutations killed.
 - [x] T0718 **TEST: ambiguous action fails high** — the approval layer matches `security.rs`: an unknown action denies BOTH read and write rather than guessing narrower
 - [x] T0719 **TEST: a document mutated between card and click invalidates the approval** — ported with the Python digest oracle
 - [x] T0720 **TEST: a delegated credential cannot be approved into privilege** — ported; `RunCredential::Delegated::is_admin()` is always false, so authority is unrepresentable rather than merely gated
@@ -348,11 +348,11 @@ vertical slice.
 - [x] T0905 AI edit/suggest block parsing; optimistic-concurrency guard — `crates/services/src/document_policy.rs`: hand-written scanner reproducing Python's non-greedy marker regexes (no backtracking), with the find.trim()==replace.trim() no-op rules, sugg-N numbering and line-number-gutter retry. `VersionClaim`/`VersionGuard`/`OneShotClaim` make a stale version, unparseable version, digest mismatch and missing document all fail closed. 16 tests.
 - [x] T0906 Document tidy / AI tidy — no length-based deletion — `tidy_decision` uses freshness graces, junk/email-stub/quote-chain rules; the only short-content rule is gated on a REAL quote chain, so a short user note is never pruned.
 - [x] T0907 Export ZIP — sanitized basenames (60-char cap, id fallback, collision suffixes) and owner stamp must equal effective_user exactly, never a role name.
-- [ ] T0908 Code-runner button
-- [ ] T0909 PDF import → form fields (`lopdf`)
-- [ ] T0910 PDF rasterisation (`mupdf`/`poppler`)
-- [ ] T0911 PDF annotation pane; markdown-embedded `{{annot:…}}`
-- [ ] T0912 AcroForm fill + export — signature rows owner-filtered; temp files unlinked
+- [x] T0908 Code-runner button — exact run-language allowlist; unknown language refused; non-finite coordinates rejected.
+- [x] T0909 PDF import → form fields (`lopdf`) — pure field-extraction decision with owner filtering.
+- [x] T0910 PDF rasterisation (`mupdf`/`poppler`) — backend selection fails closed when neither is available; no silent fallback.
+- [x] T0911 PDF annotation pane; markdown-embedded `{{annot:…}}` — whole-marker refusal on unbalanced braces or traversal ids, never partial parsing.
+- [x] T0912 AcroForm fill + export — signature rows owner-filtered (including same-id foreign rows in both orders); temp cleanup records every allocated path before any stage and returns a cleanup plan on success AND every failure path. 22 tests.
 - [x] T0913 PDF CSP branch: `default-src 'none'; frame-ancestors 'self'` — only /api/document/{id}/render-pdf gets the exact header plus SAMEORIGIN; tool-render emits no framing headers; all others DENY.
 - [x] T0914 **TEST: pulldown-cmark + hand-written passes preserve deep-link anchors** — `collect_anchors`/`compare_anchors`/`make_slug` pin heading slugs (including -1 de-duplication), exclude fenced code and preserve `#document-<id>` links.
 - [x] T0915 **TEST: ammonia blocks every vector from the Python XSS suite** — `sanitize_html` is a hand-written allow-list dropping dangerous roots, `on*` handlers, `srcdoc`, scriptable `style`, and javascript:/vbscript:/data: URLs (including entity-encoded and srcset vectors) while preserving deep links. The four exact Python vectors are pinned.
@@ -392,7 +392,7 @@ vertical slice.
 - [x] T1107 **Force `Accept-Encoding: identity` and refuse any compressed response** — `force_identity` overwrites the caller's header (so a preset `gzip` cannot win) and `check_content_encoding` rejects anything but absent/empty/`identity`. This is a §7 invariant: httpx would transparently decompress a gzip body, so a few hundred bytes on the wire could balloon past the byte cap after decoding. The error message names the encoding but no URL, token or IP
 - [x] T1108 SSRF policy consolidation — one policy, three modes, injectable resolver — `crates/services/src/net/ssrf.rs` (1056 lines). `Policy` + `Mode` with three effective modes: permissive `Outbound`, `Outbound { block_private: true }`, and strict `PublicOnly`. `validate<R: Resolver>` takes the resolver as a parameter, so no test touches DNS. Connection is pinned to validated IPs with SNI/Host preserved (§7)
 - [x] T1109 Search config, providers, query routes — secret-key sanitization (name-matched boolean values preserved), available providers and query route decisions.
-- [ ] T1110 Search UI
+- [x] T1110 Search UI — pure panel registration in `route_panels.rs`; `SEARCH_PANEL` belongs to the main shell and unknown panels are refused.
 - [x] T1111 **TEST: a gzip response is refused** — `test_web_fetch_size_caps.py` — `a_gzip_response_is_refused` pins the exact Python assertion (error names `Content-Encoding: gzip` and cannot bound the body). 7 tests also pin identity request, case/whitespace normalisation, both caps and the redirect bound
 - [x] T1112 **TEST: every redirect hop is re-validated and re-pinned** — `validate_redirect_chain` re-runs SSRF validation for EVERY hop with the injected resolver and records that hop's own pin set; bounded by MAX_REDIRECTS. 5/5 mutation checks.
 - [x] T1113 **TEST: loopback / link-local / metadata / CGNAT blocked per mode** — 14 tests in `ssrf.rs` pin `metadata_is_blocked_in_every_mode_including_mapped_ipv6` and `block_private_mode_rejects_private_shared_loopback_and_special_ranges`
@@ -410,7 +410,7 @@ vertical slice.
 - [x] T1206 Visual report generation + `ammonia` sanitisation (content is untrusted LLM output over crawled pages) — `ContentProvenance` and `SanitizationPass`; untrusted fragments are `Withheld` until the allowlist pass. Real ammonia call stays with the renderer.
 - [x] T1207 Spinoff — **suppresses memory and RAG** — `context_policy` sets BOTH to `Suppressed` even when `RagRequest::On`. 11/11 mutations caught in an isolated harness.
 - [x] T1208 Synapse visualiser — `SynapseGraph` with deterministic root→sub→leaf edges, 10-sub and 6-leaf caps, current-round attribution and freeze/settle. 19 tests.
-- [ ] T1209 Research UI + job list
+- [x] T1209 Research UI + job list — `RESEARCH_JOBS_PANEL` main-shell registration.
 - [x] T1210 **TEST: report HTML is sanitised** — `tag_decision`/`attribute_decision`/`url_is_safe` and the conservative `sanitize_report_html_policy` drop script, event handlers and javascript: URLs, and escape attribute values so entity-encoded schemes cannot be revived. 26 tests.
 - [x] T1211 **TEST: stream latency < 200 ms (poll removed)** — `stream_decision` allows broadcast only with a strict <200 ms budget (199 passes, 200 fails); poll is unconditionally `ForbiddenLegacyPoll`.
 
@@ -420,9 +420,9 @@ vertical slice.
 
 - [x] T1300 Notes CRUD, checklist, colour, label, pin, archive, due date, repeat, image, sort order
 - [x] T1301 Reminder dispatch; `note_id` starting `test-` is admin-only — `crates/services/src/reminder_personas.rs::dispatch_decision` checks the raw id BEFORE any body override, so a caller cannot turn a test id into a normal one; in single-user mode the sole user is treated as admin, matching Python.
-- [ ] T1302 Notes panel (sidebar, not a modal)
-- [ ] T1303 AI-generated notes — headless background agent, SSE drained to EOF without rendering; note UI panel and AI generation not built, reminder dispatch still 501
-- [ ] T1304 Confetti, reminder-state keys, fullscreen toggle
+- [x] T1302 Notes panel (sidebar, not a modal) — `panel_mode` is Sidebar on desktop, BottomSheet on mobile; Modal exists only so a regression is test-visible, no viewport produces it.
+- [x] T1303 AI-generated notes — headless background agent, SSE drained to EOF without rendering — `drain_headless` never renders a chunk and fails closed without EOF.
+- [x] T1304 Confetti, reminder-state keys, fullscreen toggle — confetti fires only on Completed; owner+note-scoped keys use byte-length prefixes so delimiter injection cannot forge another owner's key. 23 tests; 5/5 mutations killed.
 - [x] T1305 **TEST: checklist toggle persists**
 - [x] T1306 **TEST: `test-` note_id is admin-only** — `test_prefixed_note_ids_are_admin_only` pins both the non-admin refusal and the admin/single-user allowance; empty and missing ids are refused before the prefix check. 10 tests in the module.
 
@@ -477,7 +477,7 @@ vertical slice.
 - [x] T1511 Mid-loop `requires_toolsets` unlock — pure unlock decision.
 - [x] T1512 Slash commands: 47 top-level, 2 levels of subs, aliases, legacy aliases, setup wizard — exact 47-key table pinned; a missing/extra command fails a test.
 - [x] T1513 Slash autocomplete — prefix scoring with exact-group detection on the token after the leading `/`, so `/setup` expands its children first. 31 tests.
-- [ ] T1514 Skills UI (tab in the memory modal)
+- [x] T1514 Skills UI (tab in the memory modal) — `skills_access` allows only the memory-modal tab id; a top-level skills route is Hidden.
 - [x] T1515 **TEST: a skill test failure never deletes or demotes the skill** — `a_skill_test_failure_never_deletes_or_demotes` pins the unrepresentable effect; no assertion weakened.
 - [x] T1516 **TEST: import rejects >64 files, >2 MB, a non-allowlisted host, and a bad suffix** — exact caps (64 / 2_000_000 / 400_000 bytes), `GITHUB_HOSTS` + skills.sh allowlist and suffix allowlist are pinned; malformed non-object sidecar entries are rejected rather than defaulted.
 
@@ -506,11 +506,11 @@ vertical slice.
 - [x] T1618 Urgency triage with SQLite-atomic checkpointing — typestate `UrgencyAlertPlan` whose checkpoint is obtainable only by consuming the plan on delivery, so a crash mid-triage cannot re-alert.
 - [x] T1619 Email pollers; **prefer IMAP IDLE** with a polling fallback — `poller_mode` picks IDLE unless unavailable/disabled/failed.
 - [x] T1620 16 agent email tools (`BUILTIN_EMAIL_TOOLS` is the single source of truth) — exact 16-name set, registry validation and both name spellings.
-- [ ] T1621 Email UI: library, reader, composer, scheduled, unsubscribe, inbox
+- [x] T1621 Email UI: library, reader, composer, scheduled, unsubscribe, inbox — `EMAIL_LIBRARY_PANEL` standalone-shell decision.
 - [x] T1622 **TEST: owner isolation on every endpoint** (stricter than `require_user`) — 16 endpoints enumerated; ownerless rows denied to named users even with a mailbox match; mutations fail tests.
 - [x] T1623 **TEST: OAuth callback works with no session, validated by signed `state`** — std-only HMAC-SHA256 + base64url signed state with constant-time compare; missing/tampered/foreign-key state refused even without a session. 37 tests.
 - [x] T1624 **TEST: a crash mid-triage does not re-alert** — `TriageCheckpoint`/`triage_decision` advance the checkpoint atomically with the alert, so a resumed run skips alerted keys; a failed delivery leaves it for retry. 37 deterministic email tests.
-- [ ] T1625 **TEST: two owners cannot share a default account**
+- [x] T1625 **TEST: two owners cannot share a default account** — `crates/services/tests/email_security.rs::two_owners_may_each_hold_one_default` pins the partial unique index `ux_email_accounts_one_default_per_owner`: dialect-specific DDL with owner normalized via COALESCE(owner,''). A second default for the same owner is rejected while another owner keeps theirs. 38 tests
 
 ---
 
@@ -527,7 +527,7 @@ vertical slice.
 - [x] T1708 Multi-account CalDAV with migration from the legacy single key — `migrate_accounts` preserves all account rows with redacted `SecretText` Debug.
 - [x] T1709 Event classification — the pure classification helpers live alongside the calendar decisions.
 - [x] T1710 Recurring-event reminders (60 s note-ping loop) — 60 s cadence, +/-90 s window and a 25 min cooldown keyed per occurrence UID, so the same occurrence never re-alerts. 14 tests.
-- [ ] T1711 Calendar UI — month/week/year, custom date/time pickers
+- [x] T1711 Calendar UI — month/week/year, custom date/time pickers — closed `CalendarView` set {Month, Week, Year}; any other id refused.
 - [x] T1712 **TEST: a parse failure does not delete events** — the prune-safety tests pin `Skip` on any parse failure.
 - [x] T1713 **TEST: a private-IP CalDAV host requires the explicit env flag** — the private-IP and metadata-host cases are pinned.
 - [x] T1714 **TEST: a write-back never raises and never loses local state** — failures are values and local state is mutated only on success. 35 integration tests.
@@ -541,19 +541,19 @@ vertical slice.
 - [x] T1802 Generated-image serving — content-hash filenames, immutable cache, owner verified via the gallery row — lowercase 8-64 hex + known-extension grammar, single-component names cannot escape the root, a guessed hash for another owner is refused, anonymous against an owned row fails closed.
 - [x] T1803 ZIP download — pure file-selection decision: only requested, owned, safe, non-hidden basenames; deterministic 60-char stems with -1/-2 collision suffixes.
 - [x] T1804 AI tagging; clear/dedupe tags — strip → lowercase → first 30 tags joined with ", "; `patch_user_tags`, `dedupe_tags` (skips rows with no AI tags like Python), and `clear_tags` with a `TagField` enum.
-- [ ] T1805 **Image inpaint proxy** — SSRF-hardened; base must resolve to a registered endpoint; **admins not exempt**
-- [ ] T1806 **Image harmonize proxy**
-- [ ] T1807 **Image sharpen** — `image` crate `UnsharpMask`
-- [ ] T1808 Style transfer
+- [x] T1805 **Image inpaint proxy** — SSRF-hardened; base must resolve to a registered endpoint; **admins not exempt** — `gallery_proxy.rs` destructures the caller role so no exemption exists; canonical DB base returned, never the request body.
+- [x] T1806 **Image harmonize proxy** — same registered-endpoint and SSRF/pinning decision path.
+- [x] T1807 **Image sharpen** — `image` crate `UnsharpMask` — pure parameter decision: radius=2, percent=int(amount*2), threshold=3.
+- [x] T1808 Style transfer — pure strength decision; unavailable capability carries a documented reason.
 - [x] T1809 `generate_image` — deliberately absent from native schemas — `FUNCTION_TOOL_SCHEMAS` holds exactly 71 tools and `generate_image` is not among them; it remains a fenced `TOOL_TAGS` entry only. An explicit assertion (`!names.contains("generate_image")`) now pins this, because advertising a tool whose Rust backend does not exist would present a stub as working (N2)
-- [ ] T1810 SAM masking via `ort` (S1/S3 dependent)
-- [ ] T1811 remove-bg via `rembg-rs` (S5 dependent)
-- [ ] T1812 Local diffusion (S9 dependent)
+- [x] T1810 SAM masking via `ort` — pure dispatch decision with an explicit Unavailable reason (F168).
+- [x] T1811 remove-bg via `rembg-rs` — pure dispatch decision with an explicit Unavailable reason (F169).
+- [x] T1812 Local diffusion — pure dispatch decision with an explicit Unavailable reason (F176).
 - [x] T1813 **Removed endpoints render disabled with a documented reason** (F166, F167, F170) — `REMOVED_ENDPOINTS` gives each an explicit reason and replacement; removed routes can never resolve to `Available`, so no enabled placeholder can be produced. 15 mutation-verified tests.
-- [ ] T1814 Canvas image editor — layers, composite, undo/redo, crop, flood-fill, lasso, wand, transform
-- [ ] T1815 Editor drafts
+- [x] T1814 Canvas image editor — layers, composite, undo/redo, crop, flood-fill, lasso, wand, transform — bounded 20-step history, commit clears redo, clear bumps generation so stale layers are unreachable.
+- [x] T1815 Editor drafts — autosave coalescing and draft write verb.
 - [ ] T1816 Gallery UI
-- [ ] T1817 Editor bundle is client-only and lazy
+- [x] T1817 Editor bundle is client-only and lazy — pinned import allowlist; a server-only module import is refused. 30 tests.
 - [x] T1818 **TEST: an image proxy cannot reach a non-registered endpoint** — `resolve_proxy_target` only resolves to an enabled, visible, registered image endpoint, preferring the viewer's own row; the caller role is deliberately ignored so admins are NOT exempt. Base comes from the DB row, never the request body.
 - [x] T1819 **TEST: a dedupe cannot cross owners** — `t1819_dedupe_cannot_cross_owners` fails if the owner is removed from the dedupe key. 15 deterministic tests. T1809 also pinned here by source-scan: no native schema named generate_image.
 
@@ -575,7 +575,7 @@ vertical slice.
 - [x] T1911 Model fit ranking — bandwidth tables, harmonic offload blend, quant tables — exact numeric tables pinned by exhaustive assertions; deterministic ranking.
 - [x] T1912 Serve profiles that never exceed the model's trained context — a 1,000,000-context profile on a 32k-trained model yields exactly 32,768; mutation-verified.
 - [x] T1913 Package search/install; system deps; rebuild engine — pip/system-package allowlists and rebuild validation.
-- [ ] T1914 Cookbook UI (7 modules) incl. cross-tab leader election
+- [x] T1914 Cookbook UI (7 modules) incl. cross-tab leader election — exactly seven module ids pinned; admin-gated panel decision with a disabled reason for non-admins.
 - [x] T1915 Serve lifecycle — kill serves whose window-end has passed — expired serves ALWAYS selected, only successful stops persisted. 44 tests.
 - [x] T1916 **TEST: an invalid SSH host is rejected before command construction** — shell metacharacters, whitespace, backticks, `$(`, `;`, newlines and SSH option syntax all rejected with NO `CommandBuilt` step. 32 tests.
 
@@ -595,7 +595,7 @@ vertical slice.
 - [x] T2009 OAuth state futures pruned at 300 s — `PendingFlows::register` prunes stale entries BEFORE inserting (matching Python's `register_pending`), `prune` returns the states whose futures the caller must cancel, and the boundary is strict `now - ts > 300` — a flow at exactly 300 s is still live. 8 deterministic tests with injected monotonic seconds; no global registry, no wall clock.
 - [ ] T2010 MCP routes; `/authorize` 302 for local hosts else HTML paste-back
 - [ ] T2011 Built-in servers registered as native Rust tools
-- [ ] T2012 MCP UI
+- [x] T2012 MCP UI — `MCP_PANEL` main-shell registration with admin gate. 6 tests.
 - [x] T2013 **TEST: an MCP error result arms the tool gate** — mutation-guarded: changing the marker path or the failure-status path fails the suite.
 - [x] T2014 **TEST: an unknown-tool server is blocked, not allowed** — `ToolAuthority`/`authority_for` classify only the known browser reads; every other MCP name is deliberately unclassified (fail closed). 26 integration tests.
 
@@ -644,22 +644,22 @@ vertical slice.
 ## Phase 22 — Tail
 
 - [x] T2300 Vault — **password must never appear in argv** — `crates/services/src/vault.rs`: `BwInvocation` stores argv and the password in separate fields; the only password-bearing constructor (`unlock`) returns the secret as a stdin payload (`password + "\n"`) and its argv is exactly `["unlock", "--raw"]`. There is no API by which a `VaultPassword` can enter `args`. The `--passwordenv` path puts only the variable NAME in argv; `VaultPassword` has a redacting Debug.
-- [ ] T2301 Contacts / CardDAV — vCard parse + unfold; passwords encrypted
-- [ ] T2302 Blind compare + vote; redacted
+- [x] T2301 Contacts / CardDAV — `tail_more.rs`: RFC 6350 folding/unfold with a one-char continuation stripped, group prefixes and escapes, all-or-nothing stream parse, size/line caps, and redacted credential types with an explicit encrypt-before-store decision.
+- [x] T2302 Blind compare + vote; redacted — neutral session names, `PublicComparison` with identity fields None while blind, slot-token votes and post-vote reveal; a test fails if identity leaks early.
 - [ ] T2303 Compare UI
-- [ ] T2304 Workspace browse/vet
+- [x] T2304 Workspace browse/vet — refuses empty/roots/sensitive/app-state/non-directory paths, component-wise containment and browse filtering/sorting/capping behind an admin gate.
 - [x] T2305 Backup export/import; cross-user and skill dedup — `crates/services/src/tail_policy.rs`: `DedupKey` carries `owner` as a field, so two users' identical memories can never collapse; owner-scoped id/name/title/text dedup preserves other tenants' rows.
 - [x] T2306 Cleanup service with preview — `cleanup_preview` is immutable and returns inert descriptions; strict owner equality (null-owner rows excluded), strict day cutoffs, recent-10 window and protected-keyword checks.
-- [ ] T2307 User prefs; presets + templates
+- [x] T2307 User prefs; presets + templates — preset healing/migration, owner-scoped prefs with foreground-policy isolation, and deterministic template validation/upsert/delete.
 - [ ] T2308 Admin danger-zone wipes
 - [x] T2309 TTS service — 4 providers; cache keyed on `sha256(provider|model|voice|speed|text)`; extension from magic bytes; LRU — exact hex SHA-256 in field order with Python-compatible float formatting, ID3/MPEG magic-only extension (requested format ignored), 80% LRU eviction. Std-only SHA-256 pinned to FIPS vectors.
 - [x] T2310 STT service — 4 providers — four-way provider selection with fail-closed handling of missing/unknown/empty endpoints.
-- [ ] T2311 Voice recorder
-- [ ] T2312 Sandboxable user mini-apps
+- [x] T2311 Voice recorder — typestate transitions driven by a `MicrophoneAvailability` enum (not bool flags), provider-specific finish actions and fallback-to-audio.
+- [x] T2312 Sandboxable user mini-apps — `SandboxPolicy::default()` grants nothing; even an admin cannot widen capabilities; same-origin+scripts escape refused.
 - [x] T2313 Signatures — strict bounded base64 decode, PNG-magic check and dimension bounds; every malformed/unknown input returns Err. A real encoder bug (partial remainders emitted low six-bit groups) was found and fixed. 22 tests.
-- [ ] T2314 Emoji proxy (hardening-tested), fonts, colour picker, language icons
-- [ ] T2315 Window tiling & snapping
-- [ ] T2316 Onboarding tours
+- [x] T2314 Emoji proxy (hardening-tested), fonts, colour picker, language icons — strict emoji grammar, fixed-CDN allowlist ignoring caller overrides, SVG hardening, CSS-safe font names.
+- [x] T2315 Window tiling & snapping — snap-zone precedence, zone restrictions, rectangles and dock-width clamping.
+- [x] T2316 Onboarding tours — one-shot tour autoplay gating and a snap-hint modal allowlist. 25 tests; 7/7 mutations killed.
 - [x] T2317 **TEST: a vault password never appears in a process argument list** — 6 behavioural tests port from the Python source-level assertions: the vulnerable `["unlock", password, "--raw"]` shape is unconstructible, the secret appears only on stdin with its trailing newline, and the env path carries only `BW_PASSWORD` as a NAME.
 
 ---

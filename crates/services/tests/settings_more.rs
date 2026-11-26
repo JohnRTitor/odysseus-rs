@@ -550,3 +550,13 @@ fn chosen_text_color_always_beats_the_alternative() {
     assert_eq!(contrast_ratio("#abc", "#aabbcc"), Some(1.0));
     assert_eq!(contrast_ratio("#zzzzzz", "#ffffff"), None);
 }
+
+#[test]
+fn readable_text_color_matches_python_ink_luminance_and_boundary() {
+    // The critic's finding: Python hardcodes ink luminance 0.006 and uses >=.
+    // #7a7a7a (luminance ~0.1946) must choose Ink, not White.
+    use odysseus_services::settings_more::{TextColor, readable_text_color};
+    assert_eq!(readable_text_color("#7a7a7a"), TextColor::Ink);
+    assert_eq!(readable_text_color("#ffffff"), TextColor::Ink);
+    assert_eq!(readable_text_color("#000000"), TextColor::White);
+}

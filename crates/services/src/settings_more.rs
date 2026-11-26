@@ -848,8 +848,12 @@ pub fn readable_text_color(background: &str) -> TextColor {
     };
     let luminance = relative_luminance(rgb);
     let white = (1.0 + 0.05) / (luminance + 0.05);
-    let ink = (luminance + 0.05) / (relative_luminance([0x11, 0x18, 0x20]) + 0.05);
-    if ink > white {
+    // Python's `_calReadableTextColor` hardcodes ink luminance = 0.006 and
+    // uses >= (calendar/utils.js:123-124). Computing ink luminance from the
+    // literal #111820 gave 0.00877 and a strict '>', shifting the crossover
+    // and returning White for #7a7a7a where Python returns Ink.
+    let ink = (luminance + 0.05) / (0.006 + 0.05);
+    if ink >= white {
         TextColor::Ink
     } else {
         TextColor::White

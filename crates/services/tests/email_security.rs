@@ -18,7 +18,7 @@ use odysseus_services::email_security::{
     set_default_decision, verify_oauth_state,
 };
 
-const KEY: &[u8] = b"test-only-oauth-state-key";
+const KEY: &[u8] = b"test-only-oauth-state-key-32bytes!";
 
 // ─── T1602 — partial unique index ──────────────────────────────────────────
 
@@ -668,4 +668,28 @@ fn a_legacy_ownerless_row_is_visible_to_its_mailbox_owner() {
             "{endpoint:?}: the legacy mailbox owner must be able to read their account"
         );
     }
+}
+
+#[test]
+fn the_twin_callback_also_refuses_a_weak_signing_key() {
+    // A security critic found that this callback lacked the guard present in
+    // email_lifecycle::callback_decision, so an empty key let anyone forge a
+    // state on the auth-exempt route.
+    use odysseus_services::email_security::{
+        OAUTH_KEY_MIN_BYTES, OAuthCallbackDecision, make_oauth_state, oauth_callback_decision,
+    };
+    assert!(KEY.len() >= OAUTH_KEY_MIN_BYTES);
+    let forged = make_oauth_state("victim-acct", "victim", "nonce-000000000000", b"");
+    assert_eq!(
+        oauth_callback_decision(Some("code"), Some(&forged), None, Some("victim"), b""),
+        OAuthCallbackDecision::InvalidState
+    );
+    let strong = make_oauth_state("victim-acct", "victim", "nonce-000000000000", KEY);
+    assert_eq!(
+        oauth_callback_decision(Some("code"), Some(&strong), None, Some("victim"), KEY),
+        OAuthCallbackDecision::Accepted {
+            account_id: "victim-acct".to_owned(),
+            owner: "victim".to_owned(),
+        }
+    );
 }
