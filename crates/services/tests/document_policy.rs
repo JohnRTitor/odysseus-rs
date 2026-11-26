@@ -440,3 +440,60 @@ fn sanitisation_preserves_deep_link_anchors_and_safe_formatting() {
     let text = "See [Doc](#document-abc-123) and #note-7.";
     assert_eq!(sanitize_html(text), text);
 }
+
+// ── critic regressions ──────────────────────────────────────────────────────
+
+#[test]
+fn a_blank_find_replaces_the_whole_email_body_not_a_skip() {
+    use odysseus_services::document_policy::{
+        BlankFindOutcome, apply_blank_find, apply_edits_for_document,
+    };
+
+    let edit = EditBlock {
+        find: String::new(),
+        replace: "New body".to_owned(),
+    };
+    // Python's EditDocumentTool.execute replaces an email document's whole
+    // body and reports applied=1 — the port used to skip blank FINDs.
+    match apply_edits_for_document("Old body", &[edit], true) {
+        ApplyOutcome::Applied {
+            content,
+            applied,
+            skipped,
+        } => {
+            assert_eq!(content, "New body");
+            assert_eq!(applied, 1);
+            assert_eq!(skipped, 0);
+        }
+        other @ ApplyOutcome::NoMatch { .. } => {
+            assert_eq!(format!("{other:?}"), "expected a whole-body replacement");
+        }
+    }
+    assert_eq!(
+        apply_blank_find("New body", true),
+        BlankFindOutcome::WholeBody {
+            content: "New body".to_owned(),
+            applied: 1,
+        }
+    );
+    assert_eq!(
+        apply_blank_find("New body", false),
+        BlankFindOutcome::Error {
+            message: "FIND text cannot be blank".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn a_header_line_does_not_count_towards_the_quote_ratio() {
+    // The critic's HIGH finding: a 3-line note with one quote, one "wrote:"
+    // header and a real 7-char note has quote_ratio 1/3, below Python's 0.4,
+    // so it must be KEPT. Counting the header deleted a live note.
+    let candidate = TidyCandidate {
+        title: "note".to_owned(),
+        content: "On Jan 1, Alice wrote:\n> older text\nmy note".to_owned(),
+        age_seconds: Some(3600),
+        is_email: true,
+    };
+    assert_eq!(tidy_decision(&candidate), TidyDecision::Keep);
+}

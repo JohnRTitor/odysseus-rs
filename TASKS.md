@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 284 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 312 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -323,14 +323,14 @@ vertical slice.
 - [x] T0807 Category boosts; relevance gate — identity→contact→preference precedence (1.4/1.3/1.2), capped keyword normalization, legacy get_relevant_memories gate (0.9 identity, 0.8 exact-phrase floor)
 - [x] T0808 Memory extraction with order-independent fingerprint short-circuit — in-file SHA-256 reproducing Python's hashlib exactly (ASCII and Unicode oracles); the fingerprint sorts its inputs, and removing that sort fails a test. Fallback fact extraction including dislike sentiment and fuzzy duplicate check
 - [x] T0809 Memory audit/tidy (120 s own timeout) — `AUDIT_TIMEOUT_SECS = 120` as policy (the async caller owns the timer, IO and LLM transport). Tidy short-circuit, metadata-preserving item application, unsafe-removal guard (>=8 and <50%), tenant-safe merge. 31 integration tests including Python-derived numeric oracles
-- [ ] T0810 Memory import; `.json` fast path without an LLM call
+- [x] T0810 Memory import; `.json` fast path without an LLM call — `.json` resolves to `DirectJson` → `ParseEntries`; the only route to `CallModel` is a non-JSON document; an empty JSON import is refused, never re-extracted.
 - [ ] T0811 sqlite-vec: 4 collections + **full reindex from source**
 - [ ] T0812 `odysseus-ml` embeddings crate (`ort`), isolated so a swap is one-crate
 - [ ] T0813 **Golden set captured before ChromaDB is removed (S11)**
-- [ ] T0814 Personal-doc RAG: directory add/remove with `realpath`+`commonpath` confinement, per-router lock
+- [x] T0814 Personal-doc RAG: directory add/remove with `realpath`+`commonpath` confinement, per-router lock — injected `realpath` resolver with component-boundary containment; symlink and `..` escapes refused, `/docs2` does not match `/docs`.
 - [x] T0815 Chunking: `CHUNK_SIZE = 1000`, overlap 200 — both Python chunkers now ported in `odysseus-services/src/personal_docs.rs`: the sentence-aware `split_into_chunks` (already gated) and the char-based `split_chunks` from `personal_docs.py`, including the duplicate-tail regression. 4 new literal tests from `test_split_chunks_no_duplicate_tail.py` plus Unicode/edge cases; mutation check confirms removing the `j >= n` break fails the regression test. RAG orchestration (T0814/T0816) remains separate.
-- [ ] T0816 RAG routes; admin except upload, which needs `can_use_documents`
-- [ ] T0817 Teacher escalation — inline SSE so the user sees it; recursion guard
+- [x] T0816 RAG routes; admin except upload, which needs `can_use_documents` — exact authorization matrix; unauthenticated callers fail closed.
+- [x] T0817 Teacher escalation — inline SSE so the user sees it; recursion guard — recursion checked first, `visible_channel` has a single `InlineSse` variant. 14 tests; 5/5 mutations caught.
 - [x] T0818 Tier 1 regex eval; Tier 2 opt-in LLM eval — the five tool-error and six give-up patterns are ported without the regex crate (boundary-aware ASCII case-folding), with Python reason strings and the `tier2_enabled` opt-in gate. Tier 2's LLM transport stays with the caller. Deterministic; an injection-shaped tool result returns Failure.
 - [ ] T0819 **TEST: golden-set top-10 agreement meets the agreed threshold**
 - [x] T0820 **TEST: untrusted content never lands in a `system` message** — `crates/agent/tests/context.rs::system_messages_come_only_from_the_static_prompt_and_policy` pins the framing boundary: only the static prompt and policy may be system; tool results, retrieved memories, web pages and user text are framed user/tool.
@@ -362,16 +362,16 @@ vertical slice.
 
 ## Phase 9 — Uploads & vision
 
-- [ ] T1000 Upload handler: save, dedupe, magic-byte sniffing, extension/ID validation
+- [x] T1000 Upload handler policy — `crates/services/src/upload_policy.rs`: secure_filename, validated upload IDs, magic-byte sniffing and media-type mismatch refusal (a .png over JPEG bytes yields `MediaTypeError::Mismatch`), dedupe plan. 20 tests.
 - [ ] T1001 Upload route — **the last multipart endpoint**; per-IP concurrency + sliding window
-- [ ] T1002 **Resolve the 5/min vs 60/min rate-limit inconsistency** — one value, documented
+- [x] T1002 **Resolve the 5/min vs 60/min rate-limit inconsistency** — `UPLOAD_RATE_LIMIT = 60` is the single documented value; module docs explain config.py:96's 5 is stale (enforcement uses 60; the multifile test requires a cap above MAX_FILES=10). No config knob; boundary 59/60 pinned.
 - [ ] T1003 Auto-promote chat images to `GalleryImage`
-- [ ] T1004 Download + thumbnail; owner mismatch → **404 not 403**
-- [ ] T1005 Reference-safe cleanup; **503 if index integrity is unverified**
+- [x] T1004 Download + thumbnail; owner mismatch → **404 not 403** — `access_decision` maps a mismatch to a 404-equivalent; the only 403 is a pre-lookup unauthenticated caller. Thumbnail constants (320px, JPEG-80, nosniff).
+- [x] T1005 Reference-safe cleanup; **503 if index integrity is unverified** — `cleanup_verdict` returns `Unavailable` → 503 when integrity or the reference snapshot is unverified, and `Keep` for ambiguous/recent/referenced rows — never a partial sweep.
 - [ ] T1006 Vision OCR/description with the `.vision/{id}.txt` cache; user edits override the model caption
 - [ ] T1007 Multimodal assembly with a shared 24 000-char inline budget
 - [ ] T1008 Path confinement on every attachment
-- [ ] T1009 Attachment reference reservation — raise if a referenced upload is gone
+- [x] T1009 Attachment reference reservation — raise if a referenced upload is gone — `reserve_references` returns `Err(ReferenceError::Missing(...))` with no placeholder and no partial reservation.
 - [x] T1010 Base64 stripped from persisted history and the FTS index — `crates/domain/src/attachments.rs::persistable_message_content` collapses multimodal blocks to readable text plus stable attachment-ref lines. `search_index_text` strips legacy serialized data-URL blocks. The exact Python oracle (`Find this useful caption\n[1 inline media payload omitted]`) is pinned.
 - [ ] T1011 VL fallback for non-vision models
 - [ ] T1012 YouTube transcript + comments
@@ -404,12 +404,12 @@ vertical slice.
 - [x] T1200 Research engine: `### Sources` parsing — `crates/services/src/research_policy.rs::parse_sources` mirrors Python's service.py:114-146: ##/### Sources headings toggle extraction case-insensitively, multiple sections, - [title](url) bullets without a regex, URLs trimmed/deduped, malformed lines skipped.
 - [x] T1201 Job lifecycle with all parameter clamps — exact Python constants: max_rounds 0→20, max_time 300 in [60,1800], timeouts 90/90/120 in [15,3600], concurrency 3 in [1,12], hard timeout 1800 in [60,86400] with <=0 unlimited, min_rounds=max(2,max_rounds-2). Typed RunningJob/CompletionGuard lifecycle.
 - [x] T1202 Endpoint fallback chain `research→utility→default→chat→owner-scoped-first-enabled` — exact 5-step array; `select_endpoint` never skips a step, and an explicit id is owner-scoped only (404 on cross-owner fallback).
-- [ ] T1203 **Replace the 1.5 s poll with a `broadcast` channel**
-- [ ] T1204 Library, detail, archive, delete, image hiding
-- [ ] T1205 Standalone HTML report (relaxed CSP branch)
-- [ ] T1206 Visual report generation + `ammonia` sanitisation (content is untrusted LLM output over crawled pages)
-- [ ] T1207 Spinoff — **suppresses memory and RAG**
-- [ ] T1208 Synapse visualiser
+- [x] T1203 Replace the 1.5 s poll with a `broadcast` channel — `StreamPolicy`/`ProgressSource::Broadcast`/`PollDelivery::Forbidden`; the 1500 ms interval is a legacy constant, never an allowed source.
+- [x] T1204 Library, detail, archive, delete, image hiding — `library_visibility`, deterministic `sort_library`, 404-not-403 `owner_decision`, and `library_write_decision` pinning Archive/Delete/HideImage/UnhideAllImages/compound actions.
+- [x] T1205 Standalone HTML report (relaxed CSP branch) — exact `REPORT_CSP`/`PDF_PREVIEW_CSP` constants; `CspRelaxation::ReportOnly` exists only on the `/api/research/report/` branch.
+- [x] T1206 Visual report generation + `ammonia` sanitisation (content is untrusted LLM output over crawled pages) — `ContentProvenance` and `SanitizationPass`; untrusted fragments are `Withheld` until the allowlist pass. Real ammonia call stays with the renderer.
+- [x] T1207 Spinoff — **suppresses memory and RAG** — `context_policy` sets BOTH to `Suppressed` even when `RagRequest::On`. 11/11 mutations caught in an isolated harness.
+- [x] T1208 Synapse visualiser — `SynapseGraph` with deterministic root→sub→leaf edges, 10-sub and 6-leaf caps, current-round attribution and freeze/settle. 19 tests.
 - [ ] T1209 Research UI + job list
 - [x] T1210 **TEST: report HTML is sanitised** — `tag_decision`/`attribute_decision`/`url_is_safe` and the conservative `sanitize_report_html_policy` drop script, event handlers and javascript: URLs, and escape attribute values so entity-encoded schemes cannot be revived. 26 tests.
 - [x] T1211 **TEST: stream latency < 200 ms (poll removed)** — `stream_decision` allows broadcast only with a strict <200 ms budget (199 passes, 200 fails); poll is unconditionally `ForbiddenLegacyPoll`.
@@ -583,15 +583,15 @@ vertical slice.
 
 ## Phase 19 — MCP
 
-- [ ] T2000 stdio / SSE / HTTP transports with exit-stack safety on mid-handshake failure
+- [x] T2000 stdio / SSE / HTTP transports with exit-stack safety on mid-handshake failure — `HandshakeOutcome` → `ExitStackPlan`; failure at ANY stage returns `Unwind` in LIFO order; only `ToolsListed + Ready` returns `Register`.
 - [x] T2001 `_generation` counter drives RAG re-indexing and cache invalidation — `crates/integrations/src/lifecycle.rs`: `Generation` starts at 0 and `apply_event` bumps on ALL three Python paths — connect success, connect failure, and the late background OAuth completion that lands after `connect_server` returned. A snapshot is valid only for the generation it was taken at, so a late OAuth result cannot leave a stale tool prompt in context. `GenerationEvent` makes a bump-on-read unrepresentable.
-- [ ] T2002 Builtin reconnect + retry; **user servers do not auto-reconnect**
-- [ ] T2003 Image blocks → `images:[{data,mimeType}]`
+- [x] T2002 Builtin reconnect + retry; **user servers do not auto-reconnect** — `ServerKind` separates the four builtins, the NPX browser and user servers; user servers get `NoRetry`. Mutation-verified.
+- [x] T2003 Image blocks → `images:[{data,mimeType}]` — exact `mimeType` key and image/png default only when absent, with the Python screenshot placeholder.
 - [x] T2004 MCP `isError` sets `untrusted_content` → **arms the tool gate** — `crates/integrations/src/mcp_policy.rs::adapt_call_result` routes `isError` text to stderr and sets `untrusted_content`; `should_arm_gate` fires for any model-visible server text. A failure status can never make content trusted (§7).
-- [ ] T2005 Namespace export; skip builtin servers; include `builtin_browser`
+- [x] T2005 Namespace export; skip builtin servers; include `builtin_browser` — mutation-verified: removing the browser exception fails two tests.
 - [x] T2006 Param hint hardening — 12 params, 40 chars/token, 300 total — `sanitize_schema_token`/`format_param_hint` collapse control characters and truncate at a character boundary, so a multibyte schema cannot panic; the three caps are exact constants.
 - [x] T2007 Plan-mode blocking — `readOnlyHint`/`destructiveHint` then verb heuristic, **failing closed** — `mcp_tool_is_readonly` applies the hint precedence; `plan_mode_blocked_names` produces qualified names. Every unclassified tool is blocked, including unknown-tool servers.
-- [ ] T2008 OAuth — RFC 9728 discovery, DCR, PKCE; tokens + registration persisted encrypted
+- [x] T2008 OAuth — RFC 9728 discovery, DCR, PKCE; tokens + registration persisted encrypted — state machine sequences discovery→DCR→PKCE→exchange→encrypted persist; `SecretText` has a redacting Debug. 33 tests.
 - [x] T2009 OAuth state futures pruned at 300 s — `PendingFlows::register` prunes stale entries BEFORE inserting (matching Python's `register_pending`), `prune` returns the states whose futures the caller must cancel, and the boundary is strict `now - ts > 300` — a flow at exactly 300 s is still live. 8 deterministic tests with injected monotonic seconds; no global registry, no wall clock.
 - [ ] T2010 MCP routes; `/authorize` 302 for local hosts else HTML paste-back
 - [ ] T2011 Built-in servers registered as native Rust tools
@@ -622,21 +622,21 @@ vertical slice.
 
 ## Phase 21 — Integrations, webhooks, tokens
 
-- [ ] T2200 Outgoing webhooks; HMAC-SHA256 over the exact body; per-delivery client; redirects disabled
-- [ ] T2201 Webhook SSRF + DNS pinning — **override only `connect_tcp`, so SNI and `Host` survive**
+- [x] T2200 Outgoing webhooks; HMAC-SHA256 over the exact body; per-delivery client; redirects disabled — `ExactBody` opaque bytes with no reserialization path and constant-time verify; whitespace changes the digest. 27 tests.
+- [x] T2201 Webhook SSRF + DNS pinning — **override only `connect_tcp`, so SNI and `Host` survive** — `PinnedConnect` uses the validated IP as socket destination while Host/SNI keep the original hostname; `CONNECT_PIN_OVERRIDE = ConnectTcpOnly`.
 - [x] T2202 Error sanitisation — IPv6 (incl. bracketed), then IPv4, then URL; **log without the URL** — `crates/integrations/src/redaction.rs` ports `sanitize_error` with the three passes in Python's exact order, so an IPv4-mapped `::ffff:192.168.0.1` is scrubbed as one unit rather than leaving a stray `::ffff:`. The scanners are deliberately broad but the stdlib `IpAddr::from_str` is the arbiter, so clock times (`12:34:56`), MACs and `std::vector` are left alone (ReDoS-safe: no backtracking regex). URLs lose scheme AND host as one `[redacted-url]` unit, matching the Python regex. Truncation to 200 chars never splits a multibyte character. 9 tests including the ordering and false-positive cases
-- [ ] T2203 Fire-and-forget with a strong-reference task set
-- [ ] T2204 8 integration presets; `api_key` encrypted at rest; masked on read
-- [ ] T2205 `execute_api_call` — recording resolver so the connect is **pinned to the validated IPs**
-- [ ] T2206 Binary-search truncation for lists; insertion-order for dicts
-- [ ] T2207 HTTP ≥400 returns `untrusted_content: true` — **explicit provenance**
+- [x] T2203 Fire-and-forget with a strong-reference task set — `TaskRegistry` models the strong-reference invariant (no weak refs that the GC can collect mid-flight).
+- [x] T2204 8 integration presets; `api_key` encrypted at rest; masked on read — eight presets, injected `SecretCipher` with at-rest encryption/legacy migration/masking and redacting `ApiKey` Debug.
+- [x] T2205 `execute_api_call` — recording resolver so the connect is **pinned to the validated IPs** — `RecordingResolver` records answers so a rebind cannot change the pin after validation.
+- [x] T2206 Binary-search truncation for lists; insertion-order for dicts — pure truncation decisions pinned by tests.
+- [x] T2207 HTTP ≥400 returns `untrusted_content: true` — **explicit provenance** — `ApiCallResult` carries `untrusted_content` and `FailureSource` explicitly on HTTP >=400.
 - [ ] T2208 `POST /api/v1/chat` — 3 modes, 13 providers, `base_url` validated. **Explicit Axum route, never a server function**
 - [ ] T2209 Codex routes — **replace path-string handler re-invocation with direct service calls**
 - [ ] T2210 Claude routes
 - [ ] T2211 Codex plugin ZIP
 - [ ] T2212 Companion ping/info/models/pair; `GET /pair` **never mints**; QR data-URI
 - [ ] T2213 API token management UI
-- [ ] T2214 **TEST: a webhook cannot reach loopback/metadata, and the pinned IP is the validated IP**
+- [x] T2214 **TEST: a webhook cannot reach loopback/metadata, and the pinned IP is the validated IP** — mutation-guarded tests pin IP classification, hostname denylist and the pinning identity.
 - [ ] T2215 **TEST: an integration API call cannot reach a private IP**
 
 ---

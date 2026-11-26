@@ -18,3 +18,5 @@ pub mod nudge;
 pub mod prompt_security;
 pub mod speculative;
 pub mod verifier;
+
+pub mod research_loop;

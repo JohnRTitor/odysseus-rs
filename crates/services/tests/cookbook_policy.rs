@@ -997,6 +997,7 @@ fn scoring_and_ranking_are_deterministic() {
     let candidates = [
         FitCandidate {
             name: "zeta-model".to_owned(),
+            total_params_b: 2.4,
             active_params_b: 2.4,
             quant: "Q4_K_M".to_owned(),
             context: 4096,
@@ -1009,6 +1010,7 @@ fn scoring_and_ranking_are_deterministic() {
         },
         FitCandidate {
             name: "alpha-model".to_owned(),
+            total_params_b: 2.4,
             active_params_b: 2.4,
             quant: "Q4_K_M".to_owned(),
             context: 4096,
@@ -1026,4 +1028,46 @@ fn scoring_and_ranking_are_deterministic() {
     assert_eq!(ranked[1].name, "zeta-model");
     assert_eq!(ranked[0], rank_candidates(&candidates, UseCase::General)[0]);
     assert!(ranked[0].score >= 0.0 && ranked[0].score <= 100.0);
+}
+
+#[test]
+fn quality_uses_total_params_not_active_params_for_moe_models() {
+    // The critic's finding: DeepSeek-V3 has 671B total / 37B active.
+    // Python's _quality_score selects the >=40B tier (95) from TOTAL params;
+    // using active params selected the 20-40B tier (89) and reordered ranking.
+    let base_from_total = quality_score(671.0, "DeepSeek-V3", "Q4_K_M", UseCase::General);
+    let base_from_active = quality_score(37.0, "DeepSeek-V3", "Q4_K_M", UseCase::General);
+    assert!(base_from_total > base_from_active, "total params must pick the higher tier");
+
+    let system = rx9060xt();
+    let moe = FitCandidate {
+        name: "DeepSeek-V3".to_owned(),
+        total_params_b: 671.0,
+        active_params_b: 37.0,
+        quant: "Q4_K_M".to_owned(),
+        context: 4096,
+        // Same memory requirement as the dense candidate so the fit
+        // sub-score cannot mask the quality difference under test.
+        required_gb: 5.0,
+        available_gb: 16.0,
+        is_moe: true,
+        system: system.clone(),
+        mode: RunMode::Gpu,
+        offload_frac: 0.0,
+    };
+    let dense = FitCandidate {
+        name: "small-dense".to_owned(),
+        total_params_b: 37.0,
+        active_params_b: 37.0,
+        quant: "Q4_K_M".to_owned(),
+        context: 4096,
+        required_gb: 5.0,
+        available_gb: 16.0,
+        is_moe: false,
+        system,
+        mode: RunMode::Gpu,
+        offload_frac: 0.0,
+    };
+    let ranked = rank_candidates(&[moe, dense], UseCase::General);
+    assert_eq!(ranked[0].name, "DeepSeek-V3");
 }

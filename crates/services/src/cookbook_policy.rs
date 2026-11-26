@@ -1814,6 +1814,11 @@ pub fn infer_use_case(name: &str) -> UseCase {
 pub struct FitCandidate {
     /// Display name, used for deterministic tie-breaking.
     pub name: String,
+    /// TOTAL parameter count in billions. Python's `_quality_score` uses
+    /// `params_b(model)` (total), while only `_estimate_speed` uses the active
+    /// count — using active here under-rates `MoE` models such as `DeepSeek-V3`
+    /// (671B total, 37B active) and reorders the ranking (critic finding).
+    pub total_params_b: f64,
     /// Active parameters per token (`MoE` aware).
     pub active_params_b: f64,
     /// The quantization label being evaluated.
@@ -1863,8 +1868,10 @@ impl FitResult {
             candidate.is_moe,
             candidate.offload_frac,
         );
+        // Python's `_quality_score` selects the tier by TOTAL parameters;
+        // only `_estimate_speed` above uses the active/MoE-aware count.
         let quality = quality_score(
-            candidate.active_params_b,
+            candidate.total_params_b,
             &candidate.name,
             &candidate.quant,
             use_case,

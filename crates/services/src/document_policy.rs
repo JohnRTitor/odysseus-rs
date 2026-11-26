@@ -206,13 +206,70 @@ fn strip_line_gutter(find: &str) -> String {
 /// create versions, write to storage or strip PDF editor markers.
 #[must_use]
 pub fn apply_edits(content: &str, edits: &[EditBlock]) -> ApplyOutcome {
+    apply_edits_for_document(content, edits, false)
+}
+
+/// The outcome of a blank-FIND edit, which Python treats as a whole-document
+/// operation rather than a skip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlankFindOutcome {
+    /// An email document's whole body was replaced (`applied = 1`).
+    WholeBody {
+        /// The replacement body.
+        content: String,
+        /// Always 1, matching Python's report.
+        applied: usize,
+    },
+    /// A non-email document has no whole-body target: an explicit error.
+    Error {
+        /// The Python error text.
+        message: String,
+    },
+}
+
+/// Applies a blank-FIND block per Python's `EditDocumentTool.execute`.
+///
+/// A critic found that the port used to skip blank FINDs. Python instead
+/// replaces the whole body of an email document (via
+/// `_coerce_email_document_content`) and reports `applied = 1`; for a
+/// non-email document it returns an explicit "FIND text cannot be blank"
+/// error. The two shapes are distinct so a caller cannot silently lose the
+/// edit.
+#[must_use]
+pub fn apply_blank_find(replace: &str, is_email_document: bool) -> BlankFindOutcome {
+    if is_email_document {
+        BlankFindOutcome::WholeBody {
+            content: replace.to_owned(),
+            applied: 1,
+        }
+    } else {
+        BlankFindOutcome::Error {
+            message: "FIND text cannot be blank".to_owned(),
+        }
+    }
+}
+
+/// [`apply_edits`] with the document kind supplied, so a blank FIND on an
+/// email document replaces the whole body instead of being skipped.
+#[must_use]
+pub fn apply_edits_for_document(
+    content: &str,
+    edits: &[EditBlock],
+    is_email_document: bool,
+) -> ApplyOutcome {
     let mut current = content.to_owned();
     let mut applied = 0usize;
     let mut skipped = 0usize;
 
     for edit in edits {
         if edit.find.trim().is_empty() {
-            skipped += 1;
+            match apply_blank_find(&edit.replace, is_email_document) {
+                BlankFindOutcome::WholeBody { content, applied: n } => {
+                    current = content;
+                    applied += n;
+                }
+                BlankFindOutcome::Error { .. } => skipped += 1,
+            }
             continue;
         }
         if let Some(offset) = current.find(&edit.find) {
@@ -742,8 +799,12 @@ pub fn tidy_decision(candidate: &TidyCandidate) -> TidyDecision {
             .copied()
             .collect::<Vec<_>>()
             .join("\n");
-        // Integer form of `quote_ratio > 0.4`: 10 * quoted / lines > 4.
-        let mainly_quoted = (quoted + headers) as u128 * 10 > lines.len().max(1) as u128 * 4;
+        // Integer form of Python's `quote_ratio = len(quoted_lines) /
+        // max(len(lines), 1)` — ONLY `>`-prefixed lines count. A critic found
+        // that adding `headers` here deleted a live user note in a 3-line
+        // document (1 quote + 1 header + "my note"): Python's ratio is 1/3,
+        // below 0.4, so it keeps the note.
+        let mainly_quoted = quoted as u128 * 10 > lines.len().max(1) as u128 * 4;
         if own.trim().chars().count() < 50 && mainly_quoted {
             return TidyDecision::Delete(JunkReason::EmailQuoteChainOnly);
         }

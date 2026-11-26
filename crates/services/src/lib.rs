@@ -60,3 +60,9 @@ pub mod cookbook_policy;
 
 /// Pure document edit, tidy and concurrency decisions.
 pub mod document_policy;
+
+/// Pure upload policy decisions.
+pub mod upload_policy;
+
+/// Pure RAG and memory import decisions.
+pub mod rag_policy;
