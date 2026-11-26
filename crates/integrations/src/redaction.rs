@@ -25,12 +25,6 @@ const REDACTED_URL: &str = "[redacted-url]";
 /// Default truncation, from the Python signature.
 pub const DEFAULT_MAX_LEN: usize = 200;
 
-/// Whether a byte can appear in a bare IPv6 candidate (hex, colon, dot) or a
-/// zone suffix (alphanumeric, `_`, `-`).
-fn is_candidate_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'.' | b'_' | b'-')
-}
-
 /// Extracts one bracketed authority, dropping its trailing `:port` and `%zone`.
 fn redact_candidate(token: &str) -> String {
     let bracketed = token.starts_with('[');
@@ -66,6 +60,66 @@ fn redact_candidate(token: &str) -> String {
     }
 }
 
+/// Matches the Python's bare `_IP_CANDIDATE` pattern starting at `start`:
+/// `[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,}` plus an optional dotted quad and
+/// zone. Returns the byte end of the candidate, or `None` when fewer than two
+/// colon groups follow.
+///
+/// Crucially the leading hex group may be EMPTY (`::1`) or NON-EMPTY
+/// (`fe80::1`, `2001:db8::1`) — a scanner that only starts at `:` misses every
+/// address whose first group is a hex word, which is the common link-local and
+/// global form. The stdlib still decides whether the candidate is an address.
+fn bare_ipv6_candidate_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start;
+    let lead_start = i;
+    while i < bytes.len() && i - lead_start < 4 && bytes[i].is_ascii_hexdigit() {
+        i += 1;
+    }
+
+    let mut colons = 0;
+    loop {
+        if i >= bytes.len() || bytes[i] != b':' {
+            break;
+        }
+        colons += 1;
+        i += 1;
+        let group_start = i;
+        while i < bytes.len() && i - group_start < 4 && bytes[i].is_ascii_hexdigit() {
+            i += 1;
+        }
+        // IPv4-mapped tail: :ffff:192.168.0.1 — the last "hex group" is really
+        // the first octet, followed by three dotted ones.
+        if i < bytes.len() && bytes[i] == b'.' {
+            let mut dots = 0;
+            while i < bytes.len() && dots < 3 && bytes[i] == b'.' {
+                i += 1;
+                let digit_start = i;
+                while i < bytes.len() && i - digit_start < 3 && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                dots += 1;
+            }
+            break;
+        }
+    }
+    if colons < 2 {
+        return None;
+    }
+
+    // A zone id (fe80::1%eth0) is part of the matched token even though the
+    // stdlib parser ignores it — redacting only the address would leave the
+    // interface name visible.
+    if i < bytes.len() && bytes[i] == b'%' {
+        i += 1;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'.' | b'-'))
+        {
+            i += 1;
+        }
+    }
+    Some(i)
+}
+
 /// Pass 1: bracketed authorities and bare IPv6 runs, validated by the stdlib.
 fn redact_ipv6_pass(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -93,22 +147,20 @@ fn redact_ipv6_pass(text: &str) -> String {
             pos = token_end;
             continue;
         }
-        // A bare candidate must contain at least two colons (mirroring the
-        // Python's `(?::hex){2,}`), and be preceded by a non-word/non-colon
-        // character so it does not start mid-word.
-        if bytes[pos] == b':' {
-            let boundary = pos == 0 || !is_candidate_byte(bytes[pos - 1]);
-            let mut end = pos;
-            while end < bytes.len() && is_candidate_byte(bytes[end]) {
-                end += 1;
-            }
+        // The Python's negative lookbehind `(?<![\w.:%])` on the leading hex
+        // group: a candidate cannot start mid-word, after a dot, colon or zone.
+        let boundary = pos == 0
+            || !(bytes[pos - 1].is_ascii_alphanumeric()
+                || bytes[pos - 1] == b'_'
+                || matches!(bytes[pos - 1], b'.' | b':' | b'%'));
+        if boundary
+            && let Some(end) = bare_ipv6_candidate_end(bytes, pos)
+            && end > pos
+        {
             let token = &text[pos..end];
-            let colons = token.bytes().filter(|b| *b == b':').count();
-            if boundary && colons >= 2 {
-                out.push_str(&redact_candidate(token));
-                pos = end;
-                continue;
-            }
+            out.push_str(&redact_candidate(token));
+            pos = end;
+            continue;
         }
         // `pos` advances only by `len_utf8()`, so it is always a char boundary,
         // and the loop condition guarantees `text[pos..]` is non-empty.
@@ -263,6 +315,23 @@ mod tests {
     #[test]
     fn a_bare_ipv6_is_redacted() {
         assert_eq!(sanitize("to ::1 failed"), "to [redacted] failed");
+    }
+
+    #[test]
+    fn an_ipv6_starting_with_a_hex_group_is_redacted() {
+        // The critic's HIGH finding: a scanner that only starts at ':' misses
+        // every address whose first group is a hex word — the common link-local
+        // and global forms.
+        assert_eq!(sanitize("to fe80::1 failed"), "to [redacted] failed");
+        assert_eq!(sanitize("to 2001:db8::1 failed"), "to [redacted] failed");
+        assert_eq!(sanitize("to a::1 failed"), "to [redacted] failed");
+    }
+
+    #[test]
+    fn a_zone_id_is_part_of_the_bare_redaction() {
+        // The critic's LOW finding: leaving %eth0 behind leaks the interface.
+        assert_eq!(sanitize("to fe80::1%eth0 failed"), "to [redacted] failed");
+        assert_eq!(sanitize("::1%eth0"), "[redacted]");
     }
 
     #[test]
