@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 191 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 192 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -281,7 +281,7 @@ vertical slice.
 - [ ] T0618 `src/tools/*` domain tools → `odysseus-tools/src/domains/*`
 - [ ] T0619 **TEST: all Group A tool-confined tests pass**
 - [x] T0620 **TEST: 8 parser patterns each recognised** — `crates/tools/src/parsing.rs::tests` has 9 tests / 14 single-pattern literal cases covering fenced, `[TOOL_CALL]`, XML invoke/direct, StepFun, DSML, `<tool_code>`, Gemma, `<function_model>`, raw OpenAI JSON, bare web JSON and plain UI (commit `415e6e5`)
-- [ ] T0621 **TEST: envelope rejects execution with no security context**
+- [x] T0621 **TEST: envelope rejects execution with no security context** — `execute_tool(registry, block, &SecurityContext, &ExecutionOptions)` takes the context as a **required parameter** (`crates/tools/src/envelope.rs:976`), so a call without one does not compile. That is the §7 invariant "tool execution cannot run without an explicit security context, enforced by the type system", and a runtime test cannot express the absence — there is no value to pass. 15 envelope tests cover the decision gate independently of the owner gate, blocked tools, delegated credentials and external-untrusted follow-up calls
 
 ---
 
