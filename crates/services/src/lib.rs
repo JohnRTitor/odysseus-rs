@@ -117,3 +117,6 @@ pub mod log_safety;
 
 /// Pure search analytics and task-endpoint decisions.
 pub mod search_ops;
+
+/// Pure upload-limit and document-guard decisions.
+pub mod upload_limits;
