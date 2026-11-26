@@ -23,6 +23,9 @@ pub mod topic;
 /// Pure helpers for personal-document RAG, ported from `rag_vector.py`.
 pub mod personal_docs;
 
+/// Pure calendar and CalDAV decisions.
+pub mod calendar_policy;
+
 /// Vault invocation hygiene: secrets never enter process argv.
 pub mod vault;
 

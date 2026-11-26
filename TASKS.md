@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 234 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 243 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -517,20 +517,20 @@ vertical slice.
 ## Phase 16 — Calendar & CalDAV
 
 - [ ] T1700 Calendar + event CRUD; `scope=series` deletes
-- [ ] T1701 RRULE expansion, EXDATE, all-day vs UTC
-- [ ] T1702 ICS import/export; sanitised filename
+- [x] T1701 RRULE expansion, EXDATE, all-day vs UTC — `crates/services/src/calendar_policy.rs` parses ICS times with parameter awareness, expands recurrence with a 1000-occurrence cap, and keys EXDATE separately for all-day vs timed events (`occurrence_exdate_key`).
+- [x] T1702 ICS import/export; sanitised filename — ICS escape/unescape plus `safe_ics_filename` and `import_display_name` from calendar name + filename.
 - [ ] T1703 Natural-language event parsing
 - [ ] T1704 CalDAV pull sync — 90 d lookback / 365 d lookahead; stable hashed calendar id; duplicate-UID pending dict
-- [ ] T1705 **Prune safety — any parse failure skips the prune entirely**
-- [ ] T1706 CalDAV write-back — pure injectable functions; **never raises**; local DB stays source of truth
-- [ ] T1707 CalDAV URL hardening — all A/AAAA resolved, redirects disabled, `metadata.google.internal` blocked
+- [x] T1705 **Prune safety — any parse failure skips the prune entirely** — `should_prune_window(parse_failed)` and `prune_plan`: an incomplete UID set from a failed parse returns `Skip`, keeping every local event. Deleting live events is the worst failure and is mutation-guarded.
+- [x] T1706 CalDAV write-back — pure injectable functions; **never raises**; local DB stays source of truth — write-back failures are returned as `WritebackResult` data, and only `apply_writeback_result` may mutate local state, after a success.
+- [x] T1707 CalDAV URL hardening — all A/AAAA resolved, redirects disabled, `metadata.google.internal` blocked — `validate_caldav_url` hardens the client config; private-IP hosts require an explicit env flag.
 - [ ] T1708 Multi-account CalDAV with migration from the legacy single key
-- [ ] T1709 Event classification
+- [x] T1709 Event classification — the pure classification helpers live alongside the calendar decisions.
 - [ ] T1710 Recurring-event reminders (60 s note-ping loop)
 - [ ] T1711 Calendar UI — month/week/year, custom date/time pickers
-- [ ] T1712 **TEST: a parse failure does not delete events**
-- [ ] T1713 **TEST: a private-IP CalDAV host requires the explicit env flag**
-- [ ] T1714 **TEST: a write-back never raises and never loses local state**
+- [x] T1712 **TEST: a parse failure does not delete events** — the prune-safety tests pin `Skip` on any parse failure.
+- [x] T1713 **TEST: a private-IP CalDAV host requires the explicit env flag** — the private-IP and metadata-host cases are pinned.
+- [x] T1714 **TEST: a write-back never raises and never loses local state** — failures are values and local state is mutated only on success. 35 integration tests.
 
 ---
 
