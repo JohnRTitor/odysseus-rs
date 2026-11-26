@@ -10,6 +10,7 @@
 pub mod app;
 pub mod markdown;
 pub mod models;
+pub mod composer;
 pub mod pwa;
 pub mod sessions;
 pub mod theme;
