@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 338 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 339 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -238,7 +238,7 @@ vertical slice.
 - [ ] T0518 Auto-document creation at ≥30 lines of code fence
 - [x] T0519 Completion verifier (max 2 rounds, default off) — `crates/agent/src/verifier.rs`, the pure pieces of the Python section at `agent_loop.py:3258`: `EFFECTFUL_TOOLS` (only a turn that used one of `create_document`/`update_document`/`edit_document`/`bash`/`python`/`write_file` earns a check), `build_actions_snapshot` (one compact block per execution, each output headed at 1200 chars and the whole record capped at 8000), `build_verifier_prompt`, and `parse_verdict`. The verdict parser takes the **last** `VERIFICATION:` line because the model often reasons aloud first, strips `<think>` blocks, and **fails closed**: no verdict, or a SUCCESS verdict, yields no reasons and cannot block a completion. `VerifierPolicy` is **off by default** and bounded at 2 rounds. 16 tests. **Remaining with T0513:** the second model call itself and its wiring into the round loop — the agent loop owns the transport, so the verifier does not fabricate one
 - [ ] T0520 Detached agent runs — replay buffer + live subscribe; `X-Odysseus-Run-Id`
-- [ ] T0521 Compare mode deliberately **not** detached
+- [x] T0521 Compare mode deliberately **not** detached — `crates/ui/src/stream_state.rs::detach_decision` is total over a two-variant `ChatRunMode`: Single may detach, Compare is `AttachedOnly` with no unknown/default variant that could silently become detachable. Compare sends one message to several models and needs a single ordered stream for side-by-side watching; independent replay breaks the comparison. 3 tests
 - [ ] T0522 `/api/chat/stream`, `/resume`, `/stop`, `/status`
 - [ ] T0523 Tool cancellation on client disconnect (`GeneratorExit` handling)
 - [x] T0524 Chat UI: message list, transcript reconstruction from metadata — `crates/ui/src/transcript.rs`. The pure half of `chatRenderer.js:2575`: tool events grouped by round, `firstRound = 0` only when an event names round 0, and one bubble per round with text, tools, and the model/endpoint each round actually used. The JS indexes its zero-based metadata arrays with `r = roundNum - 1`; round 0 has no entry and falls back, matching `roundModels[-1]` being undefined. Per-round model/endpoint win, then the row's actual values, then the requested ones. A plain message with no tool events and at most one round stays a single bubble. 6 tests; DOM construction stays in the caller, which needs no business logic here

@@ -205,3 +205,67 @@ mod tests {
         assert!(state.is_current("bob", b));
     }
 }
+
+/// Whether a chat mode may detach its run from the client connection.
+///
+/// Compare mode sends the same message to several models and needs a single
+/// ordered response stream so the user can watch them side by side. Detaching
+/// would let each branch finish on its own schedule and replay independently,
+/// which breaks the comparison — so it is deliberately forbidden here rather
+/// than merely unused by the current UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRunMode {
+    /// A single-model answer; may detach for background continuation.
+    Single,
+    /// Side-by-side model comparison; must stay attached.
+    Compare,
+}
+
+/// The detachment decision for one send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetachDecision {
+    /// The run may be detached and subscribed to later by run id.
+    Allowed,
+    /// The run must stay on the originating connection.
+    AttachedOnly,
+}
+
+/// Decides detachment from the send mode.
+///
+/// This is deliberately a total function over a two-variant enum: there is no
+/// "unknown" mode that could default to allowed, so compare mode can never
+/// accidentally become detachable through a future caller.
+#[must_use]
+pub const fn detach_decision(mode: ChatRunMode) -> DetachDecision {
+    match mode {
+        ChatRunMode::Single => DetachDecision::Allowed,
+        ChatRunMode::Compare => DetachDecision::AttachedOnly,
+    }
+}
+
+#[cfg(test)]
+mod detach_tests {
+    use super::*;
+
+    #[test]
+    fn compare_mode_is_never_detached() {
+        assert_eq!(
+            detach_decision(ChatRunMode::Compare),
+            DetachDecision::AttachedOnly
+        );
+    }
+
+    #[test]
+    fn a_single_model_run_may_detach() {
+        assert_eq!(detach_decision(ChatRunMode::Single), DetachDecision::Allowed);
+    }
+
+    #[test]
+    fn the_decision_is_total_over_the_mode_enum() {
+        // A third variant would force this match to be updated — there is no
+        // silent default that could make an unknown mode detachable.
+        for mode in [ChatRunMode::Single, ChatRunMode::Compare] {
+            let _ = detach_decision(mode);
+        }
+    }
+}
