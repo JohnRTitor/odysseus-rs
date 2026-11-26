@@ -540,7 +540,10 @@ mod prepaint_integrity {
         // and sets NO theme variables at all — every substring test still
         // passes, which is exactly how this defect escaped. Pin the closing
         // braces and the last statement from the Python source.
-        assert!(PREPAINT_SCRIPT.contains("})();"), "prepaint script must close its IIFE");
+        assert!(
+            PREPAINT_SCRIPT.contains("})();"),
+            "prepaint script must close its IIFE"
+        );
         assert!(
             PREPAINT_SCRIPT.contains("bg-pattern-"),
             "prepaint script must include the final defensive block"

@@ -65,10 +65,16 @@ fn state() -> AppState {
 }
 
 fn loopback(uri: &str) -> Request<Body> {
-    let mut request = Request::builder().uri(uri).body(Body::empty()).expect("request");
-    request.extensions_mut().insert(axum::extract::ConnectInfo(
-        std::net::SocketAddr::from(([127, 0, 0, 1], 40_000)),
-    ));
+    let mut request = Request::builder()
+        .uri(uri)
+        .body(Body::empty())
+        .expect("request");
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            40_000,
+        ))));
     request
 }
 
@@ -101,14 +107,22 @@ async fn the_router_first_byte_stays_under_budget() {
     // Warm up: the first request pays page-cache and lazy-init costs, which
     // the baseline records separately as the startup outlier.
     for _ in 0..5 {
-        let response = app.clone().oneshot(loopback("/api/health")).await.expect("warmup");
+        let response = app
+            .clone()
+            .oneshot(loopback("/api/health"))
+            .await
+            .expect("warmup");
         assert!(response.status().is_success());
     }
 
     let mut samples = Vec::with_capacity(40);
     for _ in 0..40 {
         let started = Instant::now();
-        let response = app.clone().oneshot(loopback("/api/health")).await.expect("response");
+        let response = app
+            .clone()
+            .oneshot(loopback("/api/health"))
+            .await
+            .expect("response");
         let elapsed = started.elapsed().as_secs_f64() * 1000.0;
         assert!(response.status().is_success());
         samples.push(elapsed);

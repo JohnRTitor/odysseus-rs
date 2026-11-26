@@ -81,9 +81,12 @@ async fn rendered_shell() -> String {
         .uri("/")
         .body(Body::empty())
         .expect("request");
-    request.extensions_mut().insert(axum::extract::ConnectInfo(
-        std::net::SocketAddr::from(([127, 0, 0, 1], 40_000)),
-    ));
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            40_000,
+        ))));
     let response = odysseus_web::app::router(&state())
         .oneshot(request)
         .await
@@ -114,7 +117,7 @@ fn computed_vars_with_browser(body: &str) -> String {
     // deliberately does nothing and no --hl-* variable is set.
     let theme = &odysseus_ui::THEMES[0].1;
     let seed = format!(
-         r"<script>try{{localStorage.setItem('odysseus-theme',JSON.stringify({{colors:{{bg:{:?},fg:{:?},panel:{:?},border:{:?},red:{:?}}}}}))}}catch(e){{}}</script>",
+        r"<script>try{{localStorage.setItem('odysseus-theme',JSON.stringify({{colors:{{bg:{:?},fg:{:?},panel:{:?},border:{:?},red:{:?}}}}}))}}catch(e){{}}</script>",
         theme.bg, theme.fg, theme.panel, theme.border, theme.red
     );
     let head = body.find("<head").expect("head tag") + 6;
@@ -123,7 +126,12 @@ fn computed_vars_with_browser(body: &str) -> String {
     // Recompute the body offset against the seeded document, not the original.
     let body_open = seeded.find("<body").expect("body tag");
     let body_close = seeded[body_open..].find('>').expect("body tag closes") + body_open + 1;
-    let with_probe = format!("{}{}{}", &seeded[..body_close], PROBE, &seeded[body_close..]);
+    let with_probe = format!(
+        "{}{}{}",
+        &seeded[..body_close],
+        PROBE,
+        &seeded[body_close..]
+    );
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("shell.html");
     std::fs::write(&file, &with_probe).expect("write html");
@@ -177,8 +185,14 @@ async fn the_browser_applies_theme_variables_before_body_content() {
     let shell = rendered_shell().await;
     // The pre-paint script must be in <head>, ahead of any styled content.
     let head_end = shell.find("</head>").expect("head");
-    let script_at = shell.find("PREPAINT").or_else(|| shell.find("--hl-bg")).expect("prepaint script in head");
-    assert!(script_at < head_end, "the theme script must be inlined in <head>");
+    let script_at = shell
+        .find("PREPAINT")
+        .or_else(|| shell.find("--hl-bg"))
+        .expect("prepaint script in head");
+    assert!(
+        script_at < head_end,
+        "the theme script must be inlined in <head>"
+    );
 
     let observed = computed_vars_with_browser(&shell);
     let expected = odysseus_ui::syntax_vars(&odysseus_ui::THEMES[0].1)

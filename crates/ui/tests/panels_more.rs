@@ -31,13 +31,13 @@ use {
         theme::{syntax_vars, theme},
     },
     panels_more::{
-        AuthorizeResponse, BUILTIN_NATIVE_TOOLS, CompareLayout, EditorTab, GalleryMode, NativeTool,
-        GallerySelection, HighlightGrammar, HighlightToken, LibrarySort, LibraryTab, Registration,
-        TabId, TabStrip, TitleEdit, TitleEditKey, WIPE_KINDS, WipeDecision, WipeKind, WipeRefusal,
-        WipeTarget, authorize_response, builtin_registration, close_library, compare_columns,
-        compare_layout, gallery_fetch_limit, highlight_decision, oauth_route, open_library,
-        paste_back_action, register_native_tools, reorder_tabs, search_terms, short_tab_title,
-        title_edit_decision,
+        AuthorizeResponse, BUILTIN_NATIVE_TOOLS, CompareLayout, EditorTab, GalleryMode,
+        GallerySelection, HighlightGrammar, HighlightToken, LibrarySort, LibraryTab, NativeTool,
+        Registration, TabId, TabStrip, TitleEdit, TitleEditKey, WIPE_KINDS, WipeDecision, WipeKind,
+        WipeRefusal, WipeTarget, authorize_response, builtin_registration, close_library,
+        compare_columns, compare_layout, gallery_fetch_limit, highlight_decision, oauth_route,
+        open_library, paste_back_action, register_native_tools, reorder_tabs, search_terms,
+        short_tab_title, title_edit_decision,
     },
     std::collections::BTreeSet,
 };
@@ -489,7 +489,10 @@ fn every_builtin_server_registers_a_native_tool() {
     ];
     // T1809: generate_image has no Rust backend and must never be registered.
     assert_eq!(builtin_registration("image_gen"), Registration::External);
-    assert_eq!(register_native_tools(&["image_gen"]), Vec::<&NativeTool>::new());
+    assert_eq!(
+        register_native_tools(&["image_gen"]),
+        Vec::<&NativeTool>::new()
+    );
     assert_eq!(BUILTIN_NATIVE_TOOLS.len(), expected.len());
     for (server_id, tool_name) in expected {
         let registration = builtin_registration(server_id);

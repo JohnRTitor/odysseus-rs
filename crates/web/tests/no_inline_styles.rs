@@ -14,7 +14,10 @@
 )]
 
 use {
-    axum::{body::Body, http::Request, http::StatusCode},
+    axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    },
     std::time::Duration,
     tower::ServiceExt as _,
 };
@@ -61,10 +64,16 @@ fn state() -> AppState {
 }
 
 async fn body_for(uri: &str) -> String {
-    let mut request = Request::builder().uri(uri).body(Body::empty()).expect("request");
-    request.extensions_mut().insert(axum::extract::ConnectInfo(
-        std::net::SocketAddr::from(([127, 0, 0, 1], 40_000)),
-    ));
+    let mut request = Request::builder()
+        .uri(uri)
+        .body(Body::empty())
+        .expect("request");
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            40_000,
+        ))));
     let response = odysseus_web::app::router(&state())
         .oneshot(request)
         .await
