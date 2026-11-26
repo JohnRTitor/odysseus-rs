@@ -1007,8 +1007,14 @@ mod tests {
         assert!(!delegated.contains("manage_notes"));
         let public = blocked_tools_for_owner(Some("public"), false, true, false);
         assert_eq!(public, delegated);
-        assert_eq!(blocked_tools_for_owner(Some("admin"), false, true, true).len(), 0);
-        assert_eq!(blocked_tools_for_owner(Some("admin"), true, false, false).len(), 0);
+        assert_eq!(
+            blocked_tools_for_owner(Some("admin"), false, true, true).len(),
+            0
+        );
+        assert_eq!(
+            blocked_tools_for_owner(Some("admin"), true, false, false).len(),
+            0
+        );
     }
 
     #[test]

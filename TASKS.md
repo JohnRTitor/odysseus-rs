@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 153 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 154 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -233,7 +233,7 @@ vertical slice.
 - [ ] T0513 Agent loop: security assembly → classification → selection → route state → approval replay → round loop → finalize
 - [ ] T0514 Turn classification; low-signal fast path (no tools, no prompt assembly)
 - [ ] T0515 Per-route request state — **speculative compaction per candidate**
-- [ ] T0516 Loop breaker + stall detector (bail at 4; runaway at 15)
+- [x] T0516 Loop breaker + stall detector (bail at 4; runaway at 15) — `crates/agent/src/loop_breaker.rs`. Two independent triggers, both ported from `agent_loop.py`: **runaway** is one *identical* call signature (tool + first 120 chars of content) repeated 15 times, and **stall** is a repeat of a recent signature in a round that wrote no real text, 4 times running. The distinction is the point — 18 distinct `manage_calendar` calls (the "add 18 birthdays" case) must not trip it, and the Python's `_detect_runaway_call` vectors are ported verbatim. `<think>` blocks are stripped before the emptiness check (T0509), so an empty-think round plus a tool call is not progress. The Python tests "is repeat" **before** appending to the recent set, so a signature's first occurrence never advances the streak — the Rust matches that ordering and the tests pin it. UTF-8-safe: a 120-*char* slice, not a byte slice, so a multi-byte argument cannot panic. 11 tests
 - [ ] T0517 Intent-nudge supervisor (max 2)
 - [ ] T0518 Auto-document creation at ≥30 lines of code fence
 - [ ] T0519 Completion verifier (max 2 rounds, default off)

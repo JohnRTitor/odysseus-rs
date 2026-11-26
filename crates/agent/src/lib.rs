@@ -11,5 +11,6 @@ pub mod approval_scopes;
 pub mod budget;
 pub mod compaction;
 pub mod goal;
+pub mod loop_breaker;
 pub mod loop_helpers;
 pub mod prompt_security;

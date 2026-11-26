@@ -333,7 +333,10 @@ mod tests {
         let selected = search_relevant_skills("email draft", &skills, 0.3, 5, 0.0);
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].name, "email drafts");
-        assert_eq!(search_relevant_skills("email draft", &skills, 9.0, 5, 0.0).len(), 0);
+        assert_eq!(
+            search_relevant_skills("email draft", &skills, 9.0, 5, 0.0).len(),
+            0
+        );
         assert_eq!(search_relevant_skills("   ", &skills, 0.0, 5, 0.0).len(), 0);
         assert_eq!(search_relevant_skills("email", &[], 0.0, 5, 0.0).len(), 0);
         assert_eq!(

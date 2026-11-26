@@ -931,6 +931,9 @@ mod tests {
     #[test]
     fn a_non_object_payload_yields_no_models() {
         assert_eq!(parse_model_slugs(&serde_json::json!({})).len(), 0);
-        assert_eq!(parse_model_slugs(&serde_json::json!({"models": "nope"})).len(), 0);
+        assert_eq!(
+            parse_model_slugs(&serde_json::json!({"models": "nope"})).len(),
+            0
+        );
     }
 }
