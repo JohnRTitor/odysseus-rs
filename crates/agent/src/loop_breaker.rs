@@ -351,3 +351,62 @@ mod eviction_tests {
         assert_eq!(breaker.recent_signatures.len(), RECENT_SIGNATURES);
     }
 }
+
+#[cfg(test)]
+mod runaway_tests {
+    use super::*;
+
+    #[test]
+    fn runaway_trips_through_record_round_not_just_the_pure_helper() {
+        let mut breaker = LoopBreaker::default();
+        let call = [ToolCall {
+            tool_type: "manage_calendar".into(),
+            content: "{\"action\":\"list_events\"}".into(),
+        }];
+        let mut reason = None;
+        for round in 0..RUNAWAY_THRESHOLD {
+            // Real answer text keeps the stall detector quiet so this exercises
+            // the runaway trigger alone, not the earlier stall at round 5.
+            let got = breaker.record_round(&call, "still working on it");
+            if got.is_some() {
+                assert_eq!(round + 1, RUNAWAY_THRESHOLD, "tripped too early");
+                reason = got;
+                break;
+            }
+        }
+        assert_eq!(
+            reason,
+            Some(BreakReason::Runaway {
+                tool: "manage_calendar".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_distinct_batch_does_not_trip_runaway_through_record_round() {
+        let mut breaker = LoopBreaker::default();
+        for i in 0..30 {
+            let call = [ToolCall {
+                tool_type: "bash".into(),
+                content: format!("echo {i}"),
+            }];
+            assert_eq!(breaker.record_round(&call, ""), None);
+        }
+    }
+
+    #[test]
+    fn both_reason_details_are_the_python_wording() {
+        assert_eq!(
+            BreakReason::Runaway {
+                tool: "bash".into()
+            }
+            .detail(),
+            "calling bash with identical arguments over and over"
+        );
+        assert!(
+            BreakReason::Stall { rounds: 4 }
+                .detail()
+                .contains("without new progress")
+        );
+    }
+}

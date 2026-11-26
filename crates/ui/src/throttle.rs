@@ -111,17 +111,26 @@ pub fn strip_live_thinking_tags(text: &str) -> String {
             break;
         };
         let Some(name_len) = NAMES.iter().find_map(|name| {
-            if after.len() >= name.len() && after[..name.len()].eq_ignore_ascii_case(name) {
-                Some(name.len())
-            } else {
-                None
-            }
+            // `get(..n)` returns None when n splits a multi-byte character. A
+            // byte-length check alone is not enough: streamed model text is
+            // arbitrary UTF-8 and `<éééééé` must not panic here.
+            after
+                .get(..name.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+                .then_some(name.len())
         }) else {
-            break;
+            // An unrelated `<` does not end the scan — a thinking tag may
+            // follow it. The JS uses a global regex, so stopping here would
+            // leave later tags visible in the transcript.
+            out.push_str(&rest[..=open]);
+            rest = &candidate[1..];
+            continue;
         };
         let tail = &after[name_len..];
         let Some(close) = tail.find('>') else {
-            break;
+            out.push_str(&rest[..=open]);
+            rest = &candidate[1..];
+            continue;
         };
         let attrs = &tail[..close];
         if !attrs.is_empty() && !attrs.starts_with(char::is_whitespace) {
@@ -226,6 +235,32 @@ mod tests {
         assert_eq!(
             strip_live_thinking_tags("<thinking-plus>"),
             "<thinking-plus>"
+        );
+    }
+}
+
+#[cfg(test)]
+mod security_regressions {
+    use super::*;
+
+    #[test]
+    fn a_multibyte_prefix_cannot_panic_the_tag_scanner() {
+        // The critic's exact repro: 12 bytes after `<`, but the 11th byte is
+        // inside the sixth `é`. A byte-length check used to slice mid-codepoint.
+        assert_eq!(strip_live_thinking_tags("<éééééé"), "<éééééé");
+    }
+
+    #[test]
+    fn tags_after_an_unrelated_angle_bracket_are_still_stripped() {
+        // The JS uses a global regex; a `<div>` before the think tag must not
+        // make the scanner stop and leak the literal `<think>`.
+        assert_eq!(
+            strip_live_thinking_tags("<div><think>secret</think>"),
+            "<div>secret"
+        );
+        assert_eq!(
+            strip_live_thinking_tags("2 < 3 <think>secret</THINK> done"),
+            "2 < 3 secret done"
         );
     }
 }

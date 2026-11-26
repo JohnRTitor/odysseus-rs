@@ -361,3 +361,30 @@ mod policy_tests {
         assert_eq!(policy.rounds_used, MAX_ROUNDS);
     }
 }
+
+#[cfg(test)]
+mod truncation_tests {
+    use super::*;
+
+    #[test]
+    fn an_overlong_instruction_is_capped_at_four_thousand_chars() {
+        let prompt = build_verifier_prompt(&"x".repeat(9000), "actions");
+        let inside = prompt
+            .split_once("<user_request>\n")
+            .and_then(|(_, rest)| rest.split_once("\n</user_request>"))
+            .map(|(body, _)| body)
+            .expect("request block");
+        assert_eq!(inside.chars().count(), INSTRUCTION_LIMIT);
+    }
+
+    #[test]
+    fn an_overlong_snapshot_is_capped_at_eight_thousand_chars() {
+        let prompt = build_verifier_prompt("request", &"y".repeat(20000));
+        let inside = prompt
+            .split_once("<actions_taken>\n")
+            .and_then(|(_, rest)| rest.split_once("\n</actions_taken>"))
+            .map(|(body, _)| body)
+            .expect("actions block");
+        assert_eq!(inside.chars().count(), SNAPSHOT_LIMIT);
+    }
+}

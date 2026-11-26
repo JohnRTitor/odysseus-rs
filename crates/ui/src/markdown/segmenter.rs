@@ -377,3 +377,50 @@ mod fence_regressions {
         assert_eq!(describe_open_fence("```a`b\nbody"), None);
     }
 }
+
+#[cfg(test)]
+mod corpus_invariant {
+    use super::*;
+
+    fn split_is_render_equivalent(text: &str, n: usize) -> bool {
+        md_to_html(&text[..n]) + &md_to_html(&text[n..]) == md_to_html(text)
+    }
+
+    /// The constructs `cut_is_render_safe` exists to guard, driven the way
+    /// `invariant.test.mjs` drives them: every prefix, committed monotonically,
+    /// with the finalized HTML plus the live tail compared to the full render.
+    #[test]
+    fn the_freeze_split_stays_render_equivalent_for_every_prefix_of_the_corpus() {
+        const CORPUS: &[&str] = &[
+            "plain paragraph",
+            "para one\n\npara two\n\npara three",
+            "- a\n\n- b\n\nafter",
+            "1. one\n2. two\n\noutro",
+            "Title\n=====\n\nbody",
+            "> quoted\n> more\n\noutside",
+            "Here:\n\n```python\nprint(1)\n```\n\ntail",
+            "intro\n\n```python\nprint(1)\nprint(2)",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n\nafter",
+            "<think>reason</think>\nanswer",
+            "text with **bold** and *em* across\n\nparagraphs",
+        ];
+
+        for text in CORPUS {
+            let mut committed = 0;
+            for len in 0..=text.len() {
+                if !text.is_char_boundary(len) {
+                    continue;
+                }
+                let prefix = &text[..len];
+                let next = split_finalized(prefix, committed);
+                assert!(next >= committed, "committed went backwards in {text:?}");
+                assert!(next <= prefix.len(), "past the prefix in {text:?}");
+                assert!(
+                    split_is_render_equivalent(prefix, next),
+                    "invariant broke at {len} of {text:?}: split at {next}"
+                );
+                committed = next;
+            }
+        }
+    }
+}

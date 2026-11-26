@@ -165,16 +165,20 @@ fn match_intent_phrase(real: &str) -> Option<&str> {
 
     for start in line_starts(real) {
         let line = real[start..].trim_start();
-        let Some(lead) = LEADS
-            .iter()
-            .find(|lead| line.len() >= lead.len() && line[..lead.len()].eq_ignore_ascii_case(lead))
-        else {
+        // `get(..n)` returns None when n splits a multi-byte char. A byte-length
+        // check alone is not enough: model round text is arbitrary UTF-8 and
+        // "éééé abc" must not panic here.
+        let Some(lead) = LEADS.iter().find(|lead| {
+            line.get(..lead.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(lead))
+        }) else {
             continue;
         };
         let rest = line[lead.len()..].trim_start();
         let skipped = line.len() - lead.len() - rest.len();
         let Some(action) = ACTIONS.iter().find(|action| {
-            rest.len() >= action.len() && rest[..action.len()].eq_ignore_ascii_case(action)
+            rest.get(..action.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(action))
         }) else {
             continue;
         };
@@ -309,5 +313,98 @@ mod tests {
         assert!(!policy.may_nudge());
         policy.record();
         assert_eq!(policy.used, MAX_NUDGES);
+    }
+}
+
+#[cfg(test)]
+mod security_regressions {
+    use super::*;
+
+    #[test]
+    fn a_multibyte_prefix_cannot_panic_the_phrase_scanner() {
+        // "need to" is 7 bytes; slicing line[..7] split the fourth `é`.
+        assert_eq!(looks_like_promise("éééé abc", false), None);
+    }
+
+    #[test]
+    fn every_lead_word_is_recognised() {
+        const LEADS: &[&str] = &[
+            "let me",
+            "i'll",
+            "i will",
+            "i need to",
+            "we need to",
+            "need to",
+            "i should",
+            "we should",
+            "i must",
+            "we must",
+            "going to",
+            "let's",
+        ];
+        for lead in LEADS {
+            let text = format!("{lead} check the logs");
+            assert!(
+                looks_like_promise(&text, false).is_some(),
+                "lead {lead:?} was dropped"
+            );
+        }
+    }
+
+    #[test]
+    fn every_action_word_is_recognised() {
+        const ACTIONS: &[&str] = &[
+            "tail",
+            "check",
+            "investigate",
+            "look at",
+            "see",
+            "read",
+            "fetch",
+            "inspect",
+            "verify",
+            "diagnose",
+            "examine",
+            "debug",
+            "capture",
+            "grab",
+            "pull",
+            "view",
+            "run",
+            "call",
+            "trigger",
+            "launch",
+            "start",
+            "kick off",
+            "stop",
+            "kill",
+            "restart",
+            "adopt",
+            "serve",
+            "register",
+            "list",
+            "search",
+            "find",
+            "query",
+            "hit",
+            "ping",
+            "test",
+            "use",
+            "perform",
+            "do",
+        ];
+        for action in ACTIONS {
+            let text = format!("Let me {action} that now");
+            assert!(
+                looks_like_promise(&text, false).is_some(),
+                "action {action:?} was dropped"
+            );
+        }
+    }
+
+    #[test]
+    fn the_word_boundary_rejects_digits_and_underscores() {
+        assert_eq!(looks_like_promise("Let me check2 the logs", false), None);
+        assert_eq!(looks_like_promise("Let me check_the_logs", false), None);
     }
 }
