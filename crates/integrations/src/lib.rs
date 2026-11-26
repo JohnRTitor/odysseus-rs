@@ -7,4 +7,6 @@
 
 #![deny(missing_docs)]
 
+pub mod lifecycle;
+pub mod mcp_policy;
 pub mod redaction;
