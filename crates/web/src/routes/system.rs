@@ -71,10 +71,56 @@ pub async fn ready(State(state): State<AppState>) -> Result<Json<ReadinessBody>,
     .map_err(|e| crate::AppError::Unavailable(format!("database check failed: {e}")))?
     .map_err(|e| crate::AppError::Unavailable(format!("database unusable: {e}")))?;
 
+    // Data-directory writability is a real probe, not a stat: Python writes a
+    // uniquely named file and removes it, so a read-only mount is caught. The
+    // store owns the path; IO runs on the blocking pool per D11.
+    let store = state.store.clone();
+    let data_dir_probe = odysseus_store::blocking::spawn_blocking(move || {
+        let dir = store.data_dir().map_err(|e| e.to_string())?;
+        let probe = dir.join(format!(".ready_probe_{}", std::process::id()));
+        std::fs::write(&probe, b"ok").map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&probe);
+        Ok::<_, String>(dir.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| crate::AppError::Unavailable(format!("data-dir check failed: {e}")))?;
+
+    let mut checks = std::collections::BTreeMap::new();
+    checks.insert(
+        "database".to_owned(),
+        ReadinessCheck { ok: true, error: None, path: None, local: None },
+    );
+    let (dir_ok, value) = match data_dir_probe {
+        Ok(path) => (true, path),
+        Err(error) => (false, error),
+    };
+    checks.insert(
+        "data_dir".to_owned(),
+        ReadinessCheck {
+            ok: dir_ok,
+            error: (!dir_ok).then_some(value.clone()),
+            path: dir_ok.then_some(value),
+            local: None,
+        },
+    );
+    let local_first = true; // sqlite on the data directory is the only backend
+    checks.insert(
+        "local_first".to_owned(),
+        ReadinessCheck { ok: true, error: None, path: None, local: Some(local_first) },
+    );
+    let ready = checks.values().all(|check| check.ok);
+    let timestamp = odysseus_store::datetime::format(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64),
+    );
     Ok(Json(ReadinessBody {
-        ready: true,
+        ready,
         version: APP_VERSION,
         schema_version: odysseus_store::schema::TARGET_VERSION,
+        checks,
+        local_first,
+        timestamp,
     }))
 }
 
@@ -172,7 +218,23 @@ pub struct VersionBody {
     pub version: &'static str,
 }
 
-/// `/api/ready` body.
+/// One readiness check, from `src/readiness.py:15-53`.
+#[derive(Debug, Serialize)]
+pub struct ReadinessCheck {
+    /// Whether this subsystem is whole.
+    pub ok: bool,
+    /// The error message when the check failed, never a secret or a URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The checked data directory path, when this is the `data_dir` check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Whether storage stays on this host, for the `local_first` check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local: Option<bool>,
+}
+
+/// `/api/ready` body, extended with the Python readiness report shape.
 #[derive(Debug, Serialize)]
 pub struct ReadinessBody {
     /// True only when every critical subsystem is whole.
@@ -181,6 +243,12 @@ pub struct ReadinessBody {
     pub version: &'static str,
     /// The database schema version.
     pub schema_version: u32,
+    /// The per-subsystem checks, keyed by name (database, data_dir, local_first).
+    pub checks: std::collections::BTreeMap<String, ReadinessCheck>,
+    /// Informational: storage stays on this host. NEVER makes readiness fail.
+    pub local_first: bool,
+    /// UTC ISO-8601 timestamp of this probe.
+    pub timestamp: String,
 }
 
 /// `/api/runtime` body.
