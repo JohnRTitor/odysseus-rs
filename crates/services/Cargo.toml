@@ -10,3 +10,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# The pure decision modules consume already-parsed JSON shapes (memory import
+# fast path, settings store). It is a workspace dependency, so no new crate is
+# introduced and Cargo.lock is unchanged.
+serde_json = { workspace = true }

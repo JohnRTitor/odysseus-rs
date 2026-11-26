@@ -12,12 +12,16 @@ use std::path::{Component, Path, PathBuf};
 #[path = "../src/rag_policy.rs"]
 pub mod rag_policy;
 
-use rag_policy::{
-    AuthOutcome, ConfinedPath, DocumentAccess, EscalationChannel, EscalationDecision,
-    EscalationInput, ImportRoute, ImportWork, InlineSseEvent, PathRefusal, Principal, RagJob,
-    RagRoute, RequiredAuthority, SkipReason, TeacherRunFlag, TurnDepth, authorize,
-    confine_directory, decide_escalation, extension_of, import_route, nested_run_flag,
-    opening_event, strip_list_prefix, under_directory, visible_channel, work_for,
+use {
+    rag_policy::{
+        AuthOutcome, ConfinedPath, DocumentAccess, EscalationChannel, EscalationDecision,
+        EscalationInput, ImportRoute, ImportWork, InlineSseEvent, PathRefusal, Principal, RagJob,
+        RagRoute, RequiredAuthority, SkipReason, TeacherRunFlag, TurnDepth, authorize,
+        confine_directory, decide_escalation, extension_of, import_route, json_yields_entries,
+        nested_run_flag, opening_event, strip_list_prefix, under_directory, visible_channel,
+        work_for,
+    },
+    serde_json::json,
 };
 
 // ── T0810: the `.json` fast path never invokes a model ──────────────────────
@@ -30,7 +34,9 @@ fn json_uploads_take_the_fast_path_and_never_call_a_model() {
         "/tmp/uploads/memories.json",
         "C:\\uploads\\memories.json",
     ] {
-        let route = import_route(filename).expect("no route for a supported filename");
+        let export = json!([{"text": "I live in Oslo", "category": "fact"}]);
+        let route =
+            import_route(filename, Some(&export)).expect("no route for a supported filename");
         assert_eq!(route, ImportRoute::DirectJson, "filename: {filename}");
         assert_eq!(
             work_for(route),
@@ -42,7 +48,7 @@ fn json_uploads_take_the_fast_path_and_never_call_a_model() {
 
     // The decision is not vacuously "no model": real documents still extract.
     for filename in ["notes.txt", "paper.pdf", "facts.md", "dump.csv"] {
-        let route = import_route(filename).unwrap();
+        let route = import_route(filename, None).unwrap();
         assert_eq!(route, ImportRoute::LlmExtraction, "filename: {filename}");
         assert_eq!(work_for(route), ImportWork::CallModel, "{filename}");
     }
@@ -50,12 +56,12 @@ fn json_uploads_take_the_fast_path_and_never_call_a_model() {
 
 #[test]
 fn unsupported_extensions_are_refused_before_any_route_is_chosen() {
-    assert_eq!(import_route("archive.zip"), None);
-    assert_eq!(import_route("memories.json.bak"), None);
-    assert_eq!(import_route("notes"), None);
+    assert_eq!(import_route("archive.zip", None), None);
+    assert_eq!(import_route("memories.json.bak", None), None);
+    assert_eq!(import_route("notes", None), None);
     // os.path.splitext(".json") reports no extension.
     assert_eq!(extension_of(".json"), None);
-    assert_eq!(import_route(".json"), None);
+    assert_eq!(import_route(".json", None), None);
     assert_eq!(extension_of("notes.MD"), Some(".MD"));
 }
 
@@ -321,5 +327,32 @@ fn each_non_recursion_gate_refuses_before_an_inline_event_exists() {
     assert_eq!(
         decide_escalation(&input),
         EscalationDecision::Skip(SkipReason::NoFailure)
+    );
+}
+
+#[test]
+fn a_json_object_or_empty_list_falls_through_to_extraction() {
+    // The critic's finding: Python's fast path requires a non-empty list with
+    // usable entries; a JSON object or `[]` goes through llm_call_async.
+    let object = json!({"text": "My name is Alice and I live in Oslo"});
+    assert!(!json_yields_entries(Some(&object)));
+    assert_eq!(
+        import_route("memories.json", Some(&object)),
+        Some(ImportRoute::LlmExtraction)
+    );
+    assert_eq!(
+        work_for(import_route("memories.json", Some(&object)).unwrap()),
+        ImportWork::CallModel
+    );
+
+    assert!(!json_yields_entries(Some(&json!([]))));
+    assert!(!json_yields_entries(Some(&json!([42, 7]))));
+    assert!(!json_yields_entries(None));
+
+    let valid = json!([{"text": "Alice"}, "plain string"]);
+    assert!(json_yields_entries(Some(&valid)));
+    assert_eq!(
+        import_route("memories.json", Some(&valid)),
+        Some(ImportRoute::DirectJson)
     );
 }

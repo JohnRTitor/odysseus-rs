@@ -1037,7 +1037,10 @@ fn quality_uses_total_params_not_active_params_for_moe_models() {
     // using active params selected the 20-40B tier (89) and reordered ranking.
     let base_from_total = quality_score(671.0, "DeepSeek-V3", "Q4_K_M", UseCase::General);
     let base_from_active = quality_score(37.0, "DeepSeek-V3", "Q4_K_M", UseCase::General);
-    assert!(base_from_total > base_from_active, "total params must pick the higher tier");
+    assert!(
+        base_from_total > base_from_active,
+        "total params must pick the higher tier"
+    );
 
     let system = rx9060xt();
     let moe = FitCandidate {

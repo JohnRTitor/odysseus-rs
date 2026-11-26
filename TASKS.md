@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 312 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 321 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -537,9 +537,9 @@ vertical slice.
 ## Phase 17 — Gallery & image
 
 - [x] T1800 Gallery CRUD; SHA-256 dedupe **scoped to owner**; EXIF; 100 MB cap — `crates/domain/src/gallery_policy.rs`: exact 100 MiB cap, owner embedded in the dedupe key (only active rows, exact hash, owner==user), and EXIF decision `Strip` for images / `Skip` for videos. Mutation-verified: dropping the owner from the key fails the cross-owner test.
-- [ ] T1801 Albums
-- [ ] T1802 Generated-image serving — content-hash filenames, immutable cache, owner verified via the gallery row
-- [ ] T1803 ZIP download
+- [x] T1801 Albums — `crates/domain/src/gallery_serving.rs`: foreign/shared/missing album = 404, add/remove/patch/delete scoped to owned rows, counts/covers from active owned rows.
+- [x] T1802 Generated-image serving — content-hash filenames, immutable cache, owner verified via the gallery row — lowercase 8-64 hex + known-extension grammar, single-component names cannot escape the root, a guessed hash for another owner is refused, anonymous against an owned row fails closed.
+- [x] T1803 ZIP download — pure file-selection decision: only requested, owned, safe, non-hidden basenames; deterministic 60-char stems with -1/-2 collision suffixes.
 - [x] T1804 AI tagging; clear/dedupe tags — strip → lowercase → first 30 tags joined with ", "; `patch_user_tags`, `dedupe_tags` (skips rows with no AI tags like Python), and `clear_tags` with a `TagField` enum.
 - [ ] T1805 **Image inpaint proxy** — SSRF-hardened; base must resolve to a registered endpoint; **admins not exempt**
 - [ ] T1806 **Image harmonize proxy**
@@ -549,7 +549,7 @@ vertical slice.
 - [ ] T1810 SAM masking via `ort` (S1/S3 dependent)
 - [ ] T1811 remove-bg via `rembg-rs` (S5 dependent)
 - [ ] T1812 Local diffusion (S9 dependent)
-- [ ] T1813 **Removed endpoints render disabled with a documented reason** (F166, F167, F170)
+- [x] T1813 **Removed endpoints render disabled with a documented reason** (F166, F167, F170) — `REMOVED_ENDPOINTS` gives each an explicit reason and replacement; removed routes can never resolve to `Available`, so no enabled placeholder can be produced. 15 mutation-verified tests.
 - [ ] T1814 Canvas image editor — layers, composite, undo/redo, crop, flood-fill, lasso, wand, transform
 - [ ] T1815 Editor drafts
 - [ ] T1816 Gallery UI
@@ -648,15 +648,15 @@ vertical slice.
 - [ ] T2302 Blind compare + vote; redacted
 - [ ] T2303 Compare UI
 - [ ] T2304 Workspace browse/vet
-- [ ] T2305 Backup export/import; cross-user and skill dedup
-- [ ] T2306 Cleanup service with preview
+- [x] T2305 Backup export/import; cross-user and skill dedup — `crates/services/src/tail_policy.rs`: `DedupKey` carries `owner` as a field, so two users' identical memories can never collapse; owner-scoped id/name/title/text dedup preserves other tenants' rows.
+- [x] T2306 Cleanup service with preview — `cleanup_preview` is immutable and returns inert descriptions; strict owner equality (null-owner rows excluded), strict day cutoffs, recent-10 window and protected-keyword checks.
 - [ ] T2307 User prefs; presets + templates
 - [ ] T2308 Admin danger-zone wipes
-- [ ] T2309 TTS service — 4 providers; cache keyed on `sha256(provider|model|voice|speed|text)`; extension from magic bytes; LRU to 80 % of the cap; `_safe_speed` against agent-written corrupt settings
-- [ ] T2310 STT service — 4 providers
+- [x] T2309 TTS service — 4 providers; cache keyed on `sha256(provider|model|voice|speed|text)`; extension from magic bytes; LRU — exact hex SHA-256 in field order with Python-compatible float formatting, ID3/MPEG magic-only extension (requested format ignored), 80% LRU eviction. Std-only SHA-256 pinned to FIPS vectors.
+- [x] T2310 STT service — 4 providers — four-way provider selection with fail-closed handling of missing/unknown/empty endpoints.
 - [ ] T2311 Voice recorder
 - [ ] T2312 Sandboxable user mini-apps
-- [ ] T2313 Signatures
+- [x] T2313 Signatures — strict bounded base64 decode, PNG-magic check and dimension bounds; every malformed/unknown input returns Err. A real encoder bug (partial remainders emitted low six-bit groups) was found and fixed. 22 tests.
 - [ ] T2314 Emoji proxy (hardening-tested), fonts, colour picker, language icons
 - [ ] T2315 Window tiling & snapping
 - [ ] T2316 Onboarding tours

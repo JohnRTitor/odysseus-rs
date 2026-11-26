@@ -264,7 +264,10 @@ pub fn apply_edits_for_document(
     for edit in edits {
         if edit.find.trim().is_empty() {
             match apply_blank_find(&edit.replace, is_email_document) {
-                BlankFindOutcome::WholeBody { content, applied: n } => {
+                BlankFindOutcome::WholeBody {
+                    content,
+                    applied: n,
+                } => {
                     current = content;
                     applied += n;
                 }

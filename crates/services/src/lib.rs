@@ -66,3 +66,6 @@ pub mod upload_policy;
 
 /// Pure RAG and memory import decisions.
 pub mod rag_policy;
+
+/// Pure tail utilities: backup dedup, cleanup, TTS/STT and signatures.
+pub mod tail_policy;

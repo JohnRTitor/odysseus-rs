@@ -68,14 +68,18 @@ pub fn extension_of(filename: &str) -> Option<&str> {
     Some(&name[stem.len()..])
 }
 
-/// Detects the import pipeline from the upload's filename.
+/// Detects the import pipeline from the upload's filename AND parsed JSON.
 ///
 /// Returns `None` for an extension the endpoint does not accept at all. A
-/// `.json` upload always resolves to [`ImportRoute::DirectJson`]: a JSON
-/// payload that yields no usable entries is refused with no suggestions, never
-/// re-extracted through a model.
+/// `.json` upload takes the fast path ONLY when Python's condition holds: the
+/// parsed document is a non-empty JSON list that yields at least one usable
+/// entry (a dict with a non-empty `text`, or a non-blank string). A critic
+/// found that the port used to send EVERY `.json` straight to the fast path,
+/// so `{"text": "My name is Alice"}` (a valid object, not a memories-export
+/// list) returned no suggestions instead of falling through to extraction as
+/// Python does at `memory_routes.py:415-491`.
 #[must_use]
-pub fn import_route(filename: &str) -> Option<ImportRoute> {
+pub fn import_route(filename: &str, parsed: Option<&serde_json::Value>) -> Option<ImportRoute> {
     let extension = extension_of(filename)?;
     if !MEMORY_IMPORT_EXTENSIONS
         .iter()
@@ -83,11 +87,27 @@ pub fn import_route(filename: &str) -> Option<ImportRoute> {
     {
         return None;
     }
-    if extension.eq_ignore_ascii_case(".json") {
+    if extension.eq_ignore_ascii_case(".json") && json_yields_entries(parsed) {
         Some(ImportRoute::DirectJson)
     } else {
         Some(ImportRoute::LlmExtraction)
     }
+}
+
+/// Python's fast-path condition: a non-empty list with at least one usable
+/// entry. A missing, malformed or non-list document falls through to the LLM.
+#[must_use]
+pub fn json_yields_entries(parsed: Option<&serde_json::Value>) -> bool {
+    let Some(serde_json::Value::Array(items)) = parsed else {
+        return false;
+    };
+    items.iter().any(|item| match item {
+        serde_json::Value::Object(map) => map
+            .get("text")
+            .is_some_and(|text| !text.as_str().is_none_or(str::is_empty)),
+        serde_json::Value::String(text) => !text.trim().is_empty(),
+        _ => false,
+    })
 }
 
 /// The work associated with a detected import route.

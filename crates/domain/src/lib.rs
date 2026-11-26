@@ -17,3 +17,6 @@ pub mod time;
 
 /// Pure gallery dedupe, tagging and proxy registration decisions.
 pub mod gallery_policy;
+
+/// Pure gallery serving and disabled-endpoint decisions.
+pub mod gallery_serving;
