@@ -454,6 +454,33 @@ pub fn owner_matches(row_owner: Option<&str>, owner: &str) -> bool {
     owner.is_empty() || row_owner == Some(owner)
 }
 
+/// The ninth identity helper: `require_user` PLUS an ownership check that
+/// answers 404 — never 403 — on a mismatch. A 403 would confirm the resource
+/// exists, so it is an existence oracle (§7).
+///
+/// The row owner is supplied by the caller's store lookup
+/// (`email_accounts`, `sessions`, …); this gate deliberately does not own SQL.
+/// An empty owner means single-user mode and matches any row, exactly like
+/// [`owner_matches`].
+///
+/// # Errors
+///
+/// Whatever [`AuthContext::require_user`] refuses, plus
+/// [`AppError::NotFound`] when the caller is not the row's owner.
+pub fn require_owner<'a>(
+    ctx: &'a AuthContext,
+    bypass: BypassConfig,
+    is_loopback: bool,
+    row_owner: Option<&str>,
+) -> Result<&'a str, AppError> {
+    let caller = ctx.require_user(bypass, is_loopback)?;
+    if owner_matches(row_owner, caller) {
+        Ok(caller)
+    } else {
+        Err(AppError::NotFound(String::from("resource not found")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use {
@@ -881,5 +908,69 @@ mod privilege_tests {
             .expect_err("admin gate must deny");
         assert!(matches!(privilege, AppError::Forbidden(_)));
         assert!(matches!(admin, AppError::Forbidden(_)));
+    }
+}
+
+#[cfg(test)]
+mod require_owner_tests {
+    use {
+        super::*,
+        axum::http::StatusCode,
+    };
+
+    fn named() -> AuthContext {
+        AuthContext::cookie_session("alice")
+    }
+
+    #[test]
+    fn require_owner_returns_the_caller_for_their_own_row() {
+        let ctx = named();
+        let owner = require_owner(
+            &ctx,
+            BypassConfig {
+                auth_disabled: false,
+                localhost_bypass: false,
+                is_configured: true,
+            },
+            false,
+            Some("alice"),
+        )
+        .expect("owner matches");
+        assert_eq!(owner, "alice");
+    }
+
+    #[test]
+    fn require_owner_answers_404_not_403_for_a_foreign_row() {
+        // A 403 would confirm the resource exists — the Python gate 404s.
+        let ctx = named();
+        let err = require_owner(
+            &ctx,
+            BypassConfig {
+                auth_disabled: false,
+                localhost_bypass: false,
+                is_configured: true,
+            },
+            false,
+            Some("bob"),
+        )
+        .expect_err("foreign row must be refused");
+        assert_eq!(err.status(), StatusCode::NOT_FOUND);
+        assert_ne!(err.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn require_owner_refuses_an_ownerless_row_for_a_named_caller() {
+        let ctx = named();
+        assert!(require_owner(
+            &ctx,
+            BypassConfig {
+                auth_disabled: false,
+                localhost_bypass: false,
+                is_configured: true,
+            },
+            false,
+            None,
+        )
+        .is_err());
     }
 }

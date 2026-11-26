@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 460 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 461 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -111,7 +111,7 @@ is written.**
 - [x] T0088 `_is_trusted_loopback` — reject any of the 7 proxy-forwarded headers
 - [x] T0089 Internal-tool header + `compare_digest` + optional `X-Odysseus-Owner` impersonation
 - [x] T0090 Exempt paths: **11** exact (the task said 10; `app.py:264-276` has eight `/api/auth/*` plus `/api/health`, `/api/version` and `/login`) + `/static` prefix + the task-webhook regex `^/api/tasks/[^/]+/webhook/[^/]+/?$`
-- [ ] T0091 Identity helpers — **8 of 9 done.** `raw_user` / `effective_user` / `is_delegated` / `require_user` / `require_privilege` / `require_admin` / `require_api_token_scope` all land in `crates/web/src/identity.rs`. Missing `require_owner`, blocked on Phase 15: `email_helpers.require_owner` is `require_user` plus an `email_accounts` lookup that **404s** on an owner mismatch, and that table does not exist yet. Porting only the auth half would be a `require_user` under a misleading name that silently skips the ownership assertion — worse than not having itn_scope`
+- [x] T0091 Identity helpers — **9 of 9 done.** `require_owner` now lands in `crates/web/src/identity.rs`: `require_user` PLUS a strict row-owner check that answers **404, not 403** on mismatch (a 403 would confirm the resource exists). The caller supplies the row owner from its store lookup — the gate deliberately owns no SQL. 3 tests pin own-row success, foreign-row 404-not-403 and ownerless-row refusal for a named caller. Previously: `raw_user` / `effective_user` / `is_delegated` / `require_user` / `require_privilege` / `require_admin` / `require_api_token_scope` all land in `crates/web/src/identity.rs`. Missing `require_owner`, blocked on Phase 15: `email_helpers.require_owner` is `require_user` plus an `email_accounts` lookup that **404s** on an owner mismatch, and that table does not exist yet. Porting only the auth half would be a `require_user` under a misleading name that silently skips the ownership assertion — worse than not having itn_scope`
 - [x] T0092 **TEST: bearer token resolves `effective_user` correctly (never the `"api"` pseudo-user for ownership)** — port of `test_email_owner_scope.py`
 - [x] T0093 **TEST: CORS preflight reaches CORS, not the auth gate** — `test_cors_preflight.py`
 - [x] T0094 **TEST: tunnel/proxy headers defeat loopback trust** — `test_cors_preflight.py` sibling
