@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 229 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 234 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -587,17 +587,17 @@ vertical slice.
 - [x] T2001 `_generation` counter drives RAG re-indexing and cache invalidation — `crates/integrations/src/lifecycle.rs`: `Generation` starts at 0 and `apply_event` bumps on ALL three Python paths — connect success, connect failure, and the late background OAuth completion that lands after `connect_server` returned. A snapshot is valid only for the generation it was taken at, so a late OAuth result cannot leave a stale tool prompt in context. `GenerationEvent` makes a bump-on-read unrepresentable.
 - [ ] T2002 Builtin reconnect + retry; **user servers do not auto-reconnect**
 - [ ] T2003 Image blocks → `images:[{data,mimeType}]`
-- [ ] T2004 MCP `isError` sets `untrusted_content` → **arms the tool gate**
+- [x] T2004 MCP `isError` sets `untrusted_content` → **arms the tool gate** — `crates/integrations/src/mcp_policy.rs::adapt_call_result` routes `isError` text to stderr and sets `untrusted_content`; `should_arm_gate` fires for any model-visible server text. A failure status can never make content trusted (§7).
 - [ ] T2005 Namespace export; skip builtin servers; include `builtin_browser`
-- [ ] T2006 Param hint hardening — 12 params, 40 chars/token, 300 total
-- [ ] T2007 Plan-mode blocking — `readOnlyHint`/`destructiveHint` then verb heuristic, **failing closed**
+- [x] T2006 Param hint hardening — 12 params, 40 chars/token, 300 total — `sanitize_schema_token`/`format_param_hint` collapse control characters and truncate at a character boundary, so a multibyte schema cannot panic; the three caps are exact constants.
+- [x] T2007 Plan-mode blocking — `readOnlyHint`/`destructiveHint` then verb heuristic, **failing closed** — `mcp_tool_is_readonly` applies the hint precedence; `plan_mode_blocked_names` produces qualified names. Every unclassified tool is blocked, including unknown-tool servers.
 - [ ] T2008 OAuth — RFC 9728 discovery, DCR, PKCE; tokens + registration persisted encrypted
 - [x] T2009 OAuth state futures pruned at 300 s — `PendingFlows::register` prunes stale entries BEFORE inserting (matching Python's `register_pending`), `prune` returns the states whose futures the caller must cancel, and the boundary is strict `now - ts > 300` — a flow at exactly 300 s is still live. 8 deterministic tests with injected monotonic seconds; no global registry, no wall clock.
 - [ ] T2010 MCP routes; `/authorize` 302 for local hosts else HTML paste-back
 - [ ] T2011 Built-in servers registered as native Rust tools
 - [ ] T2012 MCP UI
-- [ ] T2013 **TEST: an MCP error result arms the tool gate**
-- [ ] T2014 **TEST: an unknown-tool server is blocked, not allowed**
+- [x] T2013 **TEST: an MCP error result arms the tool gate** — mutation-guarded: changing the marker path or the failure-status path fails the suite.
+- [x] T2014 **TEST: an unknown-tool server is blocked, not allowed** — `ToolAuthority`/`authority_for` classify only the known browser reads; every other MCP name is deliberately unclassified (fail closed). 26 integration tests.
 
 ---
 
