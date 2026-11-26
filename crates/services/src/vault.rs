@@ -137,10 +137,12 @@ mod tests {
         let password = VaultPassword::new("correct horse battery staple");
         let (invocation, stdin) = BwInvocation::unlock(&password);
         assert_eq!(invocation.args(), ["unlock", "--raw"]);
-        assert!(invocation
-            .args()
-            .iter()
-            .all(|arg| !arg.contains("correct horse")));
+        assert!(
+            invocation
+                .args()
+                .iter()
+                .all(|arg| !arg.contains("correct horse"))
+        );
         assert_eq!(stdin, "correct horse battery staple\n");
     }
 

@@ -16,5 +16,5 @@ pub mod loop_breaker;
 pub mod loop_helpers;
 pub mod nudge;
 pub mod prompt_security;
-pub mod verifier;
 pub mod speculative;
+pub mod verifier;

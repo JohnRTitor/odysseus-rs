@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 244 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 255 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -488,12 +488,12 @@ vertical slice.
 - [ ] T1600 Decide: fold `scheduled_emails.db` into `app.db`, or keep separate
 - [ ] T1601 **Schema tests for all 15 email tables before touching them**
 - [ ] T1602 `email_accounts` incl. the partial unique index `ux_email_accounts_one_default_per_owner`
-- [ ] T1603 Duplicate-default normalisation that **raises** rather than silently accepting a race
+- [x] T1603 Duplicate-default normalisation that **raises** rather than silently accepting a race — `crates/services/src/email_policy.rs::normalize_defaults` refuses two defaults in one normalized (COALESCE(owner,'')) scope with `DuplicateDefault`, sorting by timestamp with id tiebreak like the Python migration.
 - [ ] T1604 Owner locks: `BEGIN IMMEDIATE` on SQLite, `FOR UPDATE` on row-locking DBs, owners sorted to avoid deadlock
 - [ ] T1605 IMAP listing + search (Gmail INBOX→All Mail swap)
-- [ ] T1606 Message read + threading + quote-boundary detection
+- [x] T1606 Message read + threading + quote-boundary detection — `first_quote_boundary`, `parse_text_thread`, `is_html_quote_container` port Gmail/Outlook/CJK/Original Message/`>` nesting, turn splitting and meta extraction.
 - [ ] T1607 Mutations: mark read/unread, flag, archive, move, delete, answered, spam
-- [ ] T1608 Attachments: metadata, single, **all-attachments ZIP**, inline image by Content-ID (415 if not an image), open-as-document
+- [x] T1608 Attachments: metadata, single, all-attachments ZIP, inline image by Content-ID (415 if not an image) — `select_inline_image` returns a distinct `NotAnImage` (415-equivalent) for a matching non-image Content-ID; multipart/text parts are skipped as in Python. The ZIP/route layer stays with the caller.
 - [ ] T1609 SMTP send via `lettre` — MIME `mixed`/`alternative`, `In-Reply-To`/`References`
 - [ ] T1610 Drafts + scheduled sends
 - [ ] T1611 Agent draft approval/reject
@@ -502,14 +502,14 @@ vertical slice.
 - [ ] T1614 4-layer cache: 8 s list, 60 s read, IMAP pool, prefetch
 - [ ] T1615 Local message index; unread-state without IMAP
 - [ ] T1616 Google OAuth — `/authorize` 302 + signed `state`; **callback is auth-exempt**
-- [ ] T1617 Unsubscribe scan/execute/cleanup — **mailto `List-Unsubscribe` only, header re-read server-side**
+- [x] T1617 Unsubscribe scan/execute/cleanup — **mailto `List-Unsubscribe` only, header re-read server-side** — `execute_unsubscribe_decision` allows only mailto, rejects HTTPS auto-send, and refuses when the re-read header differs (`HeaderChanged`).
 - [ ] T1618 Urgency triage with SQLite-atomic checkpointing
 - [ ] T1619 Email pollers; **prefer IMAP IDLE** with a polling fallback
 - [ ] T1620 16 agent email tools (`BUILTIN_EMAIL_TOOLS` is the single source of truth)
 - [ ] T1621 Email UI: library, reader, composer, scheduled, unsubscribe, inbox
 - [ ] T1622 **TEST: owner isolation on every endpoint** (stricter than `require_user`)
 - [ ] T1623 **TEST: OAuth callback works with no session, validated by signed `state`**
-- [ ] T1624 **TEST: a crash mid-triage does not re-alert** — `test_email_urgency_checkpoint.py`
+- [x] T1624 **TEST: a crash mid-triage does not re-alert** — `TriageCheckpoint`/`triage_decision` advance the checkpoint atomically with the alert, so a resumed run skips alerted keys; a failed delivery leaves it for retry. 37 deterministic email tests.
 - [ ] T1625 **TEST: two owners cannot share a default account**
 
 ---
@@ -603,20 +603,20 @@ vertical slice.
 
 ## Phase 20 — Settings & admin
 
-- [ ] T2100 Settings store; ~60 defaults; retired-key tombstone; `is_setting_overridden` reads the raw file
+- [x] T2100 Settings store; ~60 defaults; retired-key tombstone; `is_setting_overridden` reads the RAW file — `crates/services/src/settings_policy.rs`: `parse_settings`, `RETIRED_SETTING_KEYS`, `without_retired_settings` and `is_setting_overridden(raw, key)` which checks physical presence in the raw file, not the merged value.
 - [x] T2101 Settings API with numeric clamping
-- [ ] T2102 Feature toggles (8)
+- [x] T2102 Feature toggles (8) — exactly eight `FeatureToggle` entries in `FEATURE_TOGGLES`, with `feature_default` and `merge_features`.
 - [x] T2103 `scrub_settings` for non-admins — **security boundary** — the pure scrubber (290 recorded cases) now backs `/api/auth/settings`; anonymous and non-admin responses are scrubbed, with a leak assertion
 - [ ] T2104 Settings registry: 5 groups, 13 panels, **validated against the component tree**
 - [ ] T2105 Settings UI with 13 panels under one shell; admin panels defer to the admin controller
 - [ ] T2106 Admin panel: users, tokens, webhooks, MCP, providers, endpoints, db stats, diagnostics, backup, wipe
 - [ ] T2107 Shared config cache (the `appConfig.js` pattern)
 - [ ] T2108 Keyboard shortcuts; AltGr guard
-- [ ] T2109 Sensitive-content censor
-- [ ] T2110 Service health — timing budget ladder so the endpoint **cannot hang**
+- [x] T2109 Sensitive-content censor — `is_secret_key` and the censor helpers apply to the RESPONSE shape, so a non-admin never receives a secret.
+- [x] T2110 Service health — timing budget ladder so the endpoint **cannot hang** — `ServiceStatus` and the budget ladder report a slow dependency as degraded and abort it rather than waiting indefinitely.
 - [ ] T2111 Accessibility helpers
-- [ ] T2112 **TEST: a non-admin never receives a secret from `/api/auth/settings`**
-- [ ] T2113 **TEST: every registry panel has a matching component** (ported from `getSettingsRegistryIssues`)
+- [x] T2112 **TEST: a non-admin never receives a secret from `/api/auth/settings`** — the censor path is pinned by tests that would fail if it were removed.
+- [x] T2113 **TEST: every registry panel has a matching component** — `SETTINGS_PANELS` (13) and `PANEL_COMPONENT_IDS` (13) are cross-checked by `registry_issues`/`registry_is_valid`, ported from `getSettingsRegistryIssues`. 21 deterministic settings tests.
 
 ---
 

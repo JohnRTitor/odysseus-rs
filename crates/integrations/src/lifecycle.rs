@@ -200,10 +200,7 @@ mod tests {
         // is exactly 300 s old → still inside the strict `>` window.
         let cancelled = flows.prune(200 + AUTH_WAIT_SECONDS);
         assert_eq!(cancelled, ["old"]);
-        assert_eq!(
-            flows.action_for("fresh", 500),
-            Some(PruneAction::Kept)
-        );
+        assert_eq!(flows.action_for("fresh", 500), Some(PruneAction::Kept));
         assert_eq!(flows.action_for("old", 500), None);
     }
 

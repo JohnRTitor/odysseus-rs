@@ -647,7 +647,7 @@ enum FakeFault {
     #[default]
     None,
     FailSave,
-    PanicOnDelete,
+    FailDelete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -700,8 +700,8 @@ impl RemoteEventHandle for FakeHandle {
 
     fn delete(&mut self) -> Result<(), String> {
         let mut state = self.state.borrow_mut();
-        if state.fault == FakeFault::PanicOnDelete {
-            std::panic::resume_unwind(Box::new("fake client panicked"));
+        if state.fault == FakeFault::FailDelete {
+            return Err("remote delete failed".to_owned());
         }
         state.deleted = true;
         Ok(())
@@ -715,7 +715,7 @@ struct FakeCalendar {
     created: Rc<RefCell<EventState>>,
     saved_ical: Rc<RefCell<Option<String>>>,
     fail_create: bool,
-    panic_lookup: bool,
+    fail_lookup: bool,
 }
 
 impl FakeCalendar {
@@ -726,7 +726,7 @@ impl FakeCalendar {
             created: Rc::new(RefCell::new(EventState::new("https://dav/created.ics"))),
             saved_ical: Rc::new(RefCell::new(None)),
             fail_create: false,
-            panic_lookup: false,
+            fail_lookup: false,
         }
     }
 
@@ -741,15 +741,15 @@ impl RemoteCalendar for FakeCalendar {
         &self.url
     }
 
-    fn event_by_uid(&self, _uid: &str) -> Option<Box<dyn RemoteEventHandle + '_>> {
-        if self.panic_lookup {
-            std::panic::resume_unwind(Box::new("fake lookup panicked"));
+    fn event_by_uid(&self, _uid: &str) -> Result<Option<Box<dyn RemoteEventHandle + '_>>, String> {
+        if self.fail_lookup {
+            return Err("remote lookup failed".to_owned());
         }
-        self.existing.as_ref().map(|state| {
+        Ok(self.existing.as_ref().map(|state| {
             Box::new(FakeHandle {
                 state: Rc::clone(state),
             }) as Box<dyn RemoteEventHandle + '_>
-        })
+        }))
     }
 
     fn save_event(&self, ical: &str) -> Result<Box<dyn RemoteEventHandle + '_>, String> {
@@ -893,8 +893,8 @@ fn push_event_reports_input_and_remote_failures_as_values() {
 fn writeback_never_raises_and_never_loses_local_state() {
     let cal_id = stable_calendar_id(REMOTE_URL, "", "");
     let mut panicking = FakeCalendar::new(REMOTE_URL);
-    panicking.panic_lookup = true;
-    // A panicking injected client is contained: the caller receives a value.
+    panicking.fail_lookup = true;
+    // A failing injected client is contained: the caller receives a value, not a panic.
     let result = push_event(
         &[panicking],
         &cal_id,
@@ -906,7 +906,7 @@ fn writeback_never_raises_and_never_loses_local_state() {
     assert_eq!(result.status, WritebackStatus::Failed);
 
     let state = Rc::new(RefCell::new(EventState::new("https://dav/evt-1.ics")));
-    state.borrow_mut().fault = FakeFault::PanicOnDelete;
+    state.borrow_mut().fault = FakeFault::FailDelete;
     let mut local = LocalEventState {
         sync_pending: SyncPending::Create,
         remote_href: Some("https://dav/old.ics".to_owned()),

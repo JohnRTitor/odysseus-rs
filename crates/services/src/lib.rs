@@ -23,6 +23,9 @@ pub mod topic;
 /// Pure helpers for personal-document RAG, ported from `rag_vector.py`.
 pub mod personal_docs;
 
+/// Pure email decisions.
+pub mod email_policy;
+
 /// Pure calendar and CalDAV decisions.
 pub mod calendar_policy;
 
@@ -42,3 +45,9 @@ pub mod skills;
 /// Pure search-result scoring, ported from `services/search/ranking.py`.
 pub mod search;
 pub mod skill_policy;
+
+/// Pure settings, toggle and registry decisions.
+pub mod settings_policy;
+
+/// More pure task decisions: drafts, webhook guards and admission.
+pub mod task_more;

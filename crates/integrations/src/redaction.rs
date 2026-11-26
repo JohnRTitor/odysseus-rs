@@ -168,11 +168,51 @@ fn redact_ipv6_pass(text: &str) -> String {
             clippy::expect_used,
             reason = "proven invariant: pos is a char boundary and pos < len"
         )]
-        let ch = text[pos..].chars().next().expect("pos is a char boundary below len");
+        let ch = text[pos..]
+            .chars()
+            .next()
+            .expect("pos is a char boundary below len");
         out.push(ch);
         pos += ch.len_utf8();
     }
     out
+}
+
+/// Matches Python's `\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?` starting at
+/// `start`. Crucially it consumes EXACTLY four octets: a sentence-final dot
+/// after the address, and a dot after a `:port`, are left for the caller.
+/// A maximal digits-and-dots run would swallow that dot and make the four-part
+/// check fail, leaking the address verbatim — the critic's confirmed finding.
+/// Like Python, no octet range validation is applied: over-draft redaction is
+/// safe, under-redaction is not.
+fn ipv4_candidate_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start;
+    for octet in 0..4 {
+        let digit_start = i;
+        while i < bytes.len() && i - digit_start < 3 && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == digit_start {
+            return None;
+        }
+        if octet < 3 {
+            if i >= bytes.len() || bytes[i] != b'.' {
+                return None;
+            }
+            i += 1;
+        }
+    }
+    if i < bytes.len() && bytes[i] == b':' {
+        let port_start = i + 1;
+        let mut cursor = port_start;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+            cursor += 1;
+        }
+        if cursor > port_start {
+            i = cursor;
+        }
+    }
+    Some(i)
 }
 
 /// Pass 2: bare IPv4 addresses, with an optional `:port`, replaced as a unit.
@@ -181,32 +221,9 @@ fn redact_ipv4_pass(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pos = 0;
     while pos < bytes.len() {
-        let mut end = pos;
-        while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'.') {
-            end += 1;
-        }
-        let token = &text[pos..end];
-        let valid_ipv4 = token.split('.').count() == 4
-            && token.split('.').all(|part| {
-                !part.is_empty()
-                    && part.len() <= 3
-                    && part.bytes().all(|b| b.is_ascii_digit())
-            })
-            && IpAddr::from_str(token).is_ok_and(|address| address.is_ipv4());
-        if valid_ipv4 {
+        if let Some(end) = ipv4_candidate_end(bytes, pos) {
             out.push_str(REDACTED);
             pos = end;
-            // Consume an immediately following :port as part of the same unit.
-            if pos < bytes.len() && bytes[pos] == b':' {
-                let digits = pos + 1;
-                let mut cursor = digits;
-                while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-                    cursor += 1;
-                }
-                if cursor > digits {
-                    pos = cursor;
-                }
-            }
             continue;
         }
         // Same proven invariant as the IPv6 pass: pos is a char boundary and
@@ -215,7 +232,10 @@ fn redact_ipv4_pass(text: &str) -> String {
             clippy::expect_used,
             reason = "proven invariant: pos is a char boundary and pos < len"
         )]
-        let ch = text[pos..].chars().next().expect("pos is a char boundary below len");
+        let ch = text[pos..]
+            .chars()
+            .next()
+            .expect("pos is a char boundary below len");
         out.push(ch);
         pos += ch.len_utf8();
     }
@@ -291,7 +311,10 @@ mod tests {
 
     #[test]
     fn a_bare_ipv4_and_its_port_are_one_redaction() {
-        assert_eq!(sanitize("connect 192.168.0.1:8080 failed"), "connect [redacted] failed");
+        assert_eq!(
+            sanitize("connect 192.168.0.1:8080 failed"),
+            "connect [redacted] failed"
+        );
     }
 
     #[test]
@@ -332,6 +355,23 @@ mod tests {
         // The critic's LOW finding: leaving %eth0 behind leaks the interface.
         assert_eq!(sanitize("to fe80::1%eth0 failed"), "to [redacted] failed");
         assert_eq!(sanitize("::1%eth0"), "[redacted]");
+    }
+
+    #[test]
+    fn a_trailing_dot_after_an_ipv4_is_not_swallowed() {
+        // The critic's MEDIUM finding: a maximal digits+dots run absorbed the
+        // sentence-final period, making the four-part check fail and leaking
+        // the address. Python's regex stops after the fourth octet.
+        assert_eq!(sanitize("connect to 10.0.0.1."), "connect to [redacted].");
+        assert_eq!(sanitize("host 192.168.1.5."), "host [redacted].");
+    }
+
+    #[test]
+    fn a_dot_after_an_ipv4_port_is_not_swallowed() {
+        assert_eq!(
+            sanitize("failed to reach 10.0.0.1:8080."),
+            "failed to reach [redacted]."
+        );
     }
 
     #[test]

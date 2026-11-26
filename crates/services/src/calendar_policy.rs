@@ -24,7 +24,6 @@ use std::{
     collections::{BTreeSet, HashSet},
     fmt,
     net::{IpAddr, Ipv4Addr},
-    panic::{AssertUnwindSafe, catch_unwind},
 };
 
 // ─── Naive civil time ────────────────────────────────────────────────────────
@@ -1616,8 +1615,14 @@ pub trait RemoteCalendar {
     /// The collection URL used to find the calendar by its stable hash.
     fn url(&self) -> &str;
 
-    /// Looks up a VEVENT by UID; a lookup error is treated as "absent".
-    fn event_by_uid(&self, uid: &str) -> Option<Box<dyn RemoteEventHandle + '_>>;
+    /// Looks up a VEVENT by UID.
+    ///
+    /// # Errors
+    /// A remote failure is reported as a message, which becomes a
+    /// [`WritebackStatus::Failed`] result. The error is DATA, never a panic:
+    /// the release profile uses `panic = "abort"`, so `catch_unwind` cannot
+    /// contain a panicking client there (§7, "write-back never raises").
+    fn event_by_uid(&self, uid: &str) -> Result<Option<Box<dyn RemoteEventHandle + '_>>, String>;
 
     /// Creates a VEVENT and returns its handle.
     ///
@@ -1822,26 +1827,14 @@ pub fn find_remote_calendar<'a, C: RemoteCalendar>(
 
 /// Pushes one event to the injected remote calendar.
 ///
-/// This function never panics or raises to its caller: even a panicking fake
-/// client is caught and converted into [`WritebackStatus::Failed`].
+/// This function never raises to its caller: every remote operation reports
+/// failure as a [`Result`], converted into [`WritebackStatus::Failed`]. It
+/// deliberately does NOT use `catch_unwind` — the release profile compiles
+/// with `panic = "abort"`, where an unwind guard cannot contain a panic and
+/// would abort the process. Failures are therefore data at the type boundary
+/// (§7, "write-back never raises"), not caught exceptions.
 #[must_use]
 pub fn push_event<C: RemoteCalendar>(
-    calendars: &[C],
-    local_cal_id: &str,
-    event: &WritableEvent,
-    mode: WriteMode,
-    owner: &str,
-    account_id: &str,
-) -> WritebackResult {
-    match catch_unwind(AssertUnwindSafe(|| {
-        push_event_inner(calendars, local_cal_id, event, mode, owner, account_id)
-    })) {
-        Ok(result) => result,
-        Err(_) => WritebackResult::failed("write-back panicked"),
-    }
-}
-
-fn push_event_inner<C: RemoteCalendar>(
     calendars: &[C],
     local_cal_id: &str,
     event: &WritableEvent,
@@ -1856,8 +1849,9 @@ fn push_event_inner<C: RemoteCalendar>(
         return WritebackResult::failed("remote calendar not found");
     };
     let calendar_url = remote.url().to_owned();
-    let Ok(existing) = catch_unwind(AssertUnwindSafe(|| remote.event_by_uid(&event.uid))) else {
-        return WritebackResult::failed("remote lookup panicked");
+    let existing = match remote.event_by_uid(&event.uid) {
+        Ok(existing) => existing,
+        Err(error) => return WritebackResult::failed(error),
     };
     if mode == WriteMode::Delete {
         let Some(mut existing) = existing else {
@@ -1868,39 +1862,36 @@ fn push_event_inner<C: RemoteCalendar>(
                 None,
             );
         };
-        return match catch_unwind(AssertUnwindSafe(|| existing.delete())) {
-            Ok(Ok(())) => WritebackResult::success(
+        return match existing.delete() {
+            Ok(()) => WritebackResult::success(
                 WritebackStatus::Deleted,
                 Some(calendar_url),
                 Some(existing.href()),
                 Some(existing.etag()),
             ),
-            Ok(Err(error)) => WritebackResult::failed(error),
-            Err(_) => WritebackResult::failed("remote delete panicked"),
+            Err(error) => WritebackResult::failed(error),
         };
     }
     let ical = build_event_ical(event);
     if let Some(mut existing) = existing {
-        return match catch_unwind(AssertUnwindSafe(|| existing.save(&ical))) {
-            Ok(Ok(())) => WritebackResult::success(
+        return match existing.save(&ical) {
+            Ok(()) => WritebackResult::success(
                 WritebackStatus::Updated,
                 Some(calendar_url),
                 Some(existing.href()),
                 Some(existing.etag()),
             ),
-            Ok(Err(error)) => WritebackResult::failed(error),
-            Err(_) => WritebackResult::failed("remote save panicked"),
+            Err(error) => WritebackResult::failed(error),
         };
     }
-    match catch_unwind(AssertUnwindSafe(|| remote.save_event(&ical))) {
-        Ok(Ok(created)) => WritebackResult::success(
+    match remote.save_event(&ical) {
+        Ok(created) => WritebackResult::success(
             WritebackStatus::Created,
             Some(calendar_url),
             Some(created.href()),
             Some(created.etag()),
         ),
-        Ok(Err(error)) => WritebackResult::failed(error),
-        Err(_) => WritebackResult::failed("remote create panicked"),
+        Err(error) => WritebackResult::failed(error),
     }
 }
 
