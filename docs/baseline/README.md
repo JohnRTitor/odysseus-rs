@@ -5,6 +5,30 @@
 `PERFORMANCE_PLAN.md`, `INCOMPLETE.md` or `SPIKE_RESULTS.md` must point at a file
 here, and the number here must have been produced by a command recorded beside it.
 
+## Environment prerequisite for the §13 gate (recorded 2026-11-27)
+
+This checkout runs with `CC=clang`. If the glibc **dev** headers are not on the
+compiler's include path, `ring`, `sqlite-vec` and `libsqlite3-sys` fail to build with
+`assert.h` / `stdio.h` not found. That is a missing include path, not a code failure;
+do not conclude from it that the test suite is broken. Export the glibc dev include
+directory before running any §13 command:
+
+```sh
+export CC=clang
+export CFLAGS=-I/nix/store/fbbw928argckfii0j322346ihmllg7a7-glibc-2.42-61-dev/include
+# also observed working: /nix/store/gf3wh0x0rzb1dkx0wx1jvmipydwfzzd5-glibc-2.40-66-dev/include
+```
+
+With that set, the full §13 sequence passes: `cargo fmt -- --config
+imports_granularity=One,unstable_features=true`, `cargo clippy --all-targets
+--all-features -- -D warnings`, `cargo nextest run --profile ci --no-fail-fast`
+(**≥3158 tests at the 2026-11-27 gate**; the earlier recorded run was 2995 — see
+`TASKS.md` T4454 for the one authoritative gate record), `cargo run --manifest-path
+tools/check-sys-licenses/Cargo.toml`, `cargo deny check advisories licenses bans`,
+`cargo audit`, and `git diff --exit-code`. The include path is host-specific: the
+hash may change in a newer devenv, so re-derive it with
+`ls -d /nix/store/*-glibc-*-dev/include` rather than pasting it blindly.
+
 ## Rules for adding a file
 
 1. **Measure or record `UNAVAILABLE`. Never estimate.** A file that says

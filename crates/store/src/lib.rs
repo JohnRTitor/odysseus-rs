@@ -423,3 +423,5 @@ mod permission_tests {
         );
     }
 }
+
+pub mod auth_ops;

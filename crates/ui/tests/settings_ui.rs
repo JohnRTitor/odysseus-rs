@@ -1154,9 +1154,11 @@ fn normalize_base_strips_each_known_suffix_once() {
         session_endpoint_url("https://api.openai.com/"),
         "https://api.openai.com/v1/chat/completions"
     );
+    // Python's native-Ollama detection requires a /v1 path; a bare root
+    // uses the standard chat/completions path.
     assert_eq!(
         session_endpoint_url("http://localhost:11434"),
-        "http://localhost:11434/chat"
+        "http://localhost:11434/chat/completions"
     );
 }
 
@@ -1302,8 +1304,8 @@ fn a_bad_second_endpoint_leaves_no_partial_session_or_wrong_key() {
     assert_eq!(sessions.len(), 2);
     assert_eq!(sessions[0].headers["Authorization"], "Bearer key-one");
     assert_eq!(sessions[1].headers["Authorization"], "Bearer key-two");
-    assert_eq!(sessions[0].name, "Model A");
-    assert_eq!(sessions[1].name, "Model B");
+    assert_eq!(sessions[0].name, "[CMP] Model A");
+    assert_eq!(sessions[1].name, "[CMP] Model B");
 
     sessions.clear();
     let bad_second = input("", "not-visible");
@@ -1340,8 +1342,8 @@ fn blind_names_follow_the_mapping_and_never_leak_the_model() {
         "sid-a",
         "sid-b",
     );
-    assert_eq!(swapped[0].name, "Model B");
-    assert_eq!(swapped[1].name, "Model A");
+    assert_eq!(swapped[0].name, "[CMP] Model B");
+    assert_eq!(swapped[1].name, "[CMP] Model A");
     assert!(swapped.iter().all(|spec| !spec.name.contains("secret")));
 
     let named = compare_session_specs(

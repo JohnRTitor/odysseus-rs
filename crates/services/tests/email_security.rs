@@ -671,6 +671,34 @@ fn a_legacy_ownerless_row_is_visible_to_its_mailbox_owner() {
 }
 
 #[test]
+fn an_ownerless_row_denies_a_named_caller_without_a_mailbox_match() {
+    // T4479 resolves the doc/code contradiction in favour of Python's
+    // `_account_visible_to_owner` (routes/email_helpers.py:488-505): a mailbox
+    // match is the ONLY grant for a legacy row, but it IS a grant.
+    let row = RowOwner {
+        owner: None,
+        mailbox_logins: &["alice@corp.com"],
+    };
+    for endpoint in EmailEndpoint::ALL {
+        let stranger = principal_for(endpoint, "bob@corp.com");
+        assert_eq!(
+            endpoint_isolation(endpoint, &stranger, &row),
+            IsolationDecision::Deny(IsolationDenial::NotOwner {
+                owner: String::new()
+            }),
+            "{endpoint:?}: no mailbox match must stay denied"
+        );
+        // The single-user caller still sees legacy rows (Python's owner == "").
+        let single_user = principal_for(endpoint, "");
+        assert_eq!(
+            endpoint_isolation(endpoint, &single_user, &row),
+            IsolationDecision::Allow,
+            "{endpoint:?}: single-user mode must keep legacy access"
+        );
+    }
+}
+
+#[test]
 fn the_twin_callback_also_refuses_a_weak_signing_key() {
     // A security critic found that this callback lacked the guard present in
     // email_lifecycle::callback_decision, so an empty key let anyone forge a

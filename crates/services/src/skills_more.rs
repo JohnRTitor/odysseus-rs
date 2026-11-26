@@ -10,6 +10,16 @@
 //! Two guarantees are structural. A nightly audit can only produce
 //! [`NightlyFix`] values, none of which can delete a skill, and every fetch
 //! needs a [`FetchAuthorization`] built from a validated, public IP snapshot.
+//!
+//! # Slash-command parity
+//!
+//! [`TOP_LEVEL_COMMANDS`] mirrors all 59 entries of Python's
+//! `static/js/slashCommands.js:5754-6158`, including the twelve hidden easter
+//! eggs. One Python field is deliberately absent: `noUserBubble` (on
+//! `workspace`, `todo`, `event` and `search`) is a rendering instruction for
+//! the chat transcript, not part of command resolution, help or autocomplete.
+//! The UI layer owns bubble rendering; adding that flag here would make a
+//! non-decision part of this crate's contract.
 
 #![deny(missing_docs)]
 
@@ -1882,6 +1892,141 @@ pub const TOP_LEVEL_COMMANDS: &[CommandDef] = &[
         category: "",
         help: "",
         usage: "/flip",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    // ── Easter eggs (hidden from /help and the popup) ──
+    // `static/js/slashCommands.js:6146-6158`. They are dispatchable like any
+    // other command; only their visibility differs.
+    CommandDef {
+        name: "roll",
+        aliases: &["dice", "r"],
+        category: "",
+        help: "",
+        usage: "/roll [NdN|sides]",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "8ball",
+        aliases: &["8-ball"],
+        category: "",
+        help: "",
+        usage: "/8ball question",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "fortune",
+        aliases: &["cookie"],
+        category: "",
+        help: "",
+        usage: "/fortune",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "odyssey",
+        aliases: &["homer", "quote"],
+        category: "",
+        help: "",
+        usage: "/odyssey",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "ascii",
+        aliases: &["banner"],
+        category: "",
+        help: "",
+        usage: "/ascii [text]",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "matrix",
+        aliases: NO_ALIASES,
+        category: "",
+        help: "",
+        usage: "/matrix",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "cowsay",
+        aliases: &["moo", "say"],
+        category: "",
+        help: "",
+        usage: "/cowsay [text]",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "wisdom",
+        aliases: &["inspire"],
+        category: "",
+        help: "",
+        usage: "/wisdom",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "uptime",
+        aliases: NO_ALIASES,
+        category: "",
+        help: "",
+        usage: "/uptime",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "ping",
+        aliases: &["pong"],
+        category: "Utility",
+        help: "Check if model endpoints are alive",
+        usage: "/ping",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "probe",
+        aliases: &["test-models"],
+        category: "Utility",
+        help: "Test which models actually respond",
+        usage: "/probe [endpoint]",
+        default_sub: None,
+        subs: NO_SUBS,
+        has_handler: true,
+        hidden: true,
+    },
+    CommandDef {
+        name: "color",
+        aliases: &["colour"],
+        category: "",
+        help: "",
+        usage: "/color [hex]",
         default_sub: None,
         subs: NO_SUBS,
         has_handler: true,

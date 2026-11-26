@@ -378,7 +378,7 @@ following depend on email and therefore stay UNIMPLEMENTED until Phase 15/16:
 
 | Dependent feature | Phase | Source |
 |---|---|---|
-| 5 of 12 housekeeping task actions (`summarize_emails`, `draft_email_replies`, `email_auto_translate`, `check_email_urgency`, `extract_email_events`) | 13 | `task_scheduler.py:251-263` |
+| 6 of 11 housekeeping task actions (`summarize_emails`, `draft_email_replies`, `email_auto_translate`, `check_email_urgency`, `extract_email_events`, `classify_events`); the other 5 are event-triggered | 13 | `task_scheduler.py:251-263` |
 | Task output targets (email) | 13 | `task_routes.py:982` |
 | Calendar event extraction from email | 16 | `builtin_actions.py:1518` |
 | Codex/Claude email integration | 21 | `codex_routes.py:338-390` |

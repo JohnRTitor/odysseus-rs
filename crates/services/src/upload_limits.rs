@@ -108,7 +108,15 @@ pub fn document_language(explicit: Option<&str>, looks_like_email: bool, sniffed
         "markdown" | "md" => "markdown",
         "html" => "html",
         "python" | "py" => "python",
-        // text/txt and any unrecognised tag all fall back to plain text.
+        // Python stores other recognised languages verbatim, selecting the
+        // matching editor mode; only unknown tags fall back to text.
+        "json" => "json",
+        "svg" => "svg",
+        "xml" => "xml",
+        "javascript" | "js" => "javascript",
+        "sql" => "sql",
+        "css" => "css",
+        "bash" => "bash",
         _ => "text",
     }
 }
@@ -163,5 +171,6 @@ mod tests {
         assert_eq!(document_language(Some("python"), false, "python"), "python");
         assert_eq!(document_language(None, false, "markdown"), "markdown");
         assert_eq!(document_language(None, false, "unknown"), "text");
+        assert_eq!(document_language(Some("json"), false, "text"), "json");
     }
 }

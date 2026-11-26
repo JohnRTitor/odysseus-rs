@@ -30,6 +30,14 @@
 //! `data/email_cache.db` is declared in `src/constants.py:39` but never created
 //! and is not part of the set.
 //!
+//! # T1619 — there is no IMAP IDLE to port
+//!
+//! `routes/email_pollers.py` runs a single 30-second scheduled-send queue and
+//! a legacy auto-summarize pass on 60/1800-second ticks. It never opens an
+//! IMAP IDLE connection, probes capabilities or renews an idle stream, so
+//! [`poller_mode`] returns the queue tick unconditionally (T4480). An IDLE
+//! branch here would be a divergence from the source, not a parity port.
+//!
 //! The behaviours pinned below are ported from `routes/email_routes.py`,
 //! `routes/email_helpers.py`, `routes/email_pollers.py`,
 //! `mcp_servers/email_server.py` and `src/tool_security.py`.
@@ -1851,76 +1859,60 @@ pub fn urgency_run(
 }
 
 // ─── T1619 — pollers ───────────────────────────────────────────────────────
+//
+// T4480: Python runs only a 30-second `scheduled_emails` queue
+// (`routes/email_pollers.py:1498-1508`) and the legacy auto-summarize pass on
+// 60/1800-second ticks (`:1370-1381`). There is no IMAP IDLE path, no
+// capability probe and no idle-renewal branch, so this decision models none
+// of them: adding one would be a Rust-only invention, not a port.
 
 /// Preference encoded as a type rather than a boolean setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollerPreference {
-    /// Use IMAP IDLE where available; poll only as a fallback.
-    IdleThenPolling,
+    /// Drive the `scheduled_emails` queue on Python's fixed tick.
+    ScheduledQueue,
 }
 
-/// The Phase-15 decision for new-mail delivery.
-pub const POLLER_PREFERENCE: PollerPreference = PollerPreference::IdleThenPolling;
-
-/// IDLE must be renewed before the server's ~29-minute inactivity limit.
-pub const IMAP_IDLE_RENEW_SECS: u64 = 60;
+/// The ported poller decision (`routes/email_pollers.py:1498-1508`).
+pub const POLLER_PREFERENCE: PollerPreference = PollerPreference::ScheduledQueue;
 
 /// Scheduled-send queue tick (`routes/email_pollers.py:1498-1508`).
 pub const SCHEDULED_POLL_SECS: u64 = 30;
 
-/// Auto-summary tick when auto-replies are enabled.
+/// Legacy auto-summarize tick when auto-replies are enabled (`:1377`).
 pub const AUTO_REPLY_POLL_SECS: u64 = 60;
 
-/// Auto-summary tick when auto-replies are disabled.
-pub const IDLE_SUMMARY_POLL_SECS: u64 = 1800;
+/// Legacy auto-summarize tick when auto-replies are disabled (`:1377`).
+pub const SUMMARY_POLL_SECS: u64 = 1800;
 
-/// What a server advertises and what the local configuration allows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ImapCapabilities {
-    /// The server advertises the IDLE extension.
-    pub idle_advertised: bool,
-    /// The deployment has not disabled IDLE.
-    pub idle_enabled: bool,
-    /// The last IDLE attempt failed (connection reset, timeout, etc.).
-    pub idle_failed: bool,
-}
-
-/// The chosen new-mail strategy.
+/// The chosen poller strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollerMode {
-    /// Long-lived `IDLE` with periodic renewal.
-    ImapIdle {
-        /// Seconds between renewals.
-        renew_secs: u64,
-    },
-    /// Periodic polling fallback.
-    Polling {
-        /// Seconds between polls.
+    /// Poll the `scheduled_emails` SQLite queue on a fixed interval.
+    ScheduledQueue {
+        /// Seconds between queue ticks.
         interval_secs: u64,
     },
 }
 
-/// Choose IMAP IDLE first and fall back to polling only when it is unusable.
+/// Choose the scheduled-send queue tick.
+///
+/// Python has no IMAP IDLE branch, so no capabilities are consulted: the
+/// answer is always the fixed 30-second queue.
 #[must_use]
-pub fn poller_mode(capabilities: ImapCapabilities) -> PollerMode {
-    if capabilities.idle_advertised && capabilities.idle_enabled && !capabilities.idle_failed {
-        PollerMode::ImapIdle {
-            renew_secs: IMAP_IDLE_RENEW_SECS,
-        }
-    } else {
-        PollerMode::Polling {
-            interval_secs: SCHEDULED_POLL_SECS,
-        }
+pub const fn poller_mode() -> PollerMode {
+    PollerMode::ScheduledQueue {
+        interval_secs: SCHEDULED_POLL_SECS,
     }
 }
 
 /// Auto-summary tick from the injected auto-reply setting.
 #[must_use]
-pub fn summary_poll_interval(auto_reply_enabled: bool) -> u64 {
+pub const fn summary_poll_interval(auto_reply_enabled: bool) -> u64 {
     if auto_reply_enabled {
         AUTO_REPLY_POLL_SECS
     } else {
-        IDLE_SUMMARY_POLL_SECS
+        SUMMARY_POLL_SECS
     }
 }
 

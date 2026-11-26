@@ -463,10 +463,22 @@ pub fn plan_zip_manifest<'a>(
 
 // ── T0913: PDF CSP branch ───────────────────────────────────────────────────
 
+// The two values below are a deliberate mirror of the single owner at
+// `crates/agent/src/research_loop.rs` (`REPORT_CSP`, `PDF_PREVIEW_CSP`). The
+// services and agent crates do not depend on each other, so a `pub use` would
+// need a Cargo.toml edge; instead `services/tests/document_more.rs` and
+// `agent/tests/research_loop.rs` `include_str!` the owner's source and assert
+// byte equality. Changing either literal without the other fails those tests.
+
 /// Exact CSP for the document-library PDF preview branch.
+///
+/// Mirrors `odysseus_agent::research_loop::PDF_PREVIEW_CSP`; see the note
+/// above.
 pub const PDF_PREVIEW_CSP: &str = "default-src 'none'; frame-ancestors 'self'";
 
 /// CSP for self-contained research report pages.
+///
+/// Mirrors `odysseus_agent::research_loop::REPORT_CSP`; see the note above.
 pub const REPORT_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'none'";
 
 /// Default CSP template; the web layer substitutes the per-request nonce.

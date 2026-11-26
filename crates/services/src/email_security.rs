@@ -875,7 +875,7 @@ pub enum IsolationDenial {
     /// A signed state is proof for the callback only, never a session.
     NoSession,
     /// The row's owner differs from the caller's scope, or the row is shared
-    /// and the caller is named.
+    /// and the named caller matches none of its mailbox identities.
     NotOwner {
         /// Normalized owner of the row.
         owner: String,
@@ -893,10 +893,14 @@ pub enum IsolationDecision {
 
 /// Check owner isolation for one endpoint, principal and row.
 ///
-/// This is stricter than `require_user`: authentication alone never exposes a
-/// shared/ownerless row to a named user, even when that user's mailbox appears
-/// in `mailbox_logins`. Only the callback accepts a sessionless principal, and
-/// even there the owner from the signed state must match the row.
+/// This is stricter than `require_user` for a *named caller with no mailbox
+/// match*: authentication alone never exposes a shared/ownerless row to them.
+/// A named caller whose identity equals `imap_user` or `from_address` **is**
+/// allowed — Python's `_account_visible_to_owner`
+/// (`routes/email_helpers.py:488-505`) is the only way a legacy row's real
+/// owner can read it, and that is exactly what [`RowOwner::mailbox_logins`]
+/// carries. Only the callback accepts a sessionless principal, and even there
+/// the owner from the signed state must match the row.
 #[must_use]
 pub fn endpoint_isolation(
     endpoint: EmailEndpoint,

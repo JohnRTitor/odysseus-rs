@@ -365,7 +365,10 @@ Image proxies — all `/api/image/*`, all privilege-gated by `can_generate_image
 | `/api/image/remove-bg` | UNIMPLEMENTED — `rembg-rs` HOLD (spike S5) |
 | `/api/image/enhance-face` | **REMOVED** |
 
-### 4.8 Calendar & CalDAV (16) — Phase 16
+### 4.8 Calendar & CalDAV (19) — Phase 16
+
+Verified as **19** method+path combinations in `routes/calendar_routes.py`
+(`§7.1`; the earlier "16" was wrong).
 
 `GET/POST /api/calendar/config` · `GET/POST /api/calendar/config/accounts` ·
 `PUT/DELETE /api/calendar/config/accounts/{id}` · `POST /api/calendar/test` ·
@@ -396,9 +399,11 @@ GET      /api/hwfit/system · models · profiles · image-models
 or scope gate** (`hwfit_routes.py:185-412`) — only `AuthMiddleware` applies. Ported as
 **admin-gated**. Logged as a deliberate fix, not a silent behaviour change.
 
-### 4.10 Models & providers (21) — Phase 2
+### 4.10 Models & providers (19 + 6 device-flow) — Phase 2
 
-All admin-gated. Probe SSE event vocabulary:
+`model_routes.py` declares **19** method+path combinations (`§7.1`; the earlier
+"18"/"21" were wrong — `POST /api/model-endpoints/test` was missing). The six
+device-flow routes below are a separate concern. All admin-gated. Probe SSE event vocabulary:
 `{type: probe_start, endpoint, model_count, skipped, error}`,
 `{type: probe_result, model, endpoint, status, …}`, `{type: probe_done, total, ok, hidden}`.
 
@@ -584,8 +589,11 @@ the Python `app.py`/`routes/**` decorators. `INCOMPLETE.md` §9 records the full
 **The single most important correction is that the target column is still aspirational:**
 `crates/web/src/app.rs:482-505` mounts only api_tokens, auth, chat, model_endpoints,
 notes, oauth, sessions, settings, session server functions and four system routes —
-57 method+path combinations / 50 unique paths. Every endpoint listed here that is not in that set is
-**MAPPED-NO-IMPL**, not done.
+57 method+path combinations / 50 unique paths (recorded 2026-11-27, T4475). Every endpoint listed here that is not in that set is
+**MAPPED-NO-IMPL**, not done. The 57/50 is a count of the shipped router table, **not
+a claim that those route families are exercised by tests**: real-router integration
+tests per route family are the remaining Phase 24 wiring gate (T4313), and a Phase 24
+box must not be ticked from this count alone.
 
 ### 7.1 Counts and missing paths
 
@@ -593,7 +601,7 @@ notes, oauth, sessions, settings, session server functions and four system route
 |---|---|---|
 | Calendar endpoints | 16 (`§4.9`) | **19** method+path combinations (`calendar_routes.py:832-1619`) |
 | Email endpoints | grouped buckets | **57** combinations; `DELETE /api/email/compose-upload/{token}` and `DELETE /api/email/scheduled/{sid}` were omitted from §4.10 and are now included |
-| Model endpoints | 18 (`§4.6`) | **19** — `POST /api/model-endpoints/test` (`model_routes.py:2226`) was missing |
+| Model endpoints | 18 (`§4.10`) | **19** — `POST /api/model-endpoints/test` (`model_routes.py:2226`) was missing |
 | Codex calendar endpoints | ellipsis in §4.21 | 3 concrete paths (`codex_routes.py:420-493`) |
 | Email plugin commands | "same as F315" | Claude exposes **3** (list/read/draft-document), not 5 |
 

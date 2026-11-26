@@ -321,11 +321,17 @@ pub struct CspDecision {
 }
 
 /// The exact relaxed header served on standalone report pages.
-pub const REPORT_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
-    style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; \
-    connect-src 'self'; frame-ancestors 'none'";
+///
+/// This module is the **single owner** of both CSP header values (T4467).
+/// `odysseus-services::document_more` needs the same values for its own
+/// security-header branches and mirrors them; tests in both crates assert the
+/// two definitions stay byte-identical so a security boundary cannot drift
+/// silently. Keep these literals on one line for that gate.
+pub const REPORT_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'none'";
 
 /// The exact locked-down header served on document `PDF` previews.
+///
+/// Owned here for the same reason as [`REPORT_CSP`]; see its documentation.
 pub const PDF_PREVIEW_CSP: &str = "default-src 'none'; frame-ancestors 'self'";
 
 /// Classify a request path into the path-derived `CSP` branches.

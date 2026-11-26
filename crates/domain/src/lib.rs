@@ -23,3 +23,5 @@ pub mod gallery_serving;
 
 /// Pure image proxy and editor decisions.
 pub mod gallery_proxy;
+
+pub mod gallery_extra;

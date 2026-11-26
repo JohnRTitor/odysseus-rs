@@ -23,3 +23,5 @@ pub mod research_loop;
 
 /// Pure agent-loop phase and route decisions.
 pub mod loop_decisions;
+
+pub mod agent_tools;

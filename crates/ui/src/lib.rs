@@ -57,3 +57,6 @@ pub mod chat_ui;
 
 /// Pure settings UI decisions.
 pub mod settings_ui;
+
+pub mod shell_ui;
+

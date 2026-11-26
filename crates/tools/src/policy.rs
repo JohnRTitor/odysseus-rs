@@ -650,9 +650,11 @@ impl ToolPolicy {
 
 /// Tool names to add to the denylist in plan mode.
 ///
-/// The gate is a denylist, so this returns the inverse of the read-only
-/// allowlist. The static mutator backstop is the deterministic fail-closed set and is
-/// the complete known set: this is the source's fail-closed path.
+/// The gate is a denylist, but this function does **not** invert the read-only
+/// allowlist. It returns exactly `PLAN_MODE_KNOWN_MUTATORS` minus anything
+/// that also appears in `PLAN_MODE_READONLY_TOOLS`. A tool in neither set is
+/// not disabled here: the deterministic known-mutator set is the fail-closed
+/// backstop, not an inverted allowlist.
 #[must_use]
 pub fn plan_mode_disabled_tools() -> BTreeSet<&'static str> {
     PLAN_MODE_KNOWN_MUTATORS
@@ -918,6 +920,20 @@ mod tests {
         for readonly in ["read_file", "grep", "glob", "ls", "web_search", "web_fetch"] {
             assert!(!plan_mode_disabled_tools().contains(readonly), "{readonly}");
         }
+
+        // T4484: the function is a filtered mutator set, NOT an inverted
+        // readonly allowlist. A name in neither set must stay enabled; an
+        // inverted allowlist would disable it and fail this assertion.
+        let expected: BTreeSet<&str> = PLAN_MODE_KNOWN_MUTATORS
+            .iter()
+            .copied()
+            .filter(|name| !PLAN_MODE_READONLY_TOOLS.contains(name))
+            .collect();
+        assert_eq!(plan_mode_disabled_tools(), expected);
+        let neither = "a_tool_in_neither_set";
+        assert!(!PLAN_MODE_KNOWN_MUTATORS.contains(&neither));
+        assert!(!PLAN_MODE_READONLY_TOOLS.contains(&neither));
+        assert!(!plan_mode_disabled_tools().contains(neither));
     }
 
     #[test]

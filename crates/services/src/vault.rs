@@ -8,9 +8,12 @@
 //! Rust makes this unrepresentable rather than merely checking at runtime:
 //! [`BwInvocation`] stores its argv and its password in separate fields, and the
 //! only constructor that carries a password (`unlock`) puts it in `input_text`.
-//! There is no API by which a [`VaultPassword`] can be appended to `args`. The
-//! environment-based path (`--passwordenv`) likewise carries a variable NAME in
-//! argv and the secret in the child's environment.
+//! `VaultPassword::as_secret` is deliberately crate-private, so a caller
+//! outside this module cannot turn a secret into an argv element for
+//! [`BwInvocation::without_password`]. The environment-based path
+//! (`--passwordenv`) uses the fixed name `BW_PASSWORD`; its constructor takes
+//! no caller-supplied string, so the variable NAME in argv cannot be a secret
+//! either.
 
 use std::fmt;
 
@@ -25,9 +28,13 @@ impl VaultPassword {
         Self(value.into())
     }
 
-    /// The secret bytes, for the caller that owns the child process stdin.
+    /// The secret bytes, for the `unlock` constructor that owns the stdin payload.
+    ///
+    /// Crate-private on purpose: exposing this to callers would let a secret be
+    /// passed to [`BwInvocation::without_password`] as an argv element, which
+    /// is the exact vulnerability this module exists to prevent.
     #[must_use]
-    pub fn as_secret(&self) -> &str {
+    pub(crate) fn as_secret(&self) -> &str {
         &self.0
     }
 }
@@ -79,24 +86,39 @@ impl BwInvocation {
 
     /// `bw unlock --raw` with the secret in the child's environment.
     ///
-    /// Only the variable NAME enters argv. No secret is ever returned for
-    /// placement in argv — the caller sets the environment itself.
+    /// Only the fixed variable NAME `BW_PASSWORD` enters argv (the Python
+    /// route's spelling); the caller sets the environment itself. The function
+    /// takes no string argument precisely so a caller cannot smuggle a secret
+    /// into argv as an invented variable name.
     #[must_use]
-    pub fn unlock_via_environment(variable: &str) -> Self {
+    pub fn unlock_via_environment() -> Self {
         Self {
             args: vec![
                 "unlock".to_owned(),
                 "--raw".to_owned(),
                 "--passwordenv".to_owned(),
-                variable.to_owned(),
+                PASSWORD_ENV.to_owned(),
             ],
             channel: Some(PasswordChannel::Environment {
-                variable: variable.to_owned(),
+                variable: PASSWORD_ENV.to_owned(),
             }),
         }
     }
 
     /// A command that needs no secret (list, get, lock, sync).
+    ///
+    /// # A secret must never enter argv
+    ///
+    /// The vulnerable shape is unconstructible through the public API: the
+    /// secret is crate-private and is never returned for placement in argv.
+    /// Re-opening `VaultPassword::as_secret` would make this compile and
+    /// therefore fail the doctest:
+    ///
+    /// ```compile_fail
+    /// use odysseus_services::vault::{BwInvocation, VaultPassword};
+    /// let password = VaultPassword::new("correct horse battery staple");
+    /// let _ = BwInvocation::without_password(&["unlock", password.as_secret(), "--raw"]);
+    /// ```
     #[must_use]
     pub fn without_password(args: &[&str]) -> Self {
         Self {
@@ -163,8 +185,8 @@ mod tests {
     }
 
     #[test]
-    fn the_password_environment_path_puts_only_the_name_in_argv() {
-        let invocation = BwInvocation::unlock_via_environment(PASSWORD_ENV);
+    fn the_password_environment_path_puts_only_the_fixed_name_in_argv() {
+        let invocation = BwInvocation::unlock_via_environment();
         assert_eq!(
             invocation.args(),
             ["unlock", "--raw", "--passwordenv", "BW_PASSWORD"]
@@ -175,6 +197,28 @@ mod tests {
                 variable: PASSWORD_ENV.to_owned()
             })
         );
+    }
+
+    #[test]
+    fn no_public_path_puts_a_vault_password_into_argv() {
+        // The secret reached by `as_secret` is crate-private; every public
+        // constructor either emits it on stdin or emits only a fixed name.
+        let password = VaultPassword::new("correct horse battery staple");
+        let (unlock, stdin) = BwInvocation::unlock(&password);
+        let environment = BwInvocation::unlock_via_environment();
+        let plain = BwInvocation::without_password(&["list", "items", "--search", "notes"]);
+        for invocation in [&unlock, &environment, &plain] {
+            assert!(
+                invocation
+                    .args()
+                    .iter()
+                    .all(|arg| !arg.contains("correct horse battery staple")),
+                "a public constructor leaked the secret into argv: {:?}",
+                invocation.args()
+            );
+        }
+        // The only place the secret appears is the stdin payload.
+        assert_eq!(stdin, "correct horse battery staple\n");
     }
 
     #[test]

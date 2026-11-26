@@ -50,8 +50,14 @@ pub fn workspace_verdict(
     basename: &str,
     is_symlink: bool,
     is_directory: bool,
+    exists: bool,
 ) -> WorkspaceVerdict {
     if basename != "agent_workspace" || is_symlink {
+        return WorkspaceVerdict::Refuse;
+    }
+    // Python refuses an existing entry that is not a directory — a plain
+    // file at this path must not be treated as a fresh create target.
+    if exists && !is_directory {
         return WorkspaceVerdict::Refuse;
     }
     // Component-wise containment: the workspace's parent must be exactly the
@@ -66,9 +72,6 @@ pub fn workspace_verdict(
     if is_directory {
         WorkspaceVerdict::Accept
     } else {
-        // A non-existent path may be created; a regular file is refused by
-        // the caller's lstat result, which reports `is_directory = false`
-        // together with `exists = true` — see the typed input below.
         WorkspaceVerdict::Create
     }
 }
@@ -93,7 +96,10 @@ pub fn omit_inline_media(text: &str) -> String {
         let consumed = comma + ";base64,".len()
             + after_comma
                 .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+                .take_while(|b| {
+                    b.is_ascii_alphanumeric()
+                        || matches!(b, b'+' | b'/' | b'=' | b'\n' | b'\r' | b' ' | b'\t')
+                })
                 .count();
         out.push_str("[inline media omitted]");
         rest = &after[consumed..];
@@ -126,17 +132,19 @@ mod tests {
     #[test]
     fn workspace_must_be_a_canonical_non_symlink_child() {
         let root = "/data";
-        assert_eq!(workspace_verdict(root, "/data/agent_workspace", "agent_workspace", false, false), WorkspaceVerdict::Create);
-        assert_eq!(workspace_verdict(root, "/data/agent_workspace", "agent_workspace", false, true), WorkspaceVerdict::Accept);
-        assert_eq!(workspace_verdict(root, "/data/agent_workspace", "agent_workspace", true, true), WorkspaceVerdict::Refuse);
-        assert_eq!(workspace_verdict(root, "/data/other", "other", false, false), WorkspaceVerdict::Refuse);
-        assert_eq!(workspace_verdict(root, "/dataX/agent_workspace", "agent_workspace", false, false), WorkspaceVerdict::Refuse);
+        assert_eq!(workspace_verdict(root, "/data/agent_workspace", "agent_workspace", false, false, false), WorkspaceVerdict::Create);
+        assert_eq!(workspace_verdict(root, "/data/agent_workspace", "agent_workspace", false, true, true), WorkspaceVerdict::Accept);
+        assert_eq!(workspace_verdict(root, "/data/agent_workspace", "agent_workspace", true, true, true), WorkspaceVerdict::Refuse);
+        assert_eq!(workspace_verdict(root, "/data/other", "other", false, false, false), WorkspaceVerdict::Refuse);
+        assert_eq!(workspace_verdict(root, "/dataX/agent_workspace", "agent_workspace", false, false, false), WorkspaceVerdict::Refuse);
     }
 
     #[test]
     fn inline_media_is_omitted_without_dropping_surrounding_text() {
         let text = "before data:image/png;base64,AAAA!after";
         assert_eq!(omit_inline_media(text), "before [inline media omitted]!after");
+        let wrapped = "x data:image/png;base64,AAAA\nBBBB!y";
+        assert_eq!(omit_inline_media(wrapped), "x [inline media omitted]!y");
         let plain = "no media here";
         assert_eq!(omit_inline_media(plain), plain);
     }

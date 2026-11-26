@@ -536,6 +536,49 @@ streams, and field appearance regeneration, which the 732-byte proof does not ex
 | **S10** | PDF rasterisation + AcroForm fill | ⚠️ split: F148 OK, F140 licence-blocked | F140, F148 |
 | **S11** | Capture the sqlite-vec golden set from live ChromaDB | ✅ captured, 3 lanes | F118 |
 
+## S11 — Capture the golden set from live ChromaDB — ✅ **PASS / CAPTURED**
+
+**Question.** Before vectors are touched, capture a calibration baseline from the
+live ChromaDB instance: query vectors, their top-10 results, and the distance
+convention, so a sqlite-vec port can be compared rather than re-tuned by hand.
+The window was time-critical — once the service or its data directory is gone
+the set cannot be recaptured.
+
+**Outcome.** Captured. The fixture is `docs/baseline/vector_golden_set.json`
+(`schema_version: 1`, 17,537 lines), with `captured_at_utc:
+2026-10-04T07:04:45Z` and `source.api` pointing at ChromaDB **1.0.0**'s
+`/api/v2/tenants/default_tenant/databases/default_database/collections`.
+`generator` records the tool (`tools/capture-golden-set`), the query construction
+(one identity query per corpus document, then blends `w*a + (1-w)*b` for
+`w = 0.1..=0.9`), a SplitMix64 PRNG with seed `0x005EED11E55F11D0`,
+`query_count: 200` and `top_k: 10`. The file holds **200 queries** and a
+**69-document corpus**.
+
+| Evidence | Recorded value |
+|---|---|
+| Collections | 3: `odysseus_rag_fastembed` (0 records, empty at capture), `odysseus_memories_fastembed` (0, empty), `odysseus_tool_index_fastembed` (**69 records**, populated) |
+| Metric | `declared: "cosine"`, `set_by: "explicit client metadata hnsw:space: cosine (src/embedding_lanes.py:81); confirmed live as configuration_json.hnsw.space"` — **not** Chroma's default, and **not** sqlite-vec's L2 default |
+| Distance convention | `cosine_distance = 1 - cosine_similarity` (`src/memory_vector.py:136-137`); `similarity = 1.0 - distance` |
+| Both recorded | `both_recorded: true` — every hit stores `distance` and `similarity`, so the L2-vs-cosine correction in §7 is testable rather than asserted |
+| Normalisation | `vectors_normalised_on_insert: true`; embedding `sentence-transformers/all-MiniLM-L6-v2`, dimension **384**, fingerprint `9d32c541ea92982d`, lane `fastembed` — identical across all three collections |
+| Noise floor | 2,000 samples: median absolute delta `6.481826986259875e-08`, p99 `3.364222452839627e-07`, max `7.1525574e-07` — the recorded pairs are exact enough to compare thresholds |
+
+**Why this is a real outcome, not a plan.** The earlier note on this spike treated
+the collections as empty and capture as blocked; the live check found 69 records
+in the tool-index lane, which is exactly the populated lane a calibration needs.
+Recording which two collections were empty prevents a reader from mistaking an
+empty result for a metric failure. This also settles the §7 correction: the port
+must declare `vec0(..., distance_metric=cosine)` explicitly; a threshold tuned
+on `1.0 - cosine_distance` is meaningless under L2.
+
+**Limits, stated rather than implied.** The replay step — running the same 200
+queries against sqlite-vec with candidate thresholds — is **not** in this
+fixture; the ChromaDB service the queries came from is gone, and the recorded
+vectors are only exercised as a policy manifest today. Selecting and pinning the
+thresholds against the new cosine-configured `VectorStore` remains a manual gate
+(`crates/store/src/vectors.rs` now defaults to cosine, T4463). F118 therefore
+has its calibration baseline, not yet its final thresholds.
+
 ### S11 is time-critical
 
 The golden set must be captured from the live ChromaDB instance *before* anything

@@ -24,6 +24,16 @@
 //! queries, `top-10` results, an explicitly declared `cosine` metric, and a
 //! minimum agreement gate. `DATA_MIGRATION.md` §5.3 requires chosen thresholds
 //! to live as constants with a citation rather than be hand-tuned later.
+//!
+//! # T4463 — the metric is cosine, not L2
+//!
+//! Python declares `hnsw:space: cosine` on every embedding lane
+//! (`src/embedding_lanes.py:81`) and the fixture records the same. The
+//! `sqlite-vec` L2 default is a library default, **not** the metric the Python
+//! collections used: building `VectorConfig` with L2 would invalidate the S11
+//! thresholds calibrated on cosine. [`PINNED_VECTOR_METRIC`] is the policy the
+//! store-side configuration must honor; this module holds the decision even
+//! though the `VectorConfig` constructor lives in `odysseus-store`.
 #![deny(missing_docs)]
 
 use std::collections::BTreeSet;
@@ -144,6 +154,52 @@ pub fn full_reindex_plan() -> ReindexPlan {
     ReindexPlan {
         source: ReindexSource::SourceRecords,
         collections: VecCollection::ALL,
+    }
+}
+
+// ── T4463: the pinned distance metric ───────────────────────────────────────
+
+/// A distance metric a caller might propose for a ported index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorMetric {
+    /// Cosine distance (`1 - cosine_similarity`), the pinned policy.
+    Cosine,
+    /// Squared-Euclidean L2: `sqlite-vec`'s default, but not the baseline metric.
+    L2,
+    /// Any other metric; it cannot be scored against the golden set.
+    Other,
+}
+
+/// The metric every ported vector index must be configured with.
+///
+/// Python's ChromaDB lanes declare `hnsw:space: cosine`
+/// (`src/embedding_lanes.py:81`) and `docs/baseline/vector_golden_set.json`
+/// records the same. The claim that L2 is what the Python collections used is
+/// false: thresholds calibrated on cosine are invalid under L2, so an explicit
+/// cosine configuration is required rather than the `sqlite-vec` default.
+pub const PINNED_VECTOR_METRIC: VectorMetric = VectorMetric::Cosine;
+
+/// The `vec0` DDL token matching [`PINNED_VECTOR_METRIC`].
+pub const PINNED_METRIC_DDL_TOKEN: &str = "cosine";
+
+/// Why a proposed vector metric was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorMetricRefusal {
+    /// Only cosine can be compared against the recorded golden set.
+    NotCosine,
+}
+
+/// Validate a proposed metric against the pinned policy.
+///
+/// # Errors
+///
+/// Returns [`VectorMetricRefusal::NotCosine`] for L2 or any other metric, so a
+/// configuration change cannot silently invalidate the S11 agreement gate.
+pub fn pin_vector_metric(metric: VectorMetric) -> Result<VectorMetric, VectorMetricRefusal> {
+    if metric == VectorMetric::Cosine {
+        Ok(metric)
+    } else {
+        Err(VectorMetricRefusal::NotCosine)
     }
 }
 

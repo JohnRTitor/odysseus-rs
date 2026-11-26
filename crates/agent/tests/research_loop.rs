@@ -299,6 +299,22 @@ fn relaxed_csp_is_selected_only_for_standalone_reports() {
     );
 }
 
+/// T4467: this crate owns the two CSP header strings. `document_more.rs`
+/// mirrors them because services cannot depend on agent without a new Cargo
+/// edge, so the mirror is pinned by value here rather than by a re-export.
+#[test]
+fn the_services_csp_mirror_is_byte_identical_to_the_owner() {
+    let mirror = include_str!("../../services/src/document_more.rs");
+    assert!(
+        mirror.contains(REPORT_CSP),
+        "document_more.rs drifted from the agent-owned REPORT_CSP"
+    );
+    assert!(
+        mirror.contains(PDF_PREVIEW_CSP),
+        "document_more.rs drifted from the agent-owned PDF_PREVIEW_CSP"
+    );
+}
+
 #[test]
 fn csp_headers_pin_the_report_relaxation_and_default_hardening() {
     assert_eq!(

@@ -4,7 +4,7 @@
 //! No test opens a socket, reads a clock or touches the filesystem. The
 //! mutation-critical cases are written to fail if an audit can delete a skill,
 //! if a static route loses to `/{skill_id}`, if an import accepts a hostile
-//! URL/path/size, if the command table drifts from 47 entries, or if a built-in
+//! URL/path/size, if the command table drifts from 59 entries, or if a built-in
 //! wins against a same-named user override.
 
 use std::{
@@ -723,7 +723,7 @@ fn preloop_unlock_uses_retrieved_skills_only() {
     );
 }
 
-// ─── T1512 — 47 commands, two alias levels, legacy aliases, setup ─────────────
+// ─── T1512 — 59 commands, two alias levels, legacy aliases, setup ─────────────
 
 const EXPECTED_COMMANDS: &[&str] = &[
     "chats",
@@ -773,11 +773,23 @@ const EXPECTED_COMMANDS: &[&str] = &[
     "help",
     "note",
     "flip",
+    "roll",
+    "8ball",
+    "fortune",
+    "odyssey",
+    "ascii",
+    "matrix",
+    "cowsay",
+    "wisdom",
+    "uptime",
+    "ping",
+    "probe",
+    "color",
 ];
 
 #[test]
-fn there_are_exactly_47_top_level_commands() {
-    assert_eq!(TOP_LEVEL_COMMANDS.len(), 47);
+fn there_are_exactly_59_top_level_commands() {
+    assert_eq!(TOP_LEVEL_COMMANDS.len(), 59);
     assert_eq!(
         TOP_LEVEL_COMMANDS
             .iter()
@@ -785,6 +797,46 @@ fn there_are_exactly_47_top_level_commands() {
             .collect::<Vec<_>>(),
         EXPECTED_COMMANDS
     );
+}
+
+#[test]
+fn hidden_easter_eggs_resolve_but_are_not_autocompleted() {
+    // All twelve trailing Python easter eggs are dispatchable under their
+    // canonical name or an alias, yet stay out of the popup.
+    for (input, name) in [
+        ("/roll d20", "roll"),
+        ("/dice d20", "roll"),
+        ("/8ball will it work", "8ball"),
+        ("/cookie", "fortune"),
+        ("/homer", "odyssey"),
+        ("/banner hi", "ascii"),
+        ("/matrix", "matrix"),
+        ("/moo", "cowsay"),
+        ("/inspire", "wisdom"),
+        ("/uptime", "uptime"),
+        ("/ping", "ping"),
+        ("/test-models", "probe"),
+        ("/colour", "color"),
+    ] {
+        let SlashResolution::Command { command, .. } = resolve_slash_command(input, &[]) else {
+            unreachable!("{input} must resolve");
+        };
+        assert_eq!(command.name, name, "{input}");
+        assert!(command.hidden, "{input}");
+    }
+    let tokens = autocomplete_entries()
+        .into_iter()
+        .map(|entry| entry.token)
+        .collect::<Vec<_>>();
+    for name in [
+        "roll", "8ball", "fortune", "odyssey", "ascii", "matrix", "cowsay", "wisdom", "uptime",
+        "ping", "probe", "color",
+    ] {
+        assert!(
+            !tokens.contains(&format!("/{name}")),
+            "hidden easter egg /{name} leaked into autocomplete"
+        );
+    }
 }
 
 #[test]

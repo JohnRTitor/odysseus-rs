@@ -116,7 +116,7 @@ pub const WEBHOOK_MAX_URL_CHARS: usize = 2048;
 /// Maximum number of subscribed events per webhook.
 pub const WEBHOOK_MAX_EVENTS: usize = 20;
 /// Maximum length of an optionally configured webhook secret.
-pub const WEBHOOK_MAX_SECRET_CHARS: usize = 512;
+pub const WEBHOOK_MAX_SECRET_CHARS: usize = 256;
 
 /// Whether a webhook create/update input respects the documented caps.
 #[must_use]
@@ -190,7 +190,7 @@ mod tests {
         assert!(webhook_input_within_caps("https://x", 20, None));
         assert!(!webhook_input_within_caps("https://x", 21, None));
         assert!(!webhook_input_within_caps(&"x".repeat(2049), 1, None));
-        assert!(!webhook_input_within_caps("https://x", 1, Some(&"s".repeat(513))));
+        assert!(!webhook_input_within_caps("https://x", 1, Some(&"s".repeat(300))));
         let headers = webhook_delivery_headers("chat.message", Some("deadbeef"));
         assert_eq!(headers.len(), 4);
         assert!(headers.contains(&("X-Odysseus-Event".to_owned(), "chat.message".to_owned())));

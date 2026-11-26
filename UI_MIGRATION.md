@@ -236,8 +236,8 @@ or an email is.
 
 | Current | Lines | Target |
 |---|---|---|
-| `sidebar-layout.js` | 613 | `layout/sidebar_layout.rs` — 3-state signal + `--icon-rail-w`/`--sidebar-w` CSS vars via `ResizeObserver` |
-| `ui.js` | 875 | `ui/{toast,dialog,scroll,dom}.rs` — **imported by 68 modules today** |
+| `sidebar-layout.js` | 613 | `layout/sidebar_layout.rs` — 3-state signal + `--icon-rail-w`/`--sidebar-w` CSS vars written directly, with late-bound `window.syncRailSide` (`sidebar-layout.js:78-127,355-358`). There is **no `ResizeObserver`** in the source. |
+| `ui.js` | 1,329 | `ui/{toast,dialog,scroll,dom}.rs` — **imported by 68 modules today** |
 | ↳ global capture-phase Escape arbiter | — | `ui/dialog.rs` priority cascade |
 | `modalManager.js` | 1,560 | `layout/modal.rs` — `_modalTopZ` from 300, chip dock, chain physics |
 | `tileManager.js` | 16K B | `layout/tile.rs` |
@@ -245,7 +245,7 @@ or an email is.
 | `toolWindowZOrder.js` | 2K B | `layout/tile.rs` — `topPortalZ()` computed from the live stack |
 | `escMenuStack.js` | 4.5K B | `ui/dropdown_menu.rs` — DOM-free core preserved for testability |
 | `theme.js` | 2,115 | `theme.rs` + `layout/prepaint.rs` |
-| `panels.js` | 57 | Lazy-import registry → `leptos::Resource` / `Suspense` |
+| `panels.js` | 53 | Lazy-import registry → `leptos::Resource` / `Suspense` |
 | `a11y.js` | 220 | `ui/a11y.rs` |
 | `keyboard-shortcuts.js` | 480 | `ui/keyboard.rs` |
 | `spinner.js` | 450 | `ui/progress.rs` |
@@ -525,7 +525,7 @@ wrapper must keep that.
 | `static/style.css` 41,401 lines | Tailwind utilities + `components/ui/**` primitives |
 | CSS custom properties (`--bg`, `--fg`, `--panel`, `--border`, `--red`, `--brand-color`, 11 `--hl-*`, `--font-family`, density classes) | Tailwind theme extension in `style/tailwind.css`, driven by `:root[data-theme]` |
 | `applyColors()` writes to `documentElement.style` | Theme signal writes `data-theme` attribute; CSS owns the values |
-| 17 built-in themes + max 8 custom | `theme.rs` registry + `data-theme` |
+| 16 built-in themes + max 8 custom (`theme.js:11-32`) | `theme.rs` registry + `data-theme` |
 | 4 fonts, UI density, UI text scale | Tailwind `font-*`, `density-*`, `ui-scale-*` |
 | 12 animated background patterns | `layout/background.rs` |
 
@@ -610,8 +610,8 @@ toast, dialog, theme-picker, group-chat or settings component exists in the tree
 | 47 slash commands | 59 (`slashCommands.js:5754-6158`) |
 | 17 built-in themes | 16 (`theme.js:11-32`) |
 | Sidebar CSS vars via `ResizeObserver` | Direct inline styles + late-bound `window.syncRailSide` (`sidebar-layout.js:78-127,355-358`) |
-| 57-entry + 55-entry precache | 57 entries + 19 `KATEX_FONTS`; the `/` cache branch is unreachable because the worker's scope is `/static/` |
-| Per-route favicon/title/manifest blob | Implemented in Python (`index.html:118-210`); Rust emits a static title and favicon only |
+| 57-entry + 55-entry precache | `static/sw.js` declares **51** explicit `PRECACHE` URLs plus **20** `KATEX_FONTS` (spread in), and **54** `PANEL_PRECACHE` URLs. The `'/'` entry is unreachable: registration at `/static/sw.js` (`index.html:2589`) gives the worker a `/static/` scope. |
+| Per-route favicon/title/manifest blob | Python picks the favicon SVG per path (`index.html:118-210`); Rust emits one static `<Link rel="icon">` + `theme-color` + manifest link (`crates/web/src/app.rs:160-176`) and only recolours the favicon in `prepaint.js:29` — no per-route blob. |
 
 ### Missing persistence keys
 

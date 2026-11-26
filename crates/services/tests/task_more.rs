@@ -12,11 +12,12 @@ use std::mem::size_of;
 
 use odysseus_services::{
     task_more::{
-        AdmissionRefused, DraftFields, DraftParse, DraftTaskType, FollowUpAttempt,
+        ASSISTANT_SENTINEL_OWNERS, AdmissionRefused, AssistantDedupePlan, AssistantRow,
+        AssistantSelection, CheckInTask, DraftFields, DraftParse, DraftTaskType, FollowUpAttempt,
         FollowUpDecision, MalformedTime, ModelSlot, OutputTarget, OwnerPrivilege,
         RequiredPrivilege, RestartCheckpoint, RestartDue, ScheduleKind, ScheduledTime,
         TimeDecision, WebhookCandidate, WebhookDecision, WebhookRunState, WebhookTaskStatus,
-        WebhookToken,
+        WebhookToken, assistant_owner_allowed, dedupe_default_assistants, select_default_assistant,
     },
     task_policy::TaskInstant,
 };
@@ -395,4 +396,190 @@ fn a_second_concurrent_admission_is_refused() {
     let second = idle_again.admit();
     assert_eq!(second.slot.admit(), AdmissionRefused);
     let _ = second.permit;
+}
+
+// ─── T1422 — assistant selection and the default-assistant dedupe sweep ─────
+
+#[test]
+fn a_request_sentinel_owner_can_never_seed_an_assistant() {
+    assert_eq!(
+        ASSISTANT_SENTINEL_OWNERS,
+        ["internal-tool", "api", "demo", "system"]
+    );
+    for owner in ASSISTANT_SENTINEL_OWNERS {
+        assert!(!assistant_owner_allowed(owner), "{owner}");
+        assert_eq!(
+            select_default_assistant(owner, &[]),
+            AssistantSelection::Refused,
+            "{owner} must not resolve a default assistant"
+        );
+    }
+    for owner in ["", "   "] {
+        assert!(!assistant_owner_allowed(owner), "{owner:?}");
+    }
+    assert!(assistant_owner_allowed("alice"));
+    // Even an existing row cannot be selected for a refused owner.
+    let rows = [AssistantRow {
+        id: "crew-1",
+        owner: "api",
+        is_default: true,
+        created_at: "2026-01-01T00:00:00Z",
+    }];
+    assert_eq!(
+        select_default_assistant("api", &rows),
+        AssistantSelection::Refused
+    );
+}
+
+#[test]
+fn a_named_owner_resolves_the_oldest_default_assistant() {
+    let rows = [
+        AssistantRow {
+            id: "crew-new",
+            owner: "alice",
+            is_default: true,
+            created_at: "2026-06-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "crew-other-owner",
+            owner: "bob",
+            is_default: true,
+            created_at: "2025-01-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "crew-old",
+            owner: "alice",
+            is_default: true,
+            created_at: "2026-01-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "crew-normal",
+            owner: "alice",
+            is_default: false,
+            created_at: "2020-01-01T00:00:00Z",
+        },
+    ];
+    assert_eq!(
+        select_default_assistant("alice", &rows),
+        AssistantSelection::Existing("crew-old")
+    );
+    assert_eq!(
+        select_default_assistant("charlie", &rows),
+        AssistantSelection::Seed
+    );
+}
+
+#[test]
+fn the_dedupe_sweep_keeps_the_oldest_drops_the_rest_and_removes_orphan_tasks() {
+    // Python task_scheduler.py:510-547: group default rows by owner, keep the
+    // oldest, delete later rows and the check-in tasks that point at them.
+    let rows = [
+        AssistantRow {
+            id: "a-late",
+            owner: "alice",
+            is_default: true,
+            created_at: "2026-06-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "a-first",
+            owner: "alice",
+            is_default: true,
+            created_at: "2026-01-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "a-normal",
+            owner: "alice",
+            is_default: false,
+            created_at: "2020-01-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "b-first",
+            owner: "bob",
+            is_default: true,
+            created_at: "2026-02-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "b-late",
+            owner: "bob",
+            is_default: true,
+            created_at: "2026-03-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "carol-only",
+            owner: "carol",
+            is_default: true,
+            created_at: "2025-01-01T00:00:00Z",
+        },
+    ];
+    let tasks = [
+        CheckInTask {
+            id: "task-keep-a",
+            crew_member_id: "a-first",
+        },
+        CheckInTask {
+            id: "task-orphan-a",
+            crew_member_id: "a-late",
+        },
+        CheckInTask {
+            id: "task-keep-b",
+            crew_member_id: "b-first",
+        },
+        CheckInTask {
+            id: "task-orphan-b",
+            crew_member_id: "b-late",
+        },
+        CheckInTask {
+            id: "task-normal",
+            crew_member_id: "a-normal",
+        },
+    ];
+    assert_eq!(
+        dedupe_default_assistants(&rows, &tasks),
+        AssistantDedupePlan {
+            keepers: vec!["a-first", "b-first"],
+            dropped: vec!["a-late", "b-late"],
+            orphaned_tasks: vec!["task-orphan-a", "task-orphan-b"],
+        }
+    );
+    // The keeper is exactly the row the selection route would resolve.
+    assert_eq!(
+        select_default_assistant("alice", &rows),
+        AssistantSelection::Existing("a-first")
+    );
+}
+
+#[test]
+fn the_dedupe_sweep_leaves_single_default_and_non_default_rows_alone() {
+    let rows = [
+        AssistantRow {
+            id: "only",
+            owner: "alice",
+            is_default: true,
+            created_at: "2026-01-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "plain-1",
+            owner: "bob",
+            is_default: false,
+            created_at: "2026-01-01T00:00:00Z",
+        },
+        AssistantRow {
+            id: "plain-2",
+            owner: "bob",
+            is_default: false,
+            created_at: "2026-02-01T00:00:00Z",
+        },
+    ];
+    let tasks = [CheckInTask {
+        id: "task",
+        crew_member_id: "only",
+    }];
+    assert_eq!(
+        dedupe_default_assistants(&rows, &tasks),
+        AssistantDedupePlan {
+            keepers: Vec::new(),
+            dropped: Vec::new(),
+            orphaned_tasks: Vec::new(),
+        }
+    );
 }

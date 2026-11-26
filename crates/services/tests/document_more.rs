@@ -10,9 +10,9 @@
 
 use odysseus_services::document_more::{
     ContentChange, CspBranch, DocUpdate, DocumentTool, ExportDocument, FrameOptions,
-    PDF_PREVIEW_CSP, StreamEvent, ToolResultStatus, UpdateSource, ZipManifest, classify_path,
-    enters_diff_mode, extension_for_language, plan_create, plan_tool_events, plan_update,
-    plan_zip_manifest, sanitize_zip_basename, security_headers_for,
+    PDF_PREVIEW_CSP, REPORT_CSP, StreamEvent, ToolResultStatus, UpdateSource, ZipManifest,
+    classify_path, enters_diff_mode, extension_for_language, plan_create, plan_tool_events,
+    plan_update, plan_zip_manifest, sanitize_zip_basename, security_headers_for,
 };
 
 // ── T0900: every update writes a version row ───────────────────────────────
@@ -401,6 +401,24 @@ fn export_is_owner_scoped_and_a_role_name_is_not_an_owner() {
     assert_eq!(
         plan_zip_manifest(&[], "alice"),
         ZipManifest::NoDocumentsSelected
+    );
+}
+
+// ── T4467: the mirror tracks the agent-owned CSP values ─────────────────────
+
+/// `odysseus-agent::research_loop` owns both CSP header strings. Services has
+/// no dependency on agent, so this test `include_str!`s the owner's source and
+/// fails if either literal drifts from the security boundary it protects.
+#[test]
+fn csp_constants_mirror_the_agent_owner_byte_for_byte() {
+    let owner = include_str!("../../agent/src/research_loop.rs");
+    assert!(
+        owner.contains(REPORT_CSP),
+        "REPORT_CSP drifted from the agent-owned literal"
+    );
+    assert!(
+        owner.contains(PDF_PREVIEW_CSP),
+        "PDF_PREVIEW_CSP drifted from the agent-owned literal"
     );
 }
 

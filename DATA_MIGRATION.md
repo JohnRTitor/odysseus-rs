@@ -9,7 +9,7 @@ Inventory of every persistent store, its disposition, and its migration risk.
 | Store | Location | Tech | Disposition |
 |---|---|---|---|
 | `data/app.db` | Primary | SQLite + SQLAlchemy, 27 tables + FTS5 | **RETAIN schema.** Port to `rusqlite`. Single baseline migration from live `sqlite_master`. |
-| `data/scheduled_emails.db` | Email sidecar | Raw `sqlite3`, 15 tables, **not in the ORM** | **MIGRATE.** Decision at Phase 15: fold into `app.db` or keep separate. |
+| `data/scheduled_emails.db` | Email sidecar | Raw `sqlite3`, **14** tables, **not in the ORM** (the old "15" counted `email_accounts`, which lives in `app.db`; `INCOMPLETE.md` §9.2) | **MIGRATE.** Decision at Phase 15: fold into `app.db` or keep separate. |
 | `data/auth.json` | Users | JSON, atomic write | **RETAIN format.** Must interoperate with existing installs during transition. |
 | `data/sessions.json` | Browser session tokens | JSON | **RETAIN format.** |
 | `data/settings.json` | ~60 settings | JSON | **RETAIN format.** |
@@ -379,7 +379,11 @@ the blanket sweep. Preserve ordering.
 
 ---
 
-## 4. `data/scheduled_emails.db` — 15 raw tables
+## 4. `data/scheduled_emails.db` — 14 raw tables
+
+The earlier "15" was wrong: 14 tables are created in the sidecar; `email_accounts`
+is in `app.db` and was double-counted. None of the 14 has a Rust DDL or migration
+(`INCOMPLETE.md` §9.2; `crates/store/src/schema.rs:32-44`).
 
 Hand-managed with raw `sqlite3`, **not** in the ORM. Opened in
 `mcp_servers/email_server.py:1400-1407` and `routes/` helpers.
@@ -472,33 +476,49 @@ below was tuned against ChromaDB and will not hold:
 
 **This is a gated task with golden-set validation, never hand-tuning** (decision D4a).
 
-> **Refined 2026-10-03 (spike S7 follow-up).** The claim above is *conditional on the
-> metric*, which is the whole point. Python sets `hnsw:space: cosine` explicitly per
-> lane (`embedding_lanes.py:80`) and L2-normalises at insert
-> (`embedding_lanes.py:132`), so `1.0 - distance` is a genuine `[0,1]` cosine
-> similarity — and every value in that table is calibrated against it. sqlite-vec
-> *supports* `vec0(..., distance_metric=cosine)`.
+> **Reconciled with spike S7 and the captured golden set.** The calibrated table
+> above is *conditional on the metric*, which is the point. Python does **not**
+> default to L2: it sets `hnsw:space: cosine` explicitly per lane
+> (`embedding_lanes.py:79-87`) and L2-normalises at insert (`:132`), so
+> `1.0 - distance` is a genuine `[0,1]` cosine similarity. The captured fixture
+> agrees — `docs/baseline/vector_golden_set.json` declares
+> `metric.declared = "cosine"`, `set_by = "explicit client metadata
+> hnsw:space: cosine"`, with both `distance` and `1.0 - distance` recorded per
+> row and vectors normalised on insert. An earlier note in `SPIKE_RESULTS.md` §7
+> claimed Chroma defaulted to L2 and used that to downgrade this section; that
+> was **false** and was corrected there.
 >
-> So: **declare cosine explicitly, and this table still holds** — golden-set validation
-> becomes genuine verification rather than re-discovery. **Default to L2 (sqlite-vec's
-> default), and every row in it is wrong**, because `1.0 - L2` is unbounded and
-> decreases as vectors diverge. An earlier note in `SPIKE_RESULTS.md` §7 asserted
-> Chroma also defaulted to L2 and used that to downgrade this section; that was false
-> and has been corrected. Do not reintroduce the downgrade.
+> So: **declare cosine explicitly, and this table still holds** — golden-set
+> validation becomes genuine verification rather than re-discovery. **L2 is the
+> defect, not the safe choice**: `1.0 - L2` is unbounded and moves the wrong way
+> as vectors diverge. sqlite-vec's default is L2, so relying on it silently breaks
+> every threshold in the table (see `SPIKE_RESULTS.md` §7's table proving the two
+> metrics order the same vectors differently). `VectorConfig::new` now selects
+> cosine (`crates/store/src/vectors.rs:213-223`, T4463); `with_metric` remains for
+> an explicit non-cosine choice. Do not reintroduce the downgrade.
 
 
-### 5.3 Golden-set protocol (spike S11)
+### 5.3 Golden-set protocol (spike S11) — capture completed
 
-1. Before switching, capture a **golden set** from the live ChromaDB: 200 queries ×
-   top-10 results with scores, across every `{base, lane}` collection that exists
-   (`collection_name(base, lane) = f"{base}_{lane}"`, `embedding_lanes.py:69-70` —
-   three at capture time: `rag`, `memories`, `tool_index`). Record per row the **distance
-   and `1.0 - distance`** under an explicitly-declared `cosine` metric, plus which
-   collections were empty, so the set is a calibration baseline rather than a smoke test.
-2. Run the same queries against sqlite-vec with candidate threshold sets.
-3. Choose the metric + thresholds that maximise top-10 agreement.
-4. Record the chosen values as **constants with a comment citing this document**.
-5. Keep the golden set as a test fixture so future changes are measurable.
+Step 1 is **done**, not planned. `docs/baseline/vector_golden_set.json` records a
+capture at `2026-10-04T07:04:45Z` (`schema_version: 1`, generator
+`tools/capture-golden-set`, SplitMix64 seed `0x005EED11E55F11D0`, ChromaDB 1.0.0):
+**200 queries × top-10** across all three `{base, lane}` collections
+(`collection_name(base, lane) = f"{base}_{lane}"`, `embedding_lanes.py:69-70`) —
+`odysseus_rag_fastembed` and `odysseus_memories_fastembed` empty at capture,
+`odysseus_tool_index_fastembed` holding **69 records**, each collection declaring
+`hnsw_space: "cosine"`, dimension 384 and fingerprint `9d32c541ea92982d` for
+`sentence-transformers/all-MiniLM-L6-v2`. Every hit stores both `distance` and
+`similarity = 1.0 - distance`; the recorded noise floor (median |Δ| 6.5e-8, max
+7.2e-7 over 2000 samples) makes it a calibration baseline, not a smoke test.
+`SPIKE_RESULTS.md` §S11 records the outcome and its time-criticality.
+
+Remaining steps:
+
+1. Run the same queries against sqlite-vec with candidate threshold sets.
+2. Choose the metric + thresholds that maximise top-10 agreement.
+3. Record the chosen values as **constants with a comment citing this document**.
+4. Keep the golden set as a test fixture so future changes are measurable.
 
 ### 5.4 Reindex strategy
 
@@ -655,7 +675,7 @@ Rust wrapper must preserve that.
 | `.app_key` incompatibility | **High** | Non-negotiable. Round-trip test with a real key. |
 | `chat_messages.metadata` JSON heuristic | Medium | Port `_parse_msg_content` exactly, with tests. |
 | `email_accounts` partial unique index | Medium | `COALESCE(owner,'')` in a partial index. Round-trip test. |
-| 15 sidecar email tables untested | Medium | Add schema tests before touching. |
+| 14 sidecar email tables untested | Medium | Add schema tests before touching. |
 | Naive-UTC vs timezone-aware conversion | Medium | Store naive UTC. Round-trip test on every datetime column. |
 | Owner sweep semantics change | Medium | Run once at migration; document. |
 | File permission regression | Medium | `chmod 0600` on DB + sidecars; test. |

@@ -1088,9 +1088,25 @@ async fn resolve_route(
             let endpoints = store
                 .list(&Caller::user(owner.as_str()))
                 .map_err(RouteError::Endpoint)?;
-            let Some(endpoint) = endpoints.iter().find(|endpoint| {
-                endpoint.is_enabled && url_matches(&session_url, &endpoint.base_url)
-            }) else {
+            // A security critic found that `.find()` picked the FIRST visible
+            // matching endpoint by name order, which could be another user's
+            // shared row (e.g. "0-org") carrying a DIFFERENT credential. Use
+            // the SAME selection rule as `configured_endpoint`: the caller's
+            // own rows win over shared ones, then the oldest row wins. This
+            // also makes `model:auto` deterministic — the model was discovered
+            // through that same ordering, so the credential must come from it.
+            let Some(endpoint) = endpoints
+                .iter()
+                .filter(|endpoint| {
+                    endpoint.is_enabled && url_matches(&session_url, &endpoint.base_url)
+                })
+                .min_by(|a, b| {
+                    a.owner
+                        .is_none()
+                        .cmp(&b.owner.is_none())
+                        .then_with(|| a.created_at.cmp(&b.created_at))
+                })
+            else {
                 return Ok(None);
             };
             let api_key = endpoint

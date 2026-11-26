@@ -82,20 +82,24 @@ injected.
 
 ## 3. `src/` → multiple crates
 
+Targets marked `(§10.1)` replace paths that were never created with the location
+actually in the tree; `**NOT PORTED**` means no Rust file exists. The former paths
+remain listed in `§10.1` for traceability.
+
 ### 3.1 Agent & LLM → `odysseus-agent` + `odysseus-llm`
 
 | Current | Target | Concern | Why |
 |---|---|---|---|
-| `src/agent_loop.py` (6,455 L) | `odysseus-agent/src/loop.rs` | Application | The single ~3,000-line generator decomposes into: `security.rs`, `classify.rs`, `selection.rs`, `route_state.rs`, `round_loop.rs`, `finalize.rs`. Closures become methods on a `RunState` struct. |
-| ↳ `_build_system_prompt()` `:2226` | `odysseus-agent/src/system_prompt.rs` | Application | |
-| ↳ `_resolve_tool_blocks()` `:2944` | `odysseus-agent/src/resolve.rs` | Application | |
-| ↳ `_append_tool_results()` `:2995` | `odysseus-agent/src/threading.rs` | Application | The `None`-vs-`""` and most-recent-reasoning rules must survive exactly. |
-| ↳ `_compute_final_metrics()` `:3121` | `odysseus-agent/src/metrics.rs` | Application | |
+| `src/agent_loop.py` (6,455 L) | `crates/agent/src/{loop_decisions,loop_helpers,loop_breaker}.rs` (§10.1) | Application | The ~3,000-line generator actually landed as `loop_decisions.rs`, `loop_helpers.rs`, `loop_breaker.rs`, plus `budget.rs`, `compaction.rs`, `context.rs`, `goal.rs`, `prompt_security.rs`, `speculative.rs`, `verifier.rs` (§10.1); the earlier `security.rs`/`classify.rs`/`route_state.rs`/`round_loop.rs`/`finalize.rs` names do not exist. |
+| ↳ `_build_system_prompt()` `:2226` | `crates/agent/src/loop_helpers/loop_prompt_data.rs` (§10.1) | Application | |
+| ↳ `_resolve_tool_blocks()` `:2944` | `crates/agent/src/loop_helpers.rs` (§10.1) | Application | |
+| ↳ `_append_tool_results()` `:2995` | `crates/agent/src/context.rs` (§10.1) | Application | The `None`-vs-`""` and most-recent-reasoning rules must survive exactly. |
+| ↳ `_compute_final_metrics()` `:3121` | `crates/agent/src/loop_decisions.rs` (§10.1) | Application | |
 | ↳ `_run_verifier_subagent()` `:3287` | `odysseus-agent/src/verifier.rs` | Application | |
-| ↳ `_classify_agent_request()` `:1390`, `_detect_admin_intent()` `:1088` | `odysseus-agent/src/intents.rs` | Application | |
-| ↳ `TOOL_SECTIONS` (70 blocks) `:560` | `odysseus-agent/src/prompt/tool_sections.rs` | Domain core | Pure text data. |
-| ↳ `_DOMAIN_RULES` / `_DOMAIN_TOOL_MAP` `:468,:529` | `odysseus-agent/src/prompt/domains.rs` | Domain core | |
-| ↳ loop breaker `:5556-5621` | `odysseus-agent/src/breaker.rs` | Application | |
+| ↳ `_classify_agent_request()` `:1390`, `_detect_admin_intent()` `:1088` | `crates/agent/src/loop_helpers.rs` (§10.1) | Application | |
+| ↳ `TOOL_SECTIONS` (70 blocks) `:560` | `crates/agent/src/loop_helpers/loop_prompt_data.rs` (§10.1) | Domain core | Pure text data. |
+| ↳ `_DOMAIN_RULES` / `_DOMAIN_TOOL_MAP` `:468,:529` | `crates/agent/src/loop_helpers.rs` (§10.1) | Domain core | |
+| ↳ loop breaker `:5556-5621` | `crates/agent/src/loop_breaker.rs` (§10.1) | Application | |
 | ↳ intent-nudge supervisor `:5479-5551` | `odysseus-agent/src/nudge.rs` | Application | |
 | `src/llm_core.py` (3,730 L) | `odysseus-llm/src/` | Infrastructure | |
 | ↳ `_detect_provider()` `:966`, `_provider_label()` `:1115`, `_provider_headers()` `:1097` | `odysseus-llm/src/detect.rs` | Infrastructure | Host-exact matching. |
@@ -110,21 +114,21 @@ injected.
 | ↳ `_HarmonyStreamRouter` `:290` | `odysseus-llm/src/stream/harmony.rs` | Infrastructure | gpt-oss `<|channel|>` routing. |
 | ↳ `_DegenerateStreamGuard` `:360` | `odysseus-llm/src/stream/degenerate.rs` | Infrastructure | ≥28 same-token repeats / 4-gram ≥10 / dominant token ≥78% of 96. |
 | ↳ Kimi Code UA pool `:811-964` | `odysseus-llm/src/kimi.rs` | Infrastructure | |
-| `src/chat_processor.py` | `odysseus-agent/src/preface.rs` | Application | The KV-cache rule lives in the module docstring. Must be preserved as code comments + a test. |
+| `src/chat_processor.py` | `crates/agent/src/loop_helpers.rs` (§10.1) | Application | The KV-cache rule lives in the module docstring. Must be preserved as code comments + a test. |
 | `src/chat_handler.py` | `odysseus-services/src/chat_preprocess.rs` | Application | YouTube + uploads + VL fallback in parallel. |
 | `src/chat_helpers.py` | `odysseus-llm/src/validate.rs` + `odysseus-services/src/chat_preprocess.rs` | Domain + Application | `extract_urls` needs balanced-paren preservation for Wikipedia. |
 | `src/context_budget.py`, `src/context_compactor.py` | `odysseus-agent/src/{budget,compaction}.rs` | Application | Speculative per-route compaction. |
-| `src/tool_index.py` (629 L) | `odysseus-agent/src/selection.rs` + `odysseus-store/src/vectors.rs` | Application + Persistence | 1.5 s timeout → `tokio::time::timeout`; on timeout leave `None` so the keyword fallback runs. |
+| `src/tool_index.py` (629 L) | `crates/tools/src/selection.rs` (§10.1) + `crates/store/src/vectors.rs` | Application + Persistence | 1.5 s timeout → `tokio::time::timeout`; on timeout leave `None` so the keyword fallback runs. |
 | `src/foreground_model_routing.py` | `odysseus-llm/src/routing.rs` | Infrastructure | |
 | `src/tool_parsing.py` (1,525 L) | `odysseus-tools/src/parsing.rs` | Domain core | 8 ordered patterns; ReDoS structurally impossible via hand-rolled forward-only delimiter scanners (no backtracking regex engine in `odysseus-tools` — see `crates/tools/src/parsing.rs`). |
 | `src/tool_schemas.py` (1,601 L) | `odysseus-tools/src/schemas.rs` | Domain core | 71 schemas as static data. |
-| `src/tool_execution.py` (1,417 L) | `odysseus-tools/src/{envelope,dispatch,paths,format}.rs` | Application | `execute_tool_block` requires a typed `SecurityContext` — enforce at the type level. |
-| `src/tool_capabilities.py` (708 L) | `odysseus-tools/src/{capabilities,integrity,run_context}.rs` | Domain + Application | |
-| `src/tool_approvals.py` (513 L) | `odysseus-agent/src/approvals.rs` | Application | Sealed digest + one-shot claim. |
+| `src/tool_execution.py` (1,417 L) | `crates/tools/src/{envelope,security,path_guard}.rs` (§10.1) | Application | `execute_tool_block` requires a typed `SecurityContext` — enforce at the type level. |
+| `src/tool_capabilities.py` (708 L) | `crates/tools/src/{policy,security,envelope}.rs` (§10.1) | Domain + Application | |
+| `src/tool_approvals.py` (513 L) | `crates/tools/src/approval.rs` (§10.1) | Application | Sealed digest + one-shot claim. |
 | `src/tool_approval_scopes.py` | `odysseus-agent/src/approval_scopes.rs` | Application | HMAC session-scope grants. |
 | `src/tool_policy.py`, `src/tool_security.py`, `src/tool_utils.py` | `odysseus-tools/src/policy.rs` | Domain + Application | |
 | `src/teacher_escalation.py` (810 L) | `odysseus-agent/src/teacher.rs` | Application | |
-| `src/action_intents.py` | `odysseus-agent/src/intents.rs` | Application | |
+| `src/action_intents.py` | `crates/agent/src/loop_helpers.rs` (§10.1) | Application | |
 | `src/context_budget.rs`/`model_context.py` | `odysseus-agent/src/budget.rs` | Application | |
 
 ### 3.2 Agent tool implementations → `odysseus-tools`
@@ -141,16 +145,16 @@ injected.
 | `src/tools/cookbook.py` (1,713 L), `system.py`, `calendar.py`, `notes.py`, `vault.py`, `contacts.py`, `research.py`, `search.py`, `image.py` | `odysseus-tools/src/domains/*.rs` | |
 | `src/tool_implementations.py` (shim) | **REMOVED** | Re-export indirection. |
 | `src/builtin_actions.py` (3,436 L) | `odysseus-services/src/actions.rs` | **Not the agent tool layer** — this is the scheduled-task automation registry. Different concern, different crate. |
-| `src/builtin_mcp.py` | `odysseus-integrations/src/builtin_mcp.rs` | |
+| `src/builtin_mcp.py` | `crates/integrations/src/{mcp_flow,mcp_policy}.rs` (§10.1) | |
 
 ### 3.3 MCP → `odysseus-integrations`
 
 | Current | Target | Why |
 |---|---|---|
-| `src/mcp_manager.py` (709 L) | `odysseus-integrations/src/mcp/{manager,transport,schema,params}.rs` | stdio/SSE/HTTP transports; `_generation` counter; builtin auto-reconnect. |
-| `src/mcp_oauth.py` | `odysseus-integrations/src/mcp/oauth.rs` | RFC 9728 + DCR + PKCE. |
+| `src/mcp_manager.py` (709 L) | `crates/integrations/src/{mcp_flow,mcp_policy,api_routes,redaction}.rs` (§10.1) | stdio/SSE/HTTP transports; `_generation` counter; builtin auto-reconnect. |
+| `src/mcp_oauth.py` | `crates/integrations/src/mcp_policy.rs` (§10.1) | RFC 9728 + DCR + PKCE. |
 | `mcp_servers/*.py` (3,541 L) | **REMOVED as subprocess servers** | The builtin email/memory/rag/image servers become native Rust tools. `email_server.py` (2,912 L) → `odysseus-services/src/email/tools.rs`. |
-| `mcp_servers/email_server.py` `email_*` tools | `odysseus-services/src/email/tools.rs` | 16 tools; `BUILTIN_EMAIL_TOOLS` stays the single source of truth. |
+| `mcp_servers/email_server.py` `email_*` tools | `crates/services/src/{email_policy,email_security,email_lifecycle}.rs` — pure decisions only (§10.1) | 16 tools; `BUILTIN_EMAIL_TOOLS` stays the single source of truth. |
 
 ### 3.4 Persistence-adjacent services
 
@@ -159,7 +163,7 @@ injected.
 | `src/rag_manager.py`, `rag_vector.py`, `rag_singleton.py` | `odysseus-services/src/personal_docs.rs` | Application | ChromaDB client → `sqlite-vec`. |
 | `src/chroma_client.py` | **REMOVED** | — | External ChromaDB HTTP client. |
 | `src/memory_vector.py`, `memory.py`, `memory_provider.py` | `odysseus-services/src/memory.rs` + `odysseus-store/src/vectors.rs` | Application + Persistence | |
-| `src/embeddings.py`, `embedding_lanes.py` | `odysseus-store/src/embed.rs` | Persistence | `fastembed` → Rust ONNX. |
+| `src/embeddings.py`, `embedding_lanes.py` | **NOT PORTED** — embedding runtime absent (F124; §10.1) | Persistence | `fastembed` → Rust ONNX. |
 | `src/upload_handler.py` (58 KB) | `odysseus-services/src/uploads.rs` | Application | |
 | `src/document_processor.py` (607 L) | `odysseus-agent/src/multimodal.rs` + `odysseus-services/src/docs/` | Application | `build_user_content` is agent-facing. |
 | `src/personal_docs.py` (487 L) | `odysseus-services/src/personal_docs.rs` | Application | |
@@ -172,64 +176,64 @@ injected.
 | `src/cleanup_service.py` | `odysseus-services/src/cleanup.rs` | Application | |
 | `src/config.py` | **REMOVED** | — | Superseded; ran at import. |
 | `src/constants.py` | `odysseus-domain/src/constants.rs` | Domain core | |
-| `src/exceptions.py`, `runtime_paths.py`, `text_helpers.py`, `owner_identity.py`, `owner_identity` | `odysseus-domain/src/`, `odysseus-services/src/paths.rs` | Domain + Application | |
+| `src/exceptions.py`, `runtime_paths.py`, `text_helpers.py`, `owner_identity.py`, `owner_identity` | `crates/domain/src/{error,thinking,identity}.rs` + `crates/store/src/lib.rs:274-290` (`resolve_data_dir`) (§10.1) | Domain + Application | |
 
 ### 3.5 Network, security & integrations
 
 | Current | Target | Concern | Why |
 |---|---|---|---|
-| `src/outbound_fetch.py` (354 L) | `odysseus-services/src/net/fetch.rs` | Infrastructure | The canonical SSRF-safe capped fetcher. `Accept-Encoding: identity` + compressed-response refusal preserved. |
+| `src/outbound_fetch.py` (354 L) | `crates/services/src/net/web_fetch_policy.rs` (§10.1) | Infrastructure | The canonical SSRF-safe capped fetcher. `Accept-Encoding: identity` + compressed-response refusal preserved. |
 | `src/url_safety.py` (108 L) | `odysseus-services/src/net/ssrf.rs` | Infrastructure | **Merged** with `url_security.py` into one policy with modes. |
 | `src/url_security.py` (94 L) | `odysseus-services/src/net/ssrf.rs` | Infrastructure | Strict mode. |
 | `src/prompt_security.py` (99 L) | `odysseus-agent/src/prompt_security.rs` | Domain | `UNTRUSTED_CONTEXT_POLICY`. |
-| `src/webhook_manager.py` (455 L) | `odysseus-integrations/src/webhooks.rs` | Infrastructure | |
+| `src/webhook_manager.py` (455 L) | `crates/integrations/src/webhook_policy.rs` (§10.1) | Infrastructure | |
 | `src/integrations.py` (810 L) | `odysseus-services/src/integrations.rs` | Application | 8 presets + `execute_api_call`. |
 | `src/event_bus.py` | `odysseus-services/src/events.rs` | Application | Threshold-counter bus, not pub/sub. |
-| `src/rate_limiter.py`, `src/secret_storage.py`, `src/api_key_manager.py` | `odysseus-services/src/{ratelimit,secrets,keys}.rs` | Application | |
-| `src/outbound_fetch` SSRF resolver injection | `odysseus-services/src/net/resolver.rs` | Infrastructure | Injectable resolver is what makes tests DNS-free. Preserve. |
+| `src/rate_limiter.py`, `src/secret_storage.py`, `src/api_key_manager.py` | `crates/store/src/ratelimit.rs` + `crates/services/src/vault.rs` + `crates/store/src/api_tokens.rs` (§10.1) | Application | |
+| `src/outbound_fetch` SSRF resolver injection | `crates/services/src/net/ssrf.rs` (§10.1) | Infrastructure | Injectable resolver is what makes tests DNS-free. Preserve. |
 
 ### 3.6 Scheduling & background work
 
 | Current | Target | Concern | Why |
 |---|---|---|---|
-| `src/task_scheduler.py` (2,675 L) | `odysseus-services/src/tasks/{mod,loop,execute,run,checkin,cron}.rs` | Application | 2,675 lines → 6 modules around an explicit `Scheduler` struct. |
-| ↳ `compute_next_run()` `:113-230` | `tasks/cron.rs` | Domain | Pure function. 6 schedule kinds, tz-aware, fails closed. |
-| ↳ `_execute_task_locked()` `:816-1174` | `tasks/execute.rs` | Application | |
-| ↳ `_run_agent_loop()` `:1858-2012` | `tasks/run.rs` | Application | Approval-denied boundary. |
-| ↳ `_execute_checkin()` `:1331-1508` | `tasks/checkin.rs` | Application | |
-| ↳ `_cached()` single-flight `:65-110` | `tasks/cache.rs` | Application | `asyncio.shield` → `tokio::sync::OnceCell`-style shared future. |
-| `src/interactive_gate.py` | `odysseus-services/src/interactive_gate.rs` | Application | |
-| `src/bg_jobs.py` | `odysseus-services/src/bg_jobs.rs` | Application | |
-| `src/bg_monitor.py` | `odysseus-services/src/bg_monitor.rs` | Application | |
-| `src/cookbook_serve_lifecycle.py` | `odysseus-services/src/cookbook/lifecycle.rs` | Application | |
+| `src/task_scheduler.py` (2,675 L) | `crates/services/src/{tasks,task_more,task_policy,task_control}.rs` (§10.1) | Application | 2,675 lines → 6 modules around an explicit `Scheduler` struct. |
+| ↳ `compute_next_run()` `:113-230` | `crates/services/src/task_policy.rs` (§10.1) | Domain | Pure function. 6 schedule kinds, tz-aware, fails closed. |
+| ↳ `_execute_task_locked()` `:816-1174` | `crates/services/src/task_more.rs` (§10.1) | Application | |
+| ↳ `_run_agent_loop()` `:1858-2012` | `crates/services/src/task_control.rs` (§10.1) | Application | Approval-denied boundary. |
+| ↳ `_execute_checkin()` `:1331-1508` | `crates/services/src/task_more.rs` (§10.1) | Application | |
+| ↳ `_cached()` single-flight `:65-110` | **NOT PORTED** — single-flight cache (§10.1) | Application | `asyncio.shield` → `tokio::sync::OnceCell`-style shared future. |
+| `src/interactive_gate.py` | `crates/services/src/task_control.rs` (§10.1) | Application | |
+| `src/bg_jobs.py` | `crates/services/src/task_more.rs` (§10.1) | Application | |
+| `src/bg_monitor.py` | `crates/services/src/task_more.rs` (§10.1) | Application | |
+| `src/cookbook_serve_lifecycle.py` | `crates/services/src/cookbook_more.rs` (§10.1) | Application | |
 
 ### 3.7 AI interaction & models
 
 | Current | Target | Concern | Why |
 |---|---|---|---|
-| `src/ai_interaction.py` (1,489 L) | `odysseus-agent/src/interaction/{pipeline,memory,rag,ui_control,image}.rs` | Application | `do_ui_control` is a **control plane** — the LLM manipulates the UI. |
-| ↳ `dispatch_ai_tool` `:1466` | `odysseus-agent/src/interaction/mod.rs` | Application | |
-| `src/model_discovery.py` | `odysseus-services/src/discovery.rs` | Application | |
-| `src/model_capabilities.py` + `model_capability_readers/` | `odysseus-llm/src/capabilities.rs` | Infrastructure | |
-| `src/endpoint_resolver.py` (672 L) | `odysseus-llm/src/resolve.rs` | Infrastructure | Its stated purpose is de-duplication. Preserve. |
-| `src/deep_research.py`, `research_handler.py`, `research_utils.py` | `odysseus-services/src/research/{engine,handler,utils}.rs` | Application | |
-| `src/visual_report.py` (1,933 L) | `odysseus-services/src/report.rs` | Application | `nh3` → `ammonia`. |
-| `src/copilot.py`, `chatgpt_subscription.py` | `odysseus-integrations/src/{copilot,chatgpt}.rs` | Infrastructure | |
+| `src/ai_interaction.py` (1,489 L) | `crates/agent/src/{loop_decisions,goal,context}.rs` — decisions only (§10.1) | Application | `do_ui_control` is a **control plane** — the LLM manipulates the UI. |
+| ↳ `dispatch_ai_tool` `:1466` | `crates/agent/src/loop_decisions.rs` (§10.1) | Application | |
+| `src/model_discovery.py` | `crates/store/src/model_endpoints_discovery_scan.rs` (§10.1) | Application | |
+| `src/model_capabilities.py` + `model_capability_readers/` | `crates/store/src/model_endpoints_capabilities.rs` (§10.1) | Infrastructure | |
+| `src/endpoint_resolver.py` (672 L) | `crates/store/src/model_endpoints_resolver.rs` (§10.1) | Infrastructure | Its stated purpose is de-duplication. Preserve. |
+| `src/deep_research.py`, `research_handler.py`, `research_utils.py` | `crates/agent/src/research_loop.rs` + `crates/services/src/research_policy.rs` (§10.1) | Application | |
+| `src/visual_report.py` (1,933 L) | `crates/agent/src/research_loop.rs` (§10.1) | Application | `nh3` → `ammonia`. |
+| `src/copilot.py`, `chatgpt_subscription.py` | `crates/store/src/{copilot,chatgpt_subscription}.rs` (§10.1) | Infrastructure | |
 | `src/user_time.py` | `odysseus-domain/src/time.rs` | Domain core | |
 
 ### 3.8 Content, media & remaining `src/`
 
 | Current | Target | Concern | Why |
 |---|---|---|---|---|
-| `src/pdf_forms.py`, `pdf_form_doc.py`, `pdf_runtime.py`, `office_doc.py`, `markitdown_runtime.py` | `odysseus-services/src/pdf/{forms,office,convert}.rs` | Application | `lopdf` / `mupdf` / `poppler`. |
+| `src/pdf_forms.py`, `pdf_form_doc.py`, `pdf_runtime.py`, `office_doc.py`, `markitdown_runtime.py` | `crates/services/src/{document_pdf,document_policy}.rs` (§10.1) | Application | `lopdf` / `mupdf` / `poppler`. |
 | `src/attachment_refs.py`, `generated_images.py`, `image_model_ids.py` | `odysseus-domain/src/attachments.rs` | Domain | |
-| `src/agent_runs.py` | `odysseus-services/src/agent_runs.rs` | Application | Detached run registry. |
+| `src/agent_runs.py` | **NOT PORTED** (§10.1 — no agent-run registry in tree) | Application | Detached run registry. |
 | `src/index_walk.py`, `topic_analyzer.py`, `question_type_detection` | `odysseus-services/src/{walk,topic}.rs` | Application | |
 | `src/tls_overrides.py` | `odysseus-llm/src/tls.rs` | Infrastructure | |
 | `src/optional_deps.py` | **REMOVED** | — | Python optional-import shim. Rust uses cargo features. |
-| `src/goal_based_extractor.py`, `reminder_personas.py` | `odysseus-services/src/{}` | Application | |
-| `src/host_docker_access.py` | `odysseus-services/src/docker.rs` | Infrastructure | |
-| `src/service_health.py` (506 L) | `odysseus-services/src/health.rs` | Application | Timing budget ladder preserved. |
+| `src/goal_based_extractor.py`, `reminder_personas.py` | `crates/services/src/reminder_personas.rs` + `crates/agent/src/goal.rs` (§10.1) | Application | |
+| `src/host_docker_access.py` | `crates/services/src/shell_policy.rs` (§10.1) | Infrastructure | |
+| `src/service_health.py` (506 L) | **NOT PORTED** — timing-budget ladder (§10.1) | Application | Timing budget ladder preserved. |
 
 ---
 
@@ -259,54 +263,62 @@ injected.
 
 ## 5. `routes/` → `odysseus-web/src/routes/`
 
+Targets marked `(§10.1)` are corrections: the planned route modules do not exist,
+so the pointer is to the real spec/decision file (or `**NOT PORTED**`). The mounted
+set is the eight families listed in `API_MIGRATION.md` §7.
+
 All 493 route decorators collapse into a declarative tree. Route *ordering hazards*
 disappear because matching is structural rather than first-registered.
 
 | Current | Target | Why |
 |---|---|---|
 | 15 `routes/X_routes.py` shims | **REMOVED** | Re-export indirection. |
-| `routes/chat_routes.py` (2,829 L) | `routes/chat.rs` + `odysseus-services/src/chat.rs` | Handler in web; logic in services. |
+| `routes/chat_routes.py` (2,829 L) | `routes/chat.rs` + **NOT PORTED** — no route module; spec in `crates/integrations/src/api_routes.rs` (§10.1) | Handler in web; logic in services. |
 | `routes/chat_helpers.py` `build_chat_context` `:605` | `odysseus-agent/src/context.rs` | Application. |
 | `routes/session_routes.py` | `routes/sessions.rs` | |
-| `routes/history/` | `routes/history.rs` | |
+| `routes/history/` | **NOT PORTED** — no route module (§10.1) | |
 | `routes/auth_routes.py` | `routes/auth.rs` + `routes/settings.rs` | Split: identity vs. settings. |
-| `routes/email_routes.py` (6,152 L) | `routes/email/mod.rs` — 9 sub-modules | 6,152 lines must not be one file. |
-| `routes/email_helpers.py` (2,008 L) | `odysseus-services/src/email/helpers.rs` | |
-| `routes/email_pollers.py` (1,565 L) | `odysseus-services/src/email/pollers.rs` | |
-| `routes/calendar_routes.py` (1,775 L) | `routes/calendar.rs` + `odysseus-services/src/calendar.rs` | |
-| `routes/cookbook_routes.py` (4,583 L) | `routes/cookbook.rs` + `odysseus-services/src/cookbook/` — 6 sub-modules | |
-| `routes/cookbook_helpers.py` (1,482 L) | `odysseus-services/src/cookbook/helpers.rs` | |
-| `routes/model_routes.py` (2,717 L) | `routes/models.rs` + `odysseus-services/src/endpoints.rs` | |
-| `routes/shell_routes.py` (1,971 L) | `routes/shell.rs` + `odysseus-services/src/shell.rs` | |
-| `routes/skills_routes.py` (1,899 L) | `routes/skills.rs` + `odysseus-services/src/skills.rs` | |
-| `routes/document/` | `routes/documents.rs` + `odysseus-services/src/documents.rs` | |
-| `routes/gallery/gallery_routes.py` (2,338 L) | `routes/gallery.rs` + `odysseus-services/src/gallery.rs` | |
-| `routes/note/`, `routes/task/`, `routes/memory/`, `routes/research/`, `routes/search/`, `routes/history/`, `routes/contacts/`, `routes/vault/`, `routes/mcp/`, `routes/webhook/`, `routes/cleanup/`, `routes/admin_wipe/`, `routes/compare/` | `routes/{notes,tasks,memory,research,search,history,contacts,vault,mcp,webhooks,cleanup,admin,compare}.rs` | 1:1. |
-| `routes/codex_routes.py` (910 L) | `routes/codex.rs` | The **path-string handler re-invocation** must become real service calls. |
-| `routes/upload_routes.py`, `personal_routes.py`, `embedding_routes.py`, `preset_routes.py`, `prefs_routes.py`, `backup_routes.py`, `workspace_routes.py`, `diagnostics_routes.py`, `signature_routes.py`, `editor_draft_routes.py`, `assistant_routes.py`, `device_flow.py`, `copilot_routes.py`, `chatgpt_subscription_routes.py`, `emoji_routes.py`, `font_routes.py`, `stt_routes.py`, `tts_routes.py`, `hwfit_routes.py`, `api_token_routes.py` | `routes/<name>.rs` | 1:1. |
-| `companion/` | `routes/companion.rs` | |
-| `routes/_validators.py` | `odysseus-domain/src/validate.rs` | `validate_remote_host`, `validate_ssh_port` used by both routes and tools. |
+| `routes/email_routes.py` (6,152 L) | `crates/integrations/src/api_routes.rs` — route *specs* only, no module (§10.1) | 6,152 lines must not be one file; the planned 9 sub-modules do not exist. |
+| `routes/email_helpers.py` (2,008 L) | `crates/services/src/{email_policy,email_security}.rs` (§10.1) | |
+| `routes/email_pollers.py` (1,565 L) | `crates/services/src/email_lifecycle.rs` (§10.1) | |
+| `routes/calendar_routes.py` (1,775 L) | `crates/integrations/src/api_routes.rs` — route *specs* only (§10.1) + `crates/services/src/{calendar_policy,calendar_more}.rs` (§10.1) | |
+| `routes/cookbook_routes.py` (4,583 L) | `crates/integrations/src/api_routes.rs` — route *specs* only (§10.1) + `crates/services/src/{cookbook_policy,cookbook_more}.rs` (§10.1) — 6 sub-modules | |
+| `routes/cookbook_helpers.py` (1,482 L) | `crates/services/src/cookbook_more.rs` (§10.1) | |
+| `routes/model_routes.py` (2,717 L) | `crates/web/src/routes/model_endpoints.rs` (§10.1) + `crates/store/src/model_endpoints.rs` (§10.1) | |
+| `routes/shell_routes.py` (1,971 L) | `crates/integrations/src/api_routes.rs` — route *specs* only (§10.1) + `crates/services/src/shell_policy.rs` (§10.1) | |
+| `routes/skills_routes.py` (1,899 L) | `crates/integrations/src/api_routes.rs` — route *specs* only (§10.1) + `crates/services/src/{skills,skill_policy,skills_more}.rs` (§10.1) | |
+| `routes/document/` | `crates/services/src/document_policy.rs` (§10.1) + `crates/services/src/document_more.rs` (§10.1) | |
+| `routes/gallery/gallery_routes.py` (2,338 L) | `crates/integrations/src/api_routes.rs` — route *specs* only (§10.1) + `crates/domain/src/{gallery_policy,gallery_serving,gallery_proxy}.rs` (§10.1) | |
+| `routes/note/`, `routes/task/`, `routes/memory/`, `routes/research/`, `routes/search/`, `routes/history/`, `routes/contacts/`, `routes/vault/`, `routes/mcp/`, `routes/webhook/`, `routes/cleanup/`, `routes/admin_wipe/`, `routes/compare/` | `crates/integrations/src/api_routes.rs` — route *specs* only; the 13 modules do not exist (§10.1) | Planned 1:1; none of these route modules exists today. |
+| `routes/codex_routes.py` (910 L) | `crates/integrations/src/api_routes.rs` — specs only (§10.1) | The **path-string handler re-invocation** must become real service calls. |
+| `routes/upload_routes.py`, `personal_routes.py`, `embedding_routes.py`, `preset_routes.py`, `prefs_routes.py`, `backup_routes.py`, `workspace_routes.py`, `diagnostics_routes.py`, `signature_routes.py`, `editor_draft_routes.py`, `assistant_routes.py`, `device_flow.py`, `copilot_routes.py`, `chatgpt_subscription_routes.py`, `emoji_routes.py`, `font_routes.py`, `stt_routes.py`, `tts_routes.py`, `hwfit_routes.py`, `api_token_routes.py` | `crates/integrations/src/api_routes.rs` — specs only (§10.1) | Planned 1:1; no such route modules exist (only `auth`, `chat`, `notes`, `model_endpoints`, `oauth`, `sessions`, `settings`, `system` are mounted). |
+| `companion/` | `crates/integrations/src/api_routes.rs` — specs only (§10.1) | |
+| `routes/_validators.py` | `crates/web/src/request_models.rs` (§10.1) | `validate_remote_host`, `validate_ssh_port` used by both routes and tools. |
 
 ---
 
 ## 6. `static/` → `odysseus-ui`
 
+Targets marked `(§10.1)` replace the absent `odysseus-ui/src/shell/**`,
+`components/**` and `public/**` paths with the files that actually exist; these are
+pure helpers with no production caller (`§10.3`).
+
 | Current | Target | Concern | Why |
 |---|---|---|---|
-| `static/index.html` (2,591 L) | `odysseus-ui/src/app.rs` + `shell/` | UI | Becomes component tree + `leptos_meta`. |
-| ↳ inline theme script `:17-206` | `odysseus-ui/src/shell/prepaint.rs` | UI | FOUC avoidance is non-negotiable. |
-| ↳ loader wave `:212-235` | `odysseus-ui/src/shell/loader.rs` | UI | |
-| ↳ per-route manifest blob `:182-206` | `odysseus-ui/src/shell/manifest.rs` | UI | |
+| `static/index.html` (2,591 L) | `odysseus-ui/src/app.rs` + `crates/ui/src/{app,theme,pwa}.rs` (§10.1 — no `shell/` module) | UI | Becomes component tree + `leptos_meta`. |
+| ↳ inline theme script `:17-206` | `crates/ui/src/theme.rs` (§10.1) | UI | FOUC avoidance is non-negotiable. |
+| ↳ loader wave `:212-235` | `crates/ui/src/app.rs` (§10.1) | UI | |
+| ↳ per-route manifest blob `:182-206` | `crates/ui/src/route_panels.rs` (§10.1) | UI | |
 | ↳ 34 `<script type=module>` tags `:2556-2589` | **REMOVED** | — | Replaced by the bundler manifest + content hashes. |
 | `static/app.js` (4,583 L) | `odysseus-ui/src/app.rs` | UI | Boot sequence becomes explicit and idempotent. |
 | ↳ `_routeOpen` `:1105-1234` | `leptos_router` | UI | |
-| ↳ 5 documented `window.*` installs `:58-62` | `odysseus-ui/src/context.rs` | UI | |
-| ↳ global 401 fetch interceptor `:196-204` | `odysseus-ui/src/api.rs` | UI | |
-| `static/js/**` (165 files) | `odysseus-ui/src/components/**` | UI | Full mapping in `UI_MIGRATION.md`. |
+| ↳ 5 documented `window.*` installs `:58-62` | `crates/ui/src/{app,panels_more}.rs` (§10.1) | UI | |
+| ↳ global 401 fetch interceptor `:196-204` | `crates/web/src/lib.rs` — no UI api module exists (§10.1) | UI | |
+| `static/js/**` (165 files) | `crates/ui/src/{renderer,transcript,stream_state,composer,throttle,route_panels,panels_more,theme,pwa}.rs` — pure helpers, no production caller (§10.1) | UI | Full mapping in `UI_MIGRATION.md`. |
 | `static/style.css` (41,401 L) | Tailwind + `components/ui/**` | UI | Replaced by a utility-first system. |
-| `static/sw.js` | `odysseus-ui/public/sw.js` | UI | Rewritten for hashed assets. |
+| `static/sw.js` | `static/sw.js` (§10.1) | UI | Rewritten for hashed assets. |
 | `static/lib/` (7.2 MB) | Bundled deps | UI | highlight.js, katex, mermaid, docx, mammoth, xlsx, html2pdf, qrcode. Lazy-injected where they are today. |
-| `static/fonts/` | `odysseus-ui/public/fonts/` | UI | Fira Code, Inter, OpenDyslexic — already self-hosted. |
+| `static/fonts/` | `static/fonts/` (§10.1) | UI | Fira Code, Inter, OpenDyslexic — already self-hosted. |
 
 ---
 

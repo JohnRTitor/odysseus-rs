@@ -297,6 +297,18 @@ fn pipeline_stages_are_in_the_exact_execution_order() {
     assert_eq!(ATTEMPTS_PER_PROVIDER, 2);
 }
 
+/// Python's `services/search/core.py` has exactly four distinct phases: the
+/// provider loop at `:283-302` (whose two attempts are nested *inside* the
+/// chain loop, so they are not a separate stage), `rank_search_results` at
+/// `:318`, the URL filters at `:321-347` and the `ThreadPoolExecutor` fetch at
+/// `:365-383`. A fifth stage would misdescribe the source.
+#[test]
+fn pipeline_stages_have_four_phases_not_five() {
+    assert_eq!(PipelineStage::ALL.len(), 4);
+    assert_eq!(plan_pipeline("searxng", None).stages.len(), 4);
+    assert_eq!(ATTEMPTS_PER_PROVIDER, 2, "retries stay inside stage 1");
+}
+
 #[test]
 fn provider_chain_starts_with_primary_dedups_and_skips_disabled() {
     assert_eq!(

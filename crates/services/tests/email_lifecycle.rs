@@ -8,15 +8,15 @@
 
 use odysseus_services::{
     email_lifecycle::{
-        AGENT_DRAFT_SEND_AT, ApprovalAction, ApprovalRefusal, AuthorizePlan, AuthorizeRefusal,
-        BUILTIN_EMAIL_TOOLS, BodyPartKind, COMPOSE_UPLOAD_MAX_BYTES, COMPOSE_ZIP_MAX_ITEMS,
-        CallbackDecision, ComposeMessage, ComposeStageKind, EMAIL_DATABASE_DECISION_REASON,
-        EMAIL_DATABASE_LAYOUT, EMAIL_OWNER_LOCK_TABLE, EMAIL_TABLES, EmailDatabaseLayout,
-        EmailMutation, EmailToolCategory, FlagChange, FlagName, FlagState, FolderRole,
-        GOOGLE_OAUTH_SCOPE, IMAP_IDLE_RENEW_SECS, ImapCapabilities, ImapFolder, IndexFilter,
-        IndexSearchScope, LEGACY_EMAIL_DB_PATH, ListFilter, MessageFlags, MimeLayout,
-        OAUTH_AUTHORIZE_PATH, OAUTH_AUTHORIZE_STATUS, OAUTH_CALLBACK_PATH, POLLER_PREFERENCE,
-        PollerMode, PollerPreference, RedirectStatus, SCHEDULED_POLL_SECS, ScheduleRefusal,
+        AGENT_DRAFT_SEND_AT, AUTO_REPLY_POLL_SECS, ApprovalAction, ApprovalRefusal, AuthorizePlan,
+        AuthorizeRefusal, BUILTIN_EMAIL_TOOLS, BodyPartKind, COMPOSE_UPLOAD_MAX_BYTES,
+        COMPOSE_ZIP_MAX_ITEMS, CallbackDecision, ComposeMessage, ComposeStageKind,
+        EMAIL_DATABASE_DECISION_REASON, EMAIL_DATABASE_LAYOUT, EMAIL_OWNER_LOCK_TABLE,
+        EMAIL_TABLES, EmailDatabaseLayout, EmailMutation, EmailToolCategory, FlagChange, FlagName,
+        FlagState, FolderRole, GOOGLE_OAUTH_SCOPE, ImapFolder, IndexFilter, IndexSearchScope,
+        LEGACY_EMAIL_DB_PATH, ListFilter, MessageFlags, MimeLayout, OAUTH_AUTHORIZE_PATH,
+        OAUTH_AUTHORIZE_STATUS, OAUTH_CALLBACK_PATH, POLLER_PREFERENCE, PollerMode,
+        PollerPreference, RedirectStatus, SCHEDULED_POLL_SECS, SUMMARY_POLL_SECS, ScheduleRefusal,
         ScheduledStatus, SearchRefusal, SearchScope, StageRefusal, StageRequest, StagedAttachment,
         Toggle, UNUSED_EMAIL_CACHE_DB_PATH, UrgencyCheckpoint, UrgencyDelivery, authorize_decision,
         bare_email_tool, callback_decision, compose_send_json, draft_approval_decision,
@@ -988,47 +988,27 @@ fn failed_delivery_leaves_the_checkpoint_for_retry() {
 // ─── T1619 — pollers ───────────────────────────────────────────────────────
 
 #[test]
-fn imap_idle_is_preferred_and_polling_is_only_a_fallback() {
-    assert_eq!(POLLER_PREFERENCE, PollerPreference::IdleThenPolling);
-    let capable = ImapCapabilities {
-        idle_advertised: true,
-        idle_enabled: true,
-        idle_failed: false,
-    };
+fn the_poller_is_the_python_scheduled_queue_with_no_idle_branch() {
+    // T4480: email_pollers.py:1498-1508 runs one 30-second scheduled-send
+    // queue; there is no IMAP IDLE, capability probe or renewal anywhere in
+    // the source, so an IDLE variant would be a Rust-only invention.
+    assert_eq!(POLLER_PREFERENCE, PollerPreference::ScheduledQueue);
     assert_eq!(
-        poller_mode(capable),
-        PollerMode::ImapIdle {
-            renew_secs: IMAP_IDLE_RENEW_SECS
-        }
+        poller_mode(),
+        PollerMode::ScheduledQueue { interval_secs: 30 }
     );
-    assert_eq!(IMAP_IDLE_RENEW_SECS, 60);
-
-    let no_extension = ImapCapabilities {
-        idle_advertised: false,
-        ..capable
-    };
-    assert_eq!(
-        poller_mode(no_extension),
-        PollerMode::Polling {
-            interval_secs: SCHEDULED_POLL_SECS
-        }
-    );
-    let disabled = ImapCapabilities {
-        idle_enabled: false,
-        ..capable
-    };
-    let failed = ImapCapabilities {
-        idle_failed: true,
-        ..capable
-    };
-    assert!(matches!(poller_mode(disabled), PollerMode::Polling { .. }));
-    assert!(matches!(poller_mode(failed), PollerMode::Polling { .. }));
+    assert_eq!(SCHEDULED_POLL_SECS, 30);
+    match poller_mode() {
+        PollerMode::ScheduledQueue { interval_secs } => assert_eq!(interval_secs, 30),
+    }
 }
 
 #[test]
 fn poller_intervals_and_due_checks_are_exact() {
     assert_eq!(summary_poll_interval(true), 60);
     assert_eq!(summary_poll_interval(false), 1800);
+    assert_eq!(SUMMARY_POLL_SECS, 1800);
+    assert_eq!(AUTO_REPLY_POLL_SECS, 60);
     assert_eq!(SCHEDULED_POLL_SECS, 30);
     assert!(scheduled_send_due(
         "2026-06-01T14:00:00",

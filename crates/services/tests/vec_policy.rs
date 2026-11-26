@@ -14,9 +14,11 @@ use vec_policy::{
     AgreementError, AgreementReport, AgreementVerdict, BackendReference, CaptureProvenance,
     CollectionState, EMBEDDING_BACKEND_CRATE, EmbeddingBackend, GOLDEN_AGREEMENT_THRESHOLD,
     GOLDEN_CAPTURED_COLLECTIONS, GOLDEN_QUERY_COUNT, GOLDEN_SCHEMA_VERSION, GOLDEN_TOP_K,
-    GoldenCollection, GoldenManifest, GoldenMetric, ManifestRefusal, RankedIds, RecordedEvidence,
-    ReindexRefusal, ReindexSource, VecCollection, agreement_verdict, backend_reference_allowed,
-    evaluate_golden_agreement, full_reindex_plan, plan_full_reindex, validate_golden_manifest,
+    GoldenCollection, GoldenManifest, GoldenMetric, ManifestRefusal, PINNED_METRIC_DDL_TOKEN,
+    PINNED_VECTOR_METRIC, RankedIds, RecordedEvidence, ReindexRefusal, ReindexSource,
+    VecCollection, VectorMetric, VectorMetricRefusal, agreement_verdict, backend_reference_allowed,
+    evaluate_golden_agreement, full_reindex_plan, pin_vector_metric, plan_full_reindex,
+    validate_golden_manifest,
 };
 
 // ── T0811: the closed set of four collections ───────────────────────────────
@@ -63,6 +65,27 @@ fn reindexing_the_existing_index_is_refused() {
         "a rebuild from the index would carry stale vectors across a metric change"
     );
     assert_ne!(ReindexSource::ExistingIndex, ReindexSource::SourceRecords);
+}
+
+// ── T4463: cosine is pinned; the L2 default is not Python's metric ──────────
+
+#[test]
+fn cosine_is_pinned_and_l2_is_refused() {
+    assert_eq!(PINNED_VECTOR_METRIC, VectorMetric::Cosine);
+    assert_eq!(PINNED_METRIC_DDL_TOKEN, "cosine");
+    assert_eq!(
+        pin_vector_metric(VectorMetric::Cosine),
+        Ok(VectorMetric::Cosine)
+    );
+    for metric in [VectorMetric::L2, VectorMetric::Other] {
+        assert_eq!(
+            pin_vector_metric(metric),
+            Err(VectorMetricRefusal::NotCosine),
+            "{metric:?} would invalidate the cosine-calibrated golden set"
+        );
+    }
+    // The fixture and the pinned policy agree.
+    assert_eq!(captured_manifest().metric, GoldenMetric::Cosine);
 }
 
 // ── T0812: the backend swap is a one-crate change ───────────────────────────

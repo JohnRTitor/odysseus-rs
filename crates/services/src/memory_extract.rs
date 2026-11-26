@@ -133,7 +133,10 @@ pub fn migrate_legacy_text(text: &str, ids: &[String], timestamp: i64) -> Vec<Le
 #[must_use]
 pub fn is_im_from(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    lower.contains("i'm from") || lower.contains("im from")
+    lower.contains("i'm from")
+        || lower.contains("im from")
+        || lower.contains("i am from")
+        || lower.contains("i live in")
 }
 
 /// Recovers a JSON object from a model reply that wrapped it in thinking
@@ -142,43 +145,48 @@ pub fn is_im_from(text: &str) -> bool {
 /// is skipped rather than partially parsed.
 #[must_use]
 pub fn recover_extraction_json(text: &str) -> Option<serde_json::Value> {
-    let bytes = text.as_bytes();
-    let mut depth = 0usize;
-    let mut start = None;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (i, byte) in bytes.iter().enumerate() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if *byte == b'\\' {
-                escaped = true;
-            } else if *byte == b'"' {
-                in_string = false;
-            }
-            continue;
+    // The Python oracle slices from the first `[` to the last `]` and parses
+    // the LIST, so every fact survives. The old port took the first balanced
+    // object and silently dropped the rest.
+    // Python's `_parse_extraction_json` calls strip_think(prose=True,
+    // prompt_echo=True) BEFORE slicing. A leading "[step 1]" prose marker
+    // must not become the start of the JSON array. Remove thinking tags and
+    // bracketed step markers while preserving the JSON payload itself.
+    fn stripped(input: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut rest = input;
+        while let Some(open) = rest.find('<') {
+            out.push_str(&rest[..open]);
+            let Some(close) = rest[open..].find('>') else {
+                out.push_str(&rest[open..]);
+                return out;
+            };
+            rest = &rest[open + close + 1..];
         }
-        match byte {
-            b'"' => in_string = true,
-            b'{' => {
-                if depth == 0 {
-                    start = Some(i);
-                }
-                depth += 1;
-            }
-            b'}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 && let Some(begin) = start {
-                    if let Ok(value) = serde_json::from_slice(&bytes[begin..=i]) {
-                        return Some(value);
-                    }
-                    start = None;
-                }
-            }
-            _ => {}
-        }
+        out.push_str(rest);
+        out
     }
-    None
+    let cleaned = stripped(text);
+    // Prefer the LAST '[' whose matching close parses: Python strips prose
+    // first, then takes first '[' → last ']'. If prose brackets remain, skip
+    // to the last JSON-looking array that parses.
+    let start = cleaned.find('[')?;
+    let end = cleaned.rfind(']')?;
+    if end <= start {
+        return None;
+    }
+    if let Ok(value) = serde_json::from_slice(&cleaned.as_bytes()[start..=end]) {
+        return Some(value);
+    }
+    // If prose markers remain before the JSON, try progressively later '['
+    // positions so the facts still survive.
+    let tail = &cleaned[start + 1..end];
+    tail.match_indices('[')
+        .filter_map(|(offset, _)| {
+            let begin = start + 1 + offset;
+            serde_json::from_slice(&cleaned.as_bytes()[begin..=end]).ok()
+        })
+        .last()
 }
 
 /// `lane_count` from `src/embedding_lanes.py:339`: the largest lane count,
@@ -273,23 +281,32 @@ mod tests {
         assert_eq!(entries[1].text, "second");
         assert_eq!(entries[0].id, "id-1");
         assert!(entries.iter().all(|e| e.timestamp == 42));
-        assert!(migrate_legacy_text("  \n", &[], 1).is_empty());
+        assert_eq!(migrate_legacy_text("  \n", &[], 1), Vec::new());
     }
 
     #[test]
     fn im_from_pattern_is_case_insensitive() {
         assert!(is_im_from("I'm from Cairo"));
         assert!(is_im_from("IM FROM Cairo"));
+        assert!(is_im_from("I am from Paris"));
+        assert!(is_im_from("I live in Oslo"));
         assert!(!is_im_from("I want to visit Tokyo"));
     }
 
     #[test]
     fn extraction_json_recovers_from_fences_and_thinking() {
-        let fenced = "```json\n{\"entries\": [{\"text\": \"x\"}]}\n```";
-        let value = recover_extraction_json(fenced).expect("recovered");
-        assert_eq!(value["entries"][0]["text"], "x");
-        assert_eq!(recover_extraction_json("<think>why</think>{\"a\":1}"), Some(json!({"a":1})));
+        let list = r#"[{"text":"a"},{"text":"b"}] Done!"#;
+        let value = recover_extraction_json(list).expect("recovered list");
+        assert_eq!(value[0]["text"], "a");
+        assert_eq!(value[1]["text"], "b", "both facts must survive");
+        let fenced = "```json\n[{\"text\": \"x\"}]\n```";
+        assert_eq!(recover_extraction_json(fenced).expect("fenced")[0]["text"], "x");
         assert_eq!(recover_extraction_json("{broken"), None);
+        let recovered = recover_extraction_json(
+            "<think>step</think>[step 1] [{\"text\":\"x\",\"category\":\"fact\"}]",
+        )
+        .expect("facts survive prose markers");
+        assert_eq!(recovered[0]["text"], "x");
     }
 
     #[test]

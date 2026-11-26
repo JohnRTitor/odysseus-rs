@@ -112,7 +112,7 @@ pub async fn ready(State(state): State<AppState>) -> Result<Json<ReadinessBody>,
     let timestamp = odysseus_store::datetime::format(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64),
+            .map_or(0, |d| d.as_secs().cast_signed()),
     );
     Ok(Json(ReadinessBody {
         ready,
@@ -243,7 +243,7 @@ pub struct ReadinessBody {
     pub version: &'static str,
     /// The database schema version.
     pub schema_version: u32,
-    /// The per-subsystem checks, keyed by name (database, data_dir, local_first).
+    /// The per-subsystem checks, keyed by name (`database`, `data_dir`, `local_first`).
     pub checks: std::collections::BTreeMap<String, ReadinessCheck>,
     /// Informational: storage stays on this host. NEVER makes readiness fail.
     pub local_first: bool,

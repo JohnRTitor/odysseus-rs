@@ -17,7 +17,9 @@
 //!   `mark_followed_up` requires a success proof so failures are retried;
 //! * the single model slot (`src/task_scheduler.py:358-362,737-761`) as a
 //!   typestate: only an idle slot can hand out a permit, and the permit is a
-//!   linear token that cannot be copied.
+//!   linear token that cannot be copied;
+//! * the personal-assistant selection and default-assistant dedupe sweep
+//!   (`routes/assistant_routes.py:96-121`, `src/task_scheduler.py:510-547`).
 //!
 //! Every value here is injected by the caller. Nothing reads the wall clock,
 //! sleeps, spawns, or performs IO.
@@ -25,6 +27,7 @@
 #![deny(missing_docs)]
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fmt::{Debug, Display, Formatter},
     marker::PhantomData,
 };
@@ -766,3 +769,133 @@ pub struct SlotPermit {
 /// The proof returned when a busy slot is asked to admit again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdmissionRefused;
+
+// ─── T1422 — assistant selection and the default-assistant dedupe sweep ─────
+
+/// Request-only owners that must never be seeded a personal assistant.
+///
+/// Python's `REQUEST_SENTINEL_OWNERS` (`src/owner_identity.py:13`) covers
+/// `internal-tool`, `api`, `demo` and `system`. Seeding under one of these
+/// previously created duplicate check-in tasks alongside the real user's.
+pub const ASSISTANT_SENTINEL_OWNERS: [&str; 4] = ["internal-tool", "api", "demo", "system"];
+
+/// Whether an owner may have an assistant seeded and resolved.
+///
+/// Mirrors `_get_or_create`'s guard (`routes/assistant_routes.py:98-99`): an
+/// empty owner or a request sentinel is refused before any row is read.
+#[must_use]
+pub fn assistant_owner_allowed(owner: &str) -> bool {
+    let owner = owner.trim();
+    !owner.is_empty() && !ASSISTANT_SENTINEL_OWNERS.contains(&owner)
+}
+
+/// A `CrewMember` row considered by the assistant selection / dedupe sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssistantRow<'a> {
+    /// Stable row id.
+    pub id: &'a str,
+    /// Owner the row belongs to.
+    pub owner: &'a str,
+    /// The `is_default_assistant` flag.
+    pub is_default: bool,
+    /// Creation time, sorted lexically like Python's `created_at.asc()`.
+    pub created_at: &'a str,
+}
+
+/// A check-in task tied to a crew row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckInTask<'a> {
+    /// Scheduled task id.
+    pub id: &'a str,
+    /// Crew row that owns the task.
+    pub crew_member_id: &'a str,
+}
+
+/// The outcome of resolving one owner's default assistant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssistantSelection<'a> {
+    /// A sentinel or empty owner: no assistant may be seeded.
+    Refused,
+    /// No default row yet; the caller may seed one lazily.
+    Seed,
+    /// The existing default row's id.
+    Existing(&'a str),
+}
+
+/// Resolve the per-owner default assistant (`assistant_routes.py:102-119`).
+///
+/// Only rows flagged `is_default_assistant` count. When more than one exists,
+/// the oldest wins — the same row the startup dedupe keeps. Ties are broken by
+/// row id so the decision stays deterministic without a database order.
+#[must_use]
+pub fn select_default_assistant<'a>(
+    owner: &str,
+    rows: &'a [AssistantRow<'a>],
+) -> AssistantSelection<'a> {
+    if !assistant_owner_allowed(owner) {
+        return AssistantSelection::Refused;
+    }
+    rows.iter()
+        .filter(|row| row.is_default && row.owner == owner)
+        .min_by(|left, right| (left.created_at, left.id).cmp(&(right.created_at, right.id)))
+        .map_or(AssistantSelection::Seed, |row| {
+            AssistantSelection::Existing(row.id)
+        })
+}
+
+/// The plan produced by the startup dedupe sweep (`task_scheduler.py:510-547`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssistantDedupePlan<'a> {
+    /// Oldest default row kept for each duplicated owner.
+    pub keepers: Vec<&'a str>,
+    /// Later default rows to demote and delete for each duplicated owner.
+    pub dropped: Vec<&'a str>,
+    /// Check-in tasks tied to dropped rows, which are duplicates of the keeper's.
+    pub orphaned_tasks: Vec<&'a str>,
+}
+
+/// Plan the defense-in-depth default-assistant dedupe sweep.
+///
+/// For every owner with more than one `is_default_assistant` row, keep the
+/// oldest, drop the rest and delete their orphaned check-in tasks. Owners with
+/// zero or one default row are untouched, as are non-default rows. Output is
+/// ordered by owner, then creation time, then row id, so a replay is stable.
+#[must_use]
+pub fn dedupe_default_assistants<'a>(
+    rows: &'a [AssistantRow<'a>],
+    tasks: &'a [CheckInTask<'a>],
+) -> AssistantDedupePlan<'a> {
+    let mut by_owner: BTreeMap<&str, Vec<&AssistantRow<'a>>> = BTreeMap::new();
+    for row in rows.iter().filter(|row| row.is_default) {
+        by_owner.entry(row.owner).or_default().push(row);
+    }
+
+    let mut keepers = Vec::new();
+    let mut dropped = Vec::new();
+    for group in by_owner.into_values() {
+        if group.len() <= 1 {
+            continue;
+        }
+        let mut ordered = group;
+        ordered
+            .sort_by(|left, right| (left.created_at, left.id).cmp(&(right.created_at, right.id)));
+        let Some((keeper, losers)) = ordered.split_first() else {
+            continue;
+        };
+        keepers.push(keeper.id);
+        dropped.extend(losers.iter().map(|row| row.id));
+    }
+
+    let dropped_ids: BTreeSet<&str> = dropped.iter().copied().collect();
+    let orphaned_tasks = tasks
+        .iter()
+        .filter(|task| dropped_ids.contains(task.crew_member_id))
+        .map(|task| task.id)
+        .collect();
+
+    AssistantDedupePlan {
+        keepers,
+        dropped,
+        orphaned_tasks,
+    }
+}

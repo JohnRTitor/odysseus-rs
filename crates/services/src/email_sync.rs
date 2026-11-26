@@ -161,11 +161,14 @@ pub enum RungOutcome {
 /// Decides the final outcome of the whole ladder.
 #[must_use]
 pub fn extraction_ladder_outcome(outcomes: &[RungOutcome]) -> RungOutcome {
-    if outcomes.contains(&RungOutcome::ConfigError) {
-        return RungOutcome::ConfigError;
-    }
-    if outcomes.contains(&RungOutcome::WorkFound) {
-        return RungOutcome::WorkFound;
+    // Python short-circuits: TaskNoop is a BaseException that aborts the loop,
+    // so a later rung NEVER runs after an earlier Noop. The old global
+    // aggregation could report WorkFound after a Noop, contradicting it.
+    for outcome in outcomes {
+        match outcome {
+            RungOutcome::ConfigError | RungOutcome::WorkFound | RungOutcome::Noop => return *outcome,
+            RungOutcome::TimedOut => {}
+        }
     }
     RungOutcome::Noop
 }
@@ -242,6 +245,16 @@ mod tests {
             RungOutcome::WorkFound
         );
         assert_eq!(
+            extraction_ladder_outcome(&[RungOutcome::Noop, RungOutcome::WorkFound]),
+            RungOutcome::Noop,
+            "TaskNoop aborts the loop; later rungs never run"
+        );
+        assert_eq!(
+            extraction_ladder_outcome(&[RungOutcome::WorkFound, RungOutcome::ConfigError]),
+            RungOutcome::WorkFound,
+            "work found returns before any later rung"
+        );
+        assert_eq!(
             extraction_ladder_outcome(&[RungOutcome::Noop, RungOutcome::Noop, RungOutcome::Noop]),
             RungOutcome::Noop
         );
@@ -249,5 +262,6 @@ mod tests {
             extraction_ladder_outcome(&[RungOutcome::TimedOut, RungOutcome::ConfigError]),
             RungOutcome::ConfigError
         );
+        assert_eq!(extraction_ladder_outcome(&[]), RungOutcome::Noop);
     }
 }
