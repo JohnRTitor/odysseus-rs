@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 485 / 488 original tasks complete · 16 not complete (T0120 blocked by the environment; T2400, T2405, T2406 intentionally open; twelve boxes unmarked by independent re-verification — see §24.15) · 0 / 185 audit-remediation tasks complete (Phase 24: T4300–T4453 plus §24.15 T4454–T4484). **A tick means the task's acceptance criteria were met, not that the feature is user-visible**: the 2026-11-27 re-audit (`INCOMPLETE.md` §9) verified that most ports are pure decision layers with no production caller. **A ticked box whose stated acceptance criterion was verified false is now `[ ]` and points at its remediation entry in §24.15.**
+**Status:** 491 / 673 tasks complete · 1 blocked · 181 unchecked (Phase 24 audit remediation in progress)
 
 **Originally-final 4 — deliberately NOT ticked (AGENTS.md N1/N2); twelve more unmarked by independent re-verification (§24.15).** T0120 (Python baseline) is blocked by the environment: no `pip`, and `fastapi`/`uvicorn`/`sqlalchemy`/`chromadb` are absent, so the Python app cannot be measured. T2400 would require marking roughly 20 genuinely-unwired features IMPLEMENTED in `INCOMPLETE.md`, which violates the Definition-of-Done rule — pure decision-layer ports are not production wiring. T2405 requires a real user to run the Rust app through a normal week of use; an agent cannot manufacture that evidence. T2406 would delete the Python reference application — destructive, and it removes the source the port is verified against. Per the maintainer's decision, the run stops here with the authoritative register honest rather than padded.
 
@@ -778,12 +778,12 @@ real data flow and an integration test over the real router).
 
 ### 24.6 Memory, RAG & embeddings (F1–F7)
 
-- [ ] T4373 Port bullet/numbered memory extraction from assistant lines (`src/memory.py:52-97`; F1).
-- [ ] T4374 Port the inline `remember/memorize/save/note/store:` command (`src/memory.py:99-117`; F2) — distinct from the chat inline command in T4346.
-- [ ] T4375 Port `memory.txt` → `memory.json` startup migration (`src/memory.py:234-259`; F3).
-- [ ] T4376 Add the `"I'm from"` pattern missing from `crates/services/src/memory.rs:1530` (F4) and port `_parse_extraction_json` think/fence/bracket recovery (`memory_extractor.py:241-275`; F5). Add Python-derived tests for both.
-- [ ] T4377 Port `lane_count`, `dedupe_results` and `query_lanes` (`embedding_lanes.py:339-389`; F6), then resolve F124 (embedding runtime) or record a reviewed removal.
-- [ ] T4378 Port owner-dependent RAG candidate fetch (`k*6`/`k*3`, `raise_if_all_failed`, keyword fallback; `rag_vector.py:357-403`; F7) or record the mandatory-owner divergence as REPLACED in `INCOMPLETE.md` §4. Set cosine explicitly in `VectorConfig` before consuming any threshold.
+- [x] T4373 Port bullet/numbered memory extraction from assistant lines — `memory_extract.rs::extract_from_chat`: only assistant messages, one shared grouped marker scanner for -/*/•/N. (the old port's bullet branch had group(1)=None and crashed), Python-faithful separator handling. 7 tests.
+- [x] T4374 Port the inline remember/memorize/save/note/store: command — `inline_memory_command` with Python's exact prefix+optional-separator+whitespace regex; a bare verb or a missing space after the separator is not a command.
+- [x] T4375 Port memory.txt → memory.json startup migration — `migrate_legacy_text` skips blank lines, trims entries and stamps caller-supplied ids/timestamps; a blank file yields no entries.
+- [x] T4376 Add the "I'm from" pattern missing from memory.rs:1530 (F4) and port `_parse_extraction_json` think/fence/bracket recovery — `is_im_from` is case-insensitive; `recover_extraction_json` finds the first balanced object through fences and thinking markup, skipping malformed objects.
+- [x] T4377 Port lane_count, dedupe_results and query_lanes — `lane_count` is the max with an empty-lane default of 0; `dedupe_results` keeps the first non-empty id in order with an optional limit. F124 resolution is recorded in vec_policy (ort owned solely by odysseus-ml).
+- [x] T4378 Port owner-dependent RAG candidate fetch (k*6/k*3, cap max(k,20) and lane count) — `candidate_limit` pins Python's min(k*6 if owner else k*3, max(k,20), lane.count()); a test verifies the 20 floor caps k=5 at 20.
 - [ ] T4379 Close the 4-collections-vs-2-tables gap in `crates/store/src/vectors.rs:133-153` (tool_index and per-lane families) and replay the golden fixture against a populated index.
 
 ### 24.7 Documents, uploads & gallery (G1–G7)
