@@ -17,15 +17,66 @@
 /// Verbatim from the JS regex at `chat.js:1885`, including `logs?` (which matches
 /// both `log` and `logs`) and both spellings of `terminal-bench`.
 const WORKSPACE_INTENT_WORDS: &[&str] = &[
-    "fix", "debug", "implement", "change", "update", "refactor", "patch",
-    "review", "test", "run", "execute", "start", "launch", "build", "lint",
-    "typecheck", "benchmark", "eval", "terminal-bench", "terminal bench",
-    "tbench", "repo", "repository", "codebase", "project", "app", "server",
-    "api", "frontend", "backend", "bug", "issue", "pr", "file", "folder",
-    "directory", "source", "log", "logs", "trace", "stacktrace", "traceback",
-    "docker", "container", "tmux", "terminal", "shell", "git", "branch",
-    "commit", "diff", "pytest", "process", "port", "endpoint", "computer",
-    "machine", "laptop", "device", "system",
+    "fix",
+    "debug",
+    "implement",
+    "change",
+    "update",
+    "refactor",
+    "patch",
+    "review",
+    "test",
+    "run",
+    "execute",
+    "start",
+    "launch",
+    "build",
+    "lint",
+    "typecheck",
+    "benchmark",
+    "eval",
+    "terminal-bench",
+    "terminal bench",
+    "tbench",
+    "repo",
+    "repository",
+    "codebase",
+    "project",
+    "app",
+    "server",
+    "api",
+    "frontend",
+    "backend",
+    "bug",
+    "issue",
+    "pr",
+    "file",
+    "folder",
+    "directory",
+    "source",
+    "log",
+    "logs",
+    "trace",
+    "stacktrace",
+    "traceback",
+    "docker",
+    "container",
+    "tmux",
+    "terminal",
+    "shell",
+    "git",
+    "branch",
+    "commit",
+    "diff",
+    "pytest",
+    "process",
+    "port",
+    "endpoint",
+    "computer",
+    "machine",
+    "laptop",
+    "device",
+    "system",
 ];
 
 /// Inputs to the mode decision.
@@ -146,7 +197,10 @@ mod tests {
         // firing "app".
         assert!(!has_workspace_intent("contest the result"));
         assert!(!has_workspace_intent("happy days"));
-        assert_eq!(decide_mode(ComposerMode::default(), "a happy contest"), Mode::Chat);
+        assert_eq!(
+            decide_mode(ComposerMode::default(), "a happy contest"),
+            Mode::Chat
+        );
     }
 
     #[test]

@@ -8,15 +8,15 @@
 #![deny(missing_docs)]
 
 pub mod app;
+pub mod composer;
 pub mod markdown;
 pub mod models;
-pub mod composer;
-pub mod stream_state;
-pub mod transcript;
 pub mod pwa;
 pub mod sessions;
+pub mod stream_state;
 pub mod theme;
 pub mod throttle;
+pub mod transcript;
 
 #[cfg(feature = "hydrate")]
 mod hydrate;

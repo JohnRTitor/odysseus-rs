@@ -22,6 +22,9 @@ pub mod topic;
 /// Pure helpers for personal-document RAG, ported from `rag_vector.py`.
 pub mod personal_docs;
 
+/// Control-flow outcomes for scheduled-task actions, ported from `builtin_actions.py`.
+pub mod task_control;
+
 /// Pure scheduling decisions for scheduled tasks, ported from `task_scheduler.py`.
 pub mod tasks;
 

@@ -10,6 +10,7 @@
 pub mod approval_scopes;
 pub mod budget;
 pub mod compaction;
+pub mod context;
 pub mod goal;
 pub mod loop_breaker;
 pub mod loop_helpers;

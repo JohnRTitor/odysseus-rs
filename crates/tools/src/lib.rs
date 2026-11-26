@@ -7,6 +7,7 @@
 
 #![deny(missing_docs)]
 
+pub mod approval;
 pub mod envelope;
 pub mod parsing;
 pub mod path_guard;

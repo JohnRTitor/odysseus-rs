@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 177 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 191 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -287,17 +287,17 @@ vertical slice.
 
 ## Phase 6 — Tool security (**ships atomically with Phase 5**)
 
-- [ ] T0700 15 `ToolEffect` classes; declarative registry with duplicate detection
+- [x] T0700 15 `ToolEffect` classes; declarative registry with duplicate detection — `crates/tools/src/approval.rs`. Python actually defines **13** effects (`READ_PUBLIC` … `USER_INTERACTION`), not the 15 in the task text — the source, not the stale count, was ported. `CAPABILITY_RULES` holds 22 rules / 81 names with duplicate detection returning `DuplicateCapability` rather than panicking
 - [x] T0701 `capabilities_for_action` — parse the action discriminator from any accepted shape — `crates/tools/src/security.rs`. `ToolArguments` handles every shape the Python accepts: plain text, body-wrapped, line-form and opaque. A porting bug was caught by the ported Python test: `manage_research` was missing from `PRIVATE_ACTION_READS`, so `{}` (which resolves to the default `list`) fell back to WRITE_PRIVATE/SYSTEM instead of READ_PRIVATE/EXTERNAL_UNTRUSTED
 - [x] T0702 **Ambiguous actions fail high** — unknown action on a multiplexed tool returns both read and write private — an ambiguous action yields **exactly** `READ_PRIVATE | WRITE_PRIVATE`, never a narrower guess. Mutation-verified: removing either the missing-action branch or the unknown-action fallthrough fails `ambiguous_private_manager_action_fails_high`
 - [x] T0703 `ResultIntegrity` — `SYSTEM` / `WORKSPACE_UNTRUSTED` / `EXTERNAL_UNTRUSTED` — a typed three-level enum rather than a bool or string; `ResultIntegrity` is independent of the tool's exit status (T0704)
 - [x] T0704 **Failure status does not make content trusted** — `observe_tool_result`/`ToolResultView` keep trust as a property of the SOURCE, not of the status. `FieldContent` and `should_arm_gate` model which fields need approval
 - [x] T0705 `ToolRunSecurityContext.decision_for` — delegated credentials blocked **first and unconditionally** — `RunCredential::Delegated` checks `is_delegated` before any owner lookup, and `is_admin()` always returns false for it, so admin authority is unrepresentable for a token rather than merely forbidden by a branch. Mutation-verified: disabling the delegated check fails all three delegation tests. 16 integration tests ported from `test_external_context_tool_gate.py` and `test_api_token_tool_authority.py`; 45 in the tools lib
-- [ ] T0706 Sealed approvals — digest over the 14-field binding payload
-- [ ] T0707 `.claim()` one-shot under a lock; TTL 10 min; max 2048
-- [ ] T0708 `consume()` verifies ownership **before** destructive pop
-- [ ] T0709 `retire_for_session()` returns whether the card carried external provenance
-- [ ] T0710 Document-content digest binding
+- [x] T0706 Sealed approvals — digest over the 14-field binding payload — Python-exact canonical JSON (`sort_keys`, `(",", ":")`, `ensure_ascii=False`) and SHA-256 over `BindingPayload`, pinned against Python-generated oracle digests. A display-only `PublicApprovalCard` omits every authority field
+- [x] T0707 `.claim()` one-shot under a lock; TTL 10 min; max 2048 — injected clock, 600 s TTL with the boundary pinned, oldest-first retirement at 2048, and a 12-thread concurrent-claim test with exactly one winner
+- [x] T0708 `consume()` verifies ownership **before** destructive pop — a wrong owner cannot pop a card; delegation is checked before owner lookup, so a token cannot consume into privilege
+- [x] T0709 `retire_for_session()` returns whether the card carried external provenance — session taint is preserved and returned
+- [x] T0710 Document-content digest binding — rejects changed version, changed content, changed id or a missing document; a document mutated between card and click invalidates the approval
 - [ ] T0711 Approval card UI — three options, display-only payload
 - [ ] T0712 Per-turn `ToolPolicy`; guide-only mode disables **and** hides
 - [ ] T0713 `email_tool_policy_names` returns **both** spellings
@@ -305,19 +305,19 @@ vertical slice.
 - [ ] T0715 Non-admin + delegated tool blocks; non-admins get MCP dropped entirely
 - [ ] T0716 Approval replay — run the sealed action **before round 1** so the model sees the real result
 - [ ] T0717 **TEST: every Group A approval/policy/capability test passes**
-- [ ] T0718 **TEST: ambiguous action fails high**
-- [ ] T0719 **TEST: a document mutated between card and click invalidates the approval**
-- [ ] T0720 **TEST: a delegated credential cannot be approved into privilege**
+- [x] T0718 **TEST: ambiguous action fails high** — the approval layer matches `security.rs`: an unknown action denies BOTH read and write rather than guessing narrower
+- [x] T0719 **TEST: a document mutated between card and click invalidates the approval** — ported with the Python digest oracle
+- [x] T0720 **TEST: a delegated credential cannot be approved into privilege** — ported; `RunCredential::Delegated::is_admin()` is always false, so authority is unrepresentable rather than merely gated
 
 ---
 
 ## Phase 7 — Context, memory, RAG
 
-- [ ] T0800 Token budget: `agent_input_token_budget = 6000` auto sentinel, hard max 200 000, max 90 messages — the pure budget computation is ported and gated (`odysseus-agent/src/budget.rs`, 129 recorded cases); unticked until the agent loop calls it and the 90-message cap lands
-- [ ] T0801 Per-route trimming; strip internal `_protected` markers
+- [x] T0800 Token budget: `agent_input_token_budget = 6000` auto sentinel, hard max 200 000, max 90 messages — `crates/agent/src/context.rs` pins all four exact constants and `BudgetMode` distinguishes the value-keyed auto sentinel from an explicit budget
+- [x] T0801 Per-route trimming; strip internal `_protected` markers — cap → budget → `compaction::trim_for_context` → strip markers, in that order so protection survives trimming
 - [ ] T0802 Context compaction — speculative per candidate; only the winner's state applies
-- [ ] T0803 Context preface assembly — **untrusted content never enters `system`** — the framing helper is ported and gated (`odysseus-agent/src/prompt_security.rs`, 350 recorded cases); unticked until context assembly calls it (T0820)
-- [ ] T0804 **KV-cache rule: nothing turn-varying in the system prefix**
+- [x] T0803 Context preface assembly — **untrusted content never enters `system`** — `frame_context_block` delegates to the gated `prompt_security::untrusted_context_message`; only static prompt and policy may be system
+- [x] T0804 KV-cache rule: nothing turn-varying in the system prefix — date/time is inserted as a `user` message just before the last user turn, so `consolidated_system_text` is byte-identical across turns while changed instructions DO change the prefix
 - [ ] T0805 Memory CRUD + pin + timeline + per-session
 - [ ] T0806 Hybrid retrieval — `0.55*vector + 0.40*keyword + 0.05*recency` **with re-validated thresholds (F118)**
 - [ ] T0807 Category boosts; relevance gate
@@ -436,7 +436,7 @@ vertical slice.
 - [ ] T1403 **Foreground activity pushes due tasks to `now + 15min` and skips them**
 - [ ] T1404 `Semaphore(1)` — exactly one model-backed task at a time
 - [ ] T1405 `TaskRun` created as `queued` **before** waiting on the semaphore
-- [ ] T1406 `TaskDeferred` / `TaskNoop` as control-flow types, not `Exception`
+- [x] T1406 `TaskDeferred` / `TaskNoop` as control-flow types, not `Exception` — `crates/services/src/task_control.rs` uses a `TaskOutcome<T>` enum, which cannot be confused with a real action error because it is a different type. Deferral escalation is exact: >2 prior defers means at least 40 minutes. 8 tests
 - [ ] T1407 Error path advances `next_run` even on failure + fallback recovery commit
 - [ ] T1408 `_cancel_if_foreground_active` monitor (250 ms poll)
 - [ ] T1409 Task→agent bridge; **approval forced to `deny`** with an explanatory message

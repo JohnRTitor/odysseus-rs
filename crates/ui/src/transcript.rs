@@ -10,10 +10,7 @@
 //! says, and which model/endpoint each round used. Building DOM is the caller's
 //! job and needs no business logic here.
 
-use {
-    serde_json::Value,
-    std::collections::BTreeMap,
-};
+use {serde_json::Value, std::collections::BTreeMap};
 
 /// One tool execution recorded in a turn's metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,16 +64,15 @@ fn tools_by_round(value: Option<&Value>) -> BTreeMap<u64, Vec<ToolEvent>> {
         return out;
     };
     for event in events {
-        let round = event
-            .get("round")
-            .and_then(Value::as_u64)
-            .unwrap_or(1);
+        let round = event.get("round").and_then(Value::as_u64).unwrap_or(1);
         let tool = event
             .get("tool")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        out.entry(round).or_default().push(ToolEvent { round, tool });
+        out.entry(round)
+            .or_default()
+            .push(ToolEvent { round, tool });
     }
     out
 }
@@ -88,10 +84,7 @@ fn tools_by_round(value: Option<&Value>) -> BTreeMap<u64, Vec<ToolEvent>> {
 /// round's own model/endpoint wins, then the actual values from the final row,
 /// then the requested ones.
 #[must_use]
-pub fn reconstruct_assistant(
-    content: &str,
-    metadata: Option<&Value>,
-) -> Vec<AssistantBubble> {
+pub fn reconstruct_assistant(content: &str, metadata: Option<&Value>) -> Vec<AssistantBubble> {
     let by_round = tools_by_round(metadata);
     let round_texts = strings(metadata, "round_texts");
     let round_models = strings(metadata, "round_models");
@@ -135,7 +128,12 @@ pub fn reconstruct_assistant(
 
     // The JS uses round 0 only when a tool event explicitly carries round 0.
     let first_round = u64::from(!by_round.contains_key(&0));
-    let max_round = by_round.keys().copied().max().unwrap_or(0).max(round_texts.len() as u64);
+    let max_round = by_round
+        .keys()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        .max(round_texts.len() as u64);
 
     let mut out = Vec::new();
     for round in first_round..=max_round {
@@ -191,8 +189,7 @@ pub fn reconstruct_assistant(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+    use {super::*, serde_json::json};
 
     #[test]
     fn a_plain_message_is_one_bubble() {
