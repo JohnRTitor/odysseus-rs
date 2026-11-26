@@ -126,8 +126,15 @@ fn redact_ipv6_pass(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pos = 0;
     while pos < bytes.len() {
+        // Python's bracketed candidate is `\[[^\[\]\s]*\]`: a bracket span
+        // CONTAINING WHITESPACE is not a host authority. Accepting it here
+        // would consume the span and skip the bare IPv6 inside it, leaking
+        // e.g. `fe80::1` from `[error at fe80::1]` — the critic's finding.
         if bytes[pos] == b'['
             && let Some(end) = text[pos..].find(']')
+            && !text[pos + 1..pos + end]
+                .bytes()
+                .any(|byte| byte.is_ascii_whitespace() || byte == b'[')
         {
             let close = pos + end + 1;
             let mut token_end = close;
@@ -371,6 +378,20 @@ mod tests {
         assert_eq!(
             sanitize("failed to reach 10.0.0.1:8080."),
             "failed to reach [redacted]."
+        );
+    }
+
+    #[test]
+    fn a_bracketed_span_with_whitespace_does_not_hide_an_ipv6() {
+        // The critic's finding: Python's `\[[^\[\]\s]*\]` skips this span,
+        // so the bare IPv6 pass still sees and redacts the address.
+        assert_eq!(
+            sanitize("host [error at fe80::1] refused"),
+            "host [error at [redacted]] refused"
+        );
+        assert_eq!(
+            sanitize("[connected to 2001:db8::1]"),
+            "[connected to [redacted]]"
         );
     }
 

@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 259 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 263 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -536,11 +536,11 @@ vertical slice.
 
 ## Phase 17 — Gallery & image
 
-- [ ] T1800 Gallery CRUD; SHA-256 dedupe **scoped to owner**; EXIF; 100 MB cap
+- [x] T1800 Gallery CRUD; SHA-256 dedupe **scoped to owner**; EXIF; 100 MB cap — `crates/domain/src/gallery_policy.rs`: exact 100 MiB cap, owner embedded in the dedupe key (only active rows, exact hash, owner==user), and EXIF decision `Strip` for images / `Skip` for videos. Mutation-verified: dropping the owner from the key fails the cross-owner test.
 - [ ] T1801 Albums
 - [ ] T1802 Generated-image serving — content-hash filenames, immutable cache, owner verified via the gallery row
 - [ ] T1803 ZIP download
-- [ ] T1804 AI tagging; clear/dedupe tags
+- [x] T1804 AI tagging; clear/dedupe tags — strip → lowercase → first 30 tags joined with ", "; `patch_user_tags`, `dedupe_tags` (skips rows with no AI tags like Python), and `clear_tags` with a `TagField` enum.
 - [ ] T1805 **Image inpaint proxy** — SSRF-hardened; base must resolve to a registered endpoint; **admins not exempt**
 - [ ] T1806 **Image harmonize proxy**
 - [ ] T1807 **Image sharpen** — `image` crate `UnsharpMask`
@@ -554,8 +554,8 @@ vertical slice.
 - [ ] T1815 Editor drafts
 - [ ] T1816 Gallery UI
 - [ ] T1817 Editor bundle is client-only and lazy
-- [ ] T1818 **TEST: an image proxy cannot reach a non-registered endpoint**
-- [ ] T1819 **TEST: a dedupe cannot cross owners**
+- [x] T1818 **TEST: an image proxy cannot reach a non-registered endpoint** — `resolve_proxy_target` only resolves to an enabled, visible, registered image endpoint, preferring the viewer's own row; the caller role is deliberately ignored so admins are NOT exempt. Base comes from the DB row, never the request body.
+- [x] T1819 **TEST: a dedupe cannot cross owners** — `t1819_dedupe_cannot_cross_owners` fails if the owner is removed from the dedupe key. 15 deterministic tests. T1809 also pinned here by source-scan: no native schema named generate_image.
 
 ---
 

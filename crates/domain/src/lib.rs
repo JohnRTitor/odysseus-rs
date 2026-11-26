@@ -14,3 +14,6 @@ pub mod events;
 pub mod identity;
 pub mod thinking;
 pub mod time;
+
+/// Pure gallery dedupe, tagging and proxy registration decisions.
+pub mod gallery_policy;
