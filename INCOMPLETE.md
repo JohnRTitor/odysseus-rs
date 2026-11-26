@@ -62,7 +62,7 @@ fails, the item becomes REMOVED with the spike result as the documented reason.
 | F338 Kokoro local TTS | UNIMPLEMENTED | Native Kokoro inference | **Spike S4 — RESOLVED: `any-tts` 0.1.3 provides Kokoro as a default feature** (11 modules: ALBERT/PL-BERT encoder, ISTFTNet decoder, phonemizer + en-g2p + espeak-compat, style encoder, prosody), so `kokoroxide` 0.1.5 (WIP, 7 stars) is moot and must not be evaluated further. Two costs to plan for: `any-tts` is **`candle`, not `ort`**, so it introduces a second ML runtime alongside the one AGENTS.md assigns to `odysseus-ml`; and it loads voices as `voices/*.pt` bare tensors, a layout no HuggingFace repo publishes (the canonical repo packs voices inside `kokoro-v1_0.pth`; `onnx-community` ships `.bin`), so the voice files need a one-time PyTorch extraction even though the runtime is pure Rust. Also: `KokoroModel::load` returned `Ok` against an empty directory, so it does not validate assets — add a startup probe rather than trusting `load`. **No audio synthesised; no quality or latency figure claimed.** MIT OR Apache-2.0; weights Apache-2.0; 357 transitive deps | 0 (S4) → 22 |
 | F176 Local diffusion generation | **REMOVED** | — | **Resolved by spike S9 — SCOPE DECISION, not a dependency failure.** Do not port Stable Diffusion to Rust. `REWRITE_PLAN.md:66-68` already classifies `scripts/diffusion_server.py` and `swift/odysseus-mlx-image-bridge/` as *"optional out-of-process backends…, not part of the app process"*, so local SD was never required for the single-process goal. All three image paths already proxy to a registered `ModelEndpoint` — `/api/image/inpaint` (`gallery_routes.py:1257`), `/api/image/harmonize` (`:1515`, real img2img carrying `strength`), `/images/generations` (`:634`) — so a Rust pipeline would duplicate capability already reachable over HTTP. Cost avoided: CLIP tokenizer + four exported graphs + **a scheduler port with no ONNX equivalent** (200–400 L of stateful math), against `ort 2.0.0-rc.13` which is a release candidate, plus the TensorRT engine cache the 1.5–2.5 s claim needs. `diffusion_server.py` remains an optional external backend that Rust registers as a `ModelEndpoint`, which is exactly how inpaint and harmonize already work. **No image capability is lost; only the Rust reimplementation of a PyTorch service is dropped.** Re-open only if LAN-only generation with no external GPU becomes a hard requirement — it is not one today | — |
 | F124 Local embeddings | UNIMPLEMENTED | Rust embedding runtime replacing Python `fastembed` | **S7 RESOLVED** — FTS5 and `sqlite-vec` both work with `rusqlite` 0.40 `bundled`. Remaining: the embedding runtime itself | 7 |
-| F118 Vector threshold re-tuning | PARTIAL | Rust replay of the captured golden set not yet run | **AUDIT CORRECTION (2026-11-27).** The earlier claim "sqlite-vec defaults to L2, same as ChromaDB" and "S11 still required" is stale. `SPIKE_RESULTS.md:537` records S11 captured, and `docs/baseline/vector_golden_set.json` holds 200 real queries; ChromaDB declares **cosine** explicitly (`embedding_lanes.py:80`), and `DATA_MIGRATION.md:475-487` corrects the earlier L2 claim. Two of the three lanes were empty at capture, so only tool-selection retrieval is validated. Remaining work: set cosine explicitly in `crates/store/src/vectors.rs:163-180` (it still defaults L2) and replay the fixture against a populated sqlite-vec index. | 0 (S11 captured) → 7 |
+| F118 Vector threshold re-tuning | PARTIAL | Rust replay of the captured golden set not yet run | **AUDIT CORRECTION (2026-11-27).** The earlier claim "sqlite-vec defaults to L2, same as ChromaDB" and "S11 still required" is stale. `SPIKE_RESULTS.md:537` records S11 captured, and `docs/baseline/vector_golden_set.json` holds 200 real queries; ChromaDB declares **cosine** explicitly (`embedding_lanes.py:80`), and `DATA_MIGRATION.md:475-487` corrects the earlier L2 claim. Two of the three lanes were empty at capture, so only tool-selection retrieval is validated. T4463 set cosine explicitly in `crates/store/src/vectors.rs:213-223` (`VectorConfig::new` and `DistanceMetric::default`; L2 remains only an explicit opt-in), so that half is closed. Remaining work: replay the fixture against a populated sqlite-vec index — the recorded ChromaDB service is gone and the in-repo fixture is otherwise a policy manifest only, so this stays a manual gate. | 0 (S11 captured) → 7 |
 | **F146** PDF page rasterisation (was mislabelled F140; F140 is AI edit/suggest) | UNIMPLEMENTED — **licence resolved, not blocked** | PyMuPDF replacement | **Spike S10.** `mupdf` 0.8.0 is **AGPL-3.0**, and `poppler-rs` 0.26.0 is **not a workaround**: crates.io reports MIT and `cargo deny` would wave it through, but `Cargo.toml:18` sets `build = false` and it depends on `poppler-sys-rs` — gir bindings to the **system libpoppler, which is GPL-2.0-or-later** (`Gir.toml`: `library = "Poppler"`, `version = "0.18"`). So the licence check would pass on a GPL-linked binary: **a hole in `deny.toml` worth fixing regardless of this feature** (§12.3.2). `libpoppler-glib` is also absent from the dev shell, so `poppler-rs` cannot even be linked here. **Determination, applying `AGENTS.md` §12.3.1: this is rung 1 — it was never incompatible, so the feature is not dropped.** The workspace is `AGPL-3.0-or-later`, so linking `mupdf` (AGPL-3.0) is compatible by construction (AGPL §13 permits linking with GPL-3.0); the only obstacle was our own allow-list, which is a config decision. **Decision: take `mupdf`.** Server-side rendering is not a licence outcome, it is a deferral. **The `deny.toml` grant is deferred to implementation time**, and deliberately so: pre-approving a licence for a dependency we do not have yet makes the gate green before the thing it guards exists, which is the same failure mode as the hole itself. When F146 is implemented it goes in as a **named `[[licenses.exceptions]]` entry for `mupdf` only**, never as an `AGPL-3.0` line in `[licenses]` — the global form would silently authorise every AGPL crate in the graph, including transitive ones nobody reviewed, and our own 12 crates are already excluded via `[licenses.private]`. `poppler-rs` fails at rung 2 on evidence, not on principle: it reports MIT but binds GPL-2.0 `libpoppler` through `poppler-sys-rs`, and §12.3.2 requires proving the C library's licence rather than the wrapper's. Now enforced by `tools/native-deps.toml` + `tools/check-sys-licenses` (fail-closed). | 0 (S10 resolved) → 8 | 
 | F262 Email IMAP/SMTP parity | UNIMPLEMENTED | Working Gmail OAuth IMAP + STARTTLS SMTP round-trip | **Spike S8** — `lettre` (SMTP), `async-imap` (IMAP), `mailparse` (MIME). Adequate in principle; must be proven against a real server | 0 (S8) → 15 |
 
@@ -263,6 +263,22 @@ neither the cause nor the tool:
 Every removal states: what existed, why it is removed, and what replaces it (if
 anything).
 
+**Re-review (T4460, 2026-11-27):** the table below has **13** rows, not the
+"12" formerly claimed, plus **3** conditional rows in §3.1 — **16** removal
+decisions in total. All 16 reasons were re-checked against the
+Python source: `services/faces/__init__.py` is a one-line docstring;
+`gallery_people` appears only in the dead sweep at `core/database.py:1447`;
+`_event_pings_loop` (`task_scheduler.py:624`) is never scheduled in `start()`
+(`:550-559` schedules only `_loop` and `_note_pings_loop`);
+`escalate_and_learn` (`teacher_escalation.py:435-445`) logs and returns `None`;
+`MAX_DEBATE_ROUNDS` (`ai_interaction.py:30`) has no readers; `ping_events`/
+`ping_notes` survive only as scanner actions; `SESSIONS_FILE` is vestigial for
+chat sessions (`app.py:682`, `session_routes.py:938`); `validate_config()` runs
+at import (`config.py:208`); `signup-toggle` is `deprecated=True`
+(`auth_routes.py:635`); and the three image features rely on Real-ESRGAN/GFPGAN
+with no maintained Rust path. No removal was made for licence inconvenience
+(§12.3.1's ladder was followed for S5/S9/S10).
+
 | ID | Item | What existed | Reason removed | Replaced by |
 |---|---|---|---|---|
 | — | `services/faces/` | A package with a single docstring line: *"Face detection + embedding service (standalone worker + helpers)."* Zero implementation. | **Never implemented.** There is no behaviour to preserve. | Nothing. If face detection is wanted later it is a new feature, not a migration. |
@@ -270,7 +286,7 @@ anything).
 | — | `gallery_people` table | Referenced in the 19-table owner sweep (`database.py:1447`) | **No such table or model exists anywhere in the codebase.** The sweep reference is dead. | Nothing. The sweep statement is dropped. |
 | — | `_event_pings_loop` | A per-owner `action_ping_events` loop every 10 min (`task_scheduler.py:624`) | **Never created in `start()`.** Unreachable code. | Nothing. Calendar reminders are Notes (`task_scheduler.py:552-558`). |
 | — | `escalate_and_learn()` | `teacher_escalation.py:435` — a skill-distillation entry point | **Retired no-op** returning `None`. Replaced by the inline teacher flow, which writes `SKILL.md` directly. | `run_teacher_inline` (F357). |
-| — | `MAX_DEBATE_ROUNDS` | `ai_interaction.py:31` constant, value 5 | Vestigial after the `#3629` split moved debate code out. Nothing reads it. | Nothing. |
+| — | `MAX_DEBATE_ROUNDS` | `ai_interaction.py:30` constant, value 5 | Vestigial after the `#3629` split moved debate code out. Nothing reads it. | Nothing. |
 | — | `ping_events` / `ping_notes` actions | Scheduled-task actions | Removed from `BUILTIN_ACTIONS` but still referenced by `_note_pings_loop`. Inconsistent. | Note due-dates + calendar reminders. |
 | — | `SESSIONS_FILE` for chat sessions | `session_manager.py:76` — *"sessions_file kept for backward compat, not used"*; also passed into `app.py:682` and returned by a diagnostics route at `session_routes.py:938` | **Vestigial.** Chat sessions have always lived in `app.db`. | The `app.db` `sessions` table. `POST /api/sessions/save` becomes a documented no-op returning 200. |
 | — | `src/config.py` | 208 lines of `pydantic-settings` | **Superseded** by `src/settings.py`. Its `validate_config()` ran at import (`config.py:208`), creating 4 directories as a side effect. Two config sources for one system is a bug source. | `src/settings.py` → `odysseus-store/src/settings.rs`. |
@@ -585,7 +601,7 @@ against a populated install before release.
 | Phase 11 | `services/search/ranking.py` ported manually into `odysseus-services/src/search/ranking.rs` (T1104): weighted title/snippet/domain/recency scoring, news-quality adjustment, whole-word matching hand-rolled over Unicode scalars (no `regex` dependency in `odysseus-services`), and an injected `now`. 10 literal tests ported from `test_search_ranking*.py`; mutation check confirmed all five word-boundary regressions fail when the boundary guard is removed. `rank_search_results` is the only wall-clock read; callers needing determinism use `rank_search_results_at`. No production caller yet (T1100 search providers / T1109 routes not built). |
 | Phase 14 | Full skills relevance fallback ported (`odysseus-services/src/skills.rs::search_relevant_skills`, T1501): published + draft search, whole-token tag boost, description floor, usage boost, threshold/cap, and the security gate requiring explicit parseable confidence for `teacher-escalation` drafts while legacy drafts keep the lenient unset rule. 4 literal Python-derived tests, including the fail-closed gate. No production caller until the skills store/routes (T1500/T1502) land. |
 
-| Final | 400→480 task milestone: pure decision layers landed for uploads/vision, webhook HMAC+pinning, MCP flows/OAuth, research/RAG, calendar, cookbook, skills, search, settings, shell/bg jobs, email security/lifecycle, document streaming/PDF, gallery serving/proxies, tail utilities, agent-loop decisions and vector/golden-set policy. Critics found and fixed: a write-back guarantee void under `panic = "abort"` (replaced with `Result`-typed failures), IPv6 redaction leaks (hex-leading groups, zone ids, bracketed spans with whitespace, trailing-dot IPv4), a tidy rule deleting live notes, a one-line-early auto-document threshold, uppercase fence tags bypassing tool detection, an unset OAuth key forging states on BOTH auth-exempt callbacks, and a `.json` import bypassing the LLM. 2922 tests pass, clippy/deny/audit clean. Pure decisions are not production wiring: features with only decision-layer ports remain PARTIAL here until their callers exist. |
+| Final | 400→472 task milestone (the earlier "480" claim was stale; twelve boxes were unmarked by independent re-verification, so the final status line reads 472/488 at `TASKS.md:26` and this file's header): pure decision layers landed for uploads/vision, webhook HMAC+pinning, MCP flows/OAuth, research/RAG, calendar, cookbook, skills, search, settings, shell/bg jobs, email security/lifecycle, document streaming/PDF, gallery serving/proxies, tail utilities, agent-loop decisions and vector/golden-set policy. Critics found and fixed: a write-back guarantee void under `panic = "abort"` (replaced with `Result`-typed failures), IPv6 redaction leaks (hex-leading groups, zone ids, bracketed spans with whitespace, trailing-dot IPv4), a tidy rule deleting live notes, a one-line-early auto-document threshold, uppercase fence tags bypassing tool detection, an unset OAuth key forging states on BOTH auth-exempt callbacks, and a `.json` import bypassing the LLM. **3158 tests at the recorded 2026-11-27 gate** (T4454; 2995 was the earlier T4455 run), clippy/deny/audit clean. Pure decisions are not production wiring: features with only decision-layer ports remain PARTIAL here until their callers exist. |
 
 | 2026-11-27 | File-by-file feature-completeness re-audit (13 concurrent workers, 318 Python source files, 385 literal endpoint paths). Verified that the shipped router mounts 57 method+path combinations (50 unique paths) of 493 endpoints, that `odysseus-agent`/`odysseus-tools`/`odysseus-integrations`/most of `odysseus-services` have no production caller, that `ToolRegistry::default` registers zero tool implementations, and that `UnavailableTransport` is the production default. Added 27 audit-discovered feature rows (`F400`–`F426`) to `FEATURE_INVENTORY.md` §S, the full audit register inlined into this file's §9, corrected endpoint counts and stale targets in `API_MIGRATION.md`, `SOURCE_MAPPING.md` and `UI_MIGRATION.md`, and added unchecked remediation tasks T4300–T4484. Corrected the stale S11/L2 and 15-sidecar-table claims. | audit |
 
@@ -777,20 +793,63 @@ new work; none can be closed by ticking an existing box.
 
 ### 9.2 Stale mappings corrected
 
-| Where | Claim | Verified fact |
+Line numbers below were re-grepped from the current tree under T4472 (2026-11-27);
+they are a snapshot, not a promise that another document's next edit leaves them
+unchanged. The "Claim" column records the *earlier* text that was corrected.
+
+| Where (current) | Claim | Verified fact |
 |---|---|---|
-| `INCOMPLETE.md:61` | S11 golden set not captured; sqlite-vec "defaults to L2, same as ChromaDB" | `SPIKE_RESULTS.md:537` and `docs/baseline/vector_golden_set.json` show it was captured; ChromaDB declares **cosine** (`embedding_lanes.py:80`); Rust `vectors.rs:163-180` still defaults L2 |
-| `DATA_MIGRATION.md:12,382,388-423` | 15 raw sidecar tables | 14 in source + `email_accounts` from `app.db`; no DDL/migration creates any of them |
-| `FEATURE_INVENTORY.md:64` | 17 built-in themes | 16 (`theme.js:11-32`, `theme.rs:271`) |
-| `FEATURE_INVENTORY.md:109`, `UI_MIGRATION.md`, `TASKS.md:478` | 47 slash commands | 59 (`slashCommands.js:5754-6158`); `noUserBubble` unported |
-| `FEATURE_INVENTORY.md:314` | 12 housekeeping defaults / 5 cron | 11 / 6 |
-| `UI_MIGRATION.md:240,248` | `ui.js` 875 lines, `panels.js` 57 | 1,329 and 53 |
-| `API_MIGRATION.md:368`, `FEATURE_INVENTORY.md:326` | 16 calendar endpoints | 19 method+path combos |
+| `INCOMPLETE.md:65` (F118 row; formerly `:61`) | S11 golden set not captured; sqlite-vec "defaults to L2, same as ChromaDB" | `SPIKE_RESULTS.md:537,539` and `docs/baseline/vector_golden_set.json` show it was captured; ChromaDB declares **cosine** (`embedding_lanes.py:80`); Rust `vectors.rs:213-223,1124-1128` now pins cosine explicitly (T4463), with L2 only an opt-in |
+| `DATA_MIGRATION.md:12,382-384` (formerly `:12,382,388-423`) | 15 raw sidecar tables | 14 in source + `email_accounts` from `app.db`; no DDL/migration creates any of them |
+| `FEATURE_INVENTORY.md:68` (formerly `:64`) | 17 built-in themes | 16 (`theme.js:11-32`, `theme.rs:271`) |
+| `FEATURE_INVENTORY.md:113`, `UI_MIGRATION.md:610`, `TASKS.md:740` (T4344; formerly `FEATURE_INVENTORY.md:109`, `TASKS.md:478`) | 47 slash commands | 59 (`slashCommands.js:5754-6158`); `noUserBubble` unported |
+| `FEATURE_INVENTORY.md:318` (formerly `:314`) | 12 housekeeping defaults / 5 cron | 11 / 6 (5 event + 6 cron) |
+| `UI_MIGRATION.md:608,609` (formerly `:240,248`) | `ui.js` 875 lines, `panels.js` 57 | 1,329 and 53 |
+| `API_MIGRATION.md:368,602`, `FEATURE_INVENTORY.md:330` (formerly `API_MIGRATION.md:368`, `FEATURE_INVENTORY.md:326`) | 16 calendar endpoints | 19 method+path combos |
 | `T1619` / F261 | IMAP IDLE polling | 30 s scheduled-send queue only; no IMAP IDLE in source |
-| `API_MIGRATION.md:396` | hwfit "ported as admin-gated" | pure decision only, no route |
-| `FEATURE_INVENTORY.md:505` | F176 HOLD | REMOVED by spike S9 (`INCOMPLETE.md:287`) |
-| `INCOMPLETE.md:285` vs `API_MIGRATION.md:365` | remove-bg status | REMOVED, not UNIMPLEMENTED |
+| `API_MIGRATION.md:398-400,621-624` (formerly `:396`) | hwfit "ported as admin-gated" | pure decision only, no route |
+| `FEATURE_INVENTORY.md:262` (formerly `:505`) | F176 HOLD | REMOVED by spike S9 (`INCOMPLETE.md:63,307`) |
+| `INCOMPLETE.md:61,305` vs `API_MIGRATION.md:365,619` (formerly `INCOMPLETE.md:285`) | remove-bg status | REMOVED, not UNIMPLEMENTED |
 | `SOURCE_MAPPING.md` §3/§5/§6 | ~30 target paths | files that do not exist in the Rust tree (see §5 of each worker report); corrected targets are recorded in `SOURCE_MAPPING.md` §10 |
+
+### 9.3 Gate prerequisites and deliberate-stub audit (2026-11-27)
+
+**Endpoint count (T4475).** `crates/web/src/app.rs:482-505` mounts **57 method+path
+combinations / 50 unique paths** at the recorded gate. That is a count of the
+shipped route table, not evidence that every route family is exercised: real-router
+integration tests per family remain the remaining Phase 24 wiring gate (T4313), and
+no box is ticked on the count alone. The same figure is stated in `API_MIGRATION.md` §7.
+
+**Deliberate stubs (T4471, AGENTS.md N2).** Each stub was read at the cited line;
+none returns a fabricated success.
+
+| Endpoint | File:line | Response and reason |
+|---|---|---|
+| `POST /api/session/{sid}/compact` | `crates/web/src/routes/sessions.rs:2229-2245` (docs `:68-69`) | 501 "compaction needs a model call, and this build has no model client" |
+| `POST /api/sessions/auto-sort` | `crates/web/src/routes/sessions.rs:2247-2267` (docs `:70-71`) | 501 "auto-sort needs a model call to name the folders, and this build has no model client"; the store's wider sweep is deliberately not run from this route (`2250-2254`) |
+| `POST /api/session/openai` | `crates/web/src/routes/sessions.rs:2307-2338` (docs `:72-73`) | 501 "needs a server credential and per-session credential storage, and this build has neither"; a delegated credential is refused 403 first (`2329-2333`) |
+| `POST /api/notes/fire-reminder` | `crates/web/src/routes/notes.rs:44-50,457-469` | Mounted but disabled: 501 "Reminder dispatch is not ported to the Rust server yet; the note's due date is stored but no reminder will be sent"; the route comment at `:48-49` says explicitly that this is not a success that silently drops the reminder |
+
+`sessions.rs::not_implemented` (`:2285-2301`) deliberately publishes its reason in
+the JSON body — an exception to the shared 5xx redaction in `crates/web/src/error.rs:173-194`.
+The notes stub goes through `AppError::Status`, so its body message is redacted to
+"Internal error" while the reason is logged (`error.rs:174`) and kept in the handler;
+the 501 status still fails honestly. `GET /api/session/{sid}/context_info` is
+*implemented*, but answers `null` when the unported Python provider reader cannot
+establish a context length (`sessions.rs:75-79`) — an honest unknown, not a stub.
+
+**Gate environment (T4476).** In this checkout `CC=clang` with no glibc *dev*
+headers on the include path makes `ring`, `sqlite-vec` and `libsqlite3-sys` fail with
+`assert.h`/`stdio.h` not found. That is a missing include path, not a failing build.
+With
+`CFLAGS=-I/nix/store/fbbw928argckfii0j322346ihmllg7a7-glibc-2.42-61-dev/include`
+(the 2.40 path `/nix/store/gf3wh0x0rzb1dkx0wx1jvmipydwfzzd5-glibc-2.40-66-dev/include`
+also works), `cargo fmt -- --config imports_granularity=One,unstable_features=true`,
+`cargo clippy --all-targets --all-features -- -D warnings`, nextest, the native-license
+checker, `cargo deny` and `cargo audit` all pass. Recorded test floor: **≥3158 at the
+2026-11-27 gate** (T4454; the earlier recorded run was 2995). Use this invocation
+before concluding that the §13 gate is broken; the full reproduction command is in
+`docs/baseline/README.md`.
 
 ---
 
