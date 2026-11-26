@@ -12,6 +12,7 @@ pub mod markdown;
 pub mod models;
 pub mod composer;
 pub mod stream_state;
+pub mod transcript;
 pub mod pwa;
 pub mod sessions;
 pub mod theme;
