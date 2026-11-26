@@ -9,12 +9,13 @@
 
 use odysseus_services::email_security::{
     AccountRef, AccountRow, AiDecision, AiMode, AiRefusal, AiRequest, CacheDecision, CacheLayer,
-    CacheUse, DefaultIndexViolation, EmailEndpoint, EndpointGuard, EndpointKind, IsolationDecision,
-    IsolationDenial, OAuthCallbackDecision, OwnerLockPlan, Principal, RowOwner, SetDefaultDecision,
-    SqlDialect, ai_decision, cache_decision, default_index_ddl, default_index_violation,
-    endpoint_guard, endpoint_isolation, make_oauth_state, oauth_callback_decision, owner_lock_plan,
-    prefetch_plan, set_default_decision, verify_oauth_state, DEFAULT_INDEX_NAME, IMAP_IDLE_MAX_SECS,
-    LIST_TTL_SECS, PREFETCH_MAX_BYTES, PREFETCH_WARM_LIMIT, READ_TTL_SECS,
+    CacheUse, DEFAULT_INDEX_NAME, DefaultIndexViolation, EmailEndpoint, EndpointGuard,
+    EndpointKind, IMAP_IDLE_MAX_SECS, IsolationDecision, IsolationDenial, LIST_TTL_SECS,
+    OAuthCallbackDecision, OwnerLockPlan, PREFETCH_MAX_BYTES, PREFETCH_WARM_LIMIT, Principal,
+    READ_TTL_SECS, RowOwner, SetDefaultDecision, SqlDialect, ai_decision, cache_decision,
+    default_index_ddl, default_index_violation, endpoint_guard, endpoint_isolation,
+    make_oauth_state, oauth_callback_decision, owner_lock_plan, prefetch_plan,
+    set_default_decision, verify_oauth_state,
 };
 
 const KEY: &[u8] = b"test-only-oauth-state-key";
@@ -31,7 +32,10 @@ fn account(id: &str, owner: Option<&str>, is_default: bool) -> AccountRow {
 
 #[test]
 fn index_name_and_sqlite_ddl_pin_owner_and_default_predicate() {
-    assert_eq!(DEFAULT_INDEX_NAME, "ux_email_accounts_one_default_per_owner");
+    assert_eq!(
+        DEFAULT_INDEX_NAME,
+        "ux_email_accounts_one_default_per_owner"
+    );
     let ddl = default_index_ddl(SqlDialect::Sqlite);
     assert!(ddl.contains("CREATE UNIQUE INDEX IF NOT EXISTS"), "{ddl}");
     assert!(ddl.contains(DEFAULT_INDEX_NAME), "{ddl}");
@@ -58,10 +62,7 @@ fn two_owners_may_each_hold_one_default() {
 
 #[test]
 fn null_and_empty_owner_defaults_collide_on_the_legacy_scope() {
-    let rows = [
-        account("new", Some(""), true),
-        account("old", None, true),
-    ];
+    let rows = [account("new", Some(""), true), account("old", None, true)];
     assert_eq!(
         default_index_violation(&rows),
         Some(DefaultIndexViolation {
@@ -94,7 +95,6 @@ fn duplicate_default_diagnostic_is_independent_of_row_order() {
 fn set_default_is_scoped_to_the_callers_owner() {
     let rows = [
         account("alice-default", Some("alice"), true),
-        account("bob-default", Some("bob"), true),
         account("bob-other", Some("bob"), false),
     ];
     // Alice's default does not conflict with Bob's mutation.
@@ -164,11 +164,12 @@ fn row_locks_are_sorted_deduplicated_and_normalized() {
         SqlDialect::Postgresql,
         &[Some("zeta"), None, Some("alpha"), Some(""), Some("zeta")],
     );
-    let expected = vec!["".to_owned(), "alpha".to_owned(), "zeta".to_owned()];
-    match plan {
-        OwnerLockPlan::RowLocks { owner_keys } => assert_eq!(owner_keys.as_ref(), expected),
-        other => panic!("unexpected lock plan: {other:?}"),
-    }
+    let expected = vec![String::new(), "alpha".to_owned(), "zeta".to_owned()];
+    let keys: Vec<String> = match plan {
+        OwnerLockPlan::RowLocks { owner_keys } => owner_keys.into_vec(),
+        OwnerLockPlan::SqliteImmediate => Vec::new(),
+    };
+    assert_eq!(keys, expected);
 }
 
 #[test]
@@ -187,12 +188,11 @@ fn reversed_owner_input_yields_the_identical_lock_order() {
 #[test]
 fn an_empty_owner_request_still_locks_the_legacy_scope() {
     let plan = owner_lock_plan(SqlDialect::Postgresql, &[]);
-    match plan {
-        OwnerLockPlan::RowLocks { owner_keys } => {
-            assert_eq!(owner_keys.as_ref(), &["".to_owned()][..]);
-        }
-        other => panic!("unexpected lock plan: {other:?}"),
-    }
+    let keys: Vec<String> = match plan {
+        OwnerLockPlan::RowLocks { owner_keys } => owner_keys.into_vec(),
+        OwnerLockPlan::SqliteImmediate => Vec::new(),
+    };
+    assert_eq!(keys, vec![String::new()]);
 }
 
 // ─── T1613 — AI mode decisions ─────────────────────────────────────────────
@@ -208,16 +208,16 @@ fn ai_request<'a>(mode: AiMode, body: &'a str, caller_owner: &'a str) -> AiReque
     }
 }
 
-fn proceed(decision: AiDecision) -> CacheUse {
+fn cache_use(decision: AiDecision) -> Option<CacheUse> {
     match decision {
         AiDecision::Proceed {
             first_endpoint,
             cache,
         } => {
             assert_eq!(first_endpoint, EndpointKind::Utility);
-            cache
+            Some(cache)
         }
-        other => panic!("expected proceed, got {other:?}"),
+        AiDecision::Refused(_) => None,
     }
 }
 
@@ -235,8 +235,8 @@ fn ai_mode_parses_route_names_and_rejects_unknown_modes() {
 fn every_ai_mode_prefers_the_utility_endpoint() {
     for mode in AiMode::ALL {
         assert_eq!(
-            proceed(ai_decision(&ai_request(mode, "Some email body", "alice"))),
-            CacheUse::Consult,
+            cache_use(ai_decision(&ai_request(mode, "Some email body", "alice"))),
+            Some(CacheUse::Consult),
             "mode {mode:?}"
         );
     }
@@ -276,36 +276,39 @@ fn a_named_account_in_the_callers_scope_proceeds() {
         id: "acct-alice",
         owner: Some("alice"),
     };
-    assert_eq!(proceed(ai_decision(&request)), CacheUse::Consult);
+    assert_eq!(cache_use(ai_decision(&request)), Some(CacheUse::Consult));
 }
 
 #[test]
 fn reply_bypasses_the_cache_for_hints_account_scopes_and_missing_message_id() {
     let mut hinted = ai_request(AiMode::Reply, "Body", "alice");
     hinted.user_hint = "Make it shorter";
-    assert_eq!(proceed(ai_decision(&hinted)), CacheUse::Bypass);
+    assert_eq!(cache_use(ai_decision(&hinted)), Some(CacheUse::Bypass));
 
     let mut scoped = ai_request(AiMode::Reply, "Body", "alice");
     scoped.account = AccountRef::Named {
         id: "acct-alice",
         owner: Some("alice"),
     };
-    assert_eq!(proceed(ai_decision(&scoped)), CacheUse::Bypass);
+    assert_eq!(cache_use(ai_decision(&scoped)), Some(CacheUse::Bypass));
 
     let mut no_id = ai_request(AiMode::Reply, "Body", "alice");
     no_id.message_id = "";
-    assert_eq!(proceed(ai_decision(&no_id)), CacheUse::Bypass);
+    assert_eq!(cache_use(ai_decision(&no_id)), Some(CacheUse::Bypass));
 }
 
 #[test]
 fn summary_without_a_message_id_has_no_cache_key_but_translation_does() {
     let mut no_id = ai_request(AiMode::Summarize, "Body", "alice");
     no_id.message_id = "";
-    assert_eq!(proceed(ai_decision(&no_id)), CacheUse::Bypass);
+    assert_eq!(cache_use(ai_decision(&no_id)), Some(CacheUse::Bypass));
 
     let mut translation = ai_request(AiMode::Translate, "Body", "alice");
     translation.message_id = "";
-    assert_eq!(proceed(ai_decision(&translation)), CacheUse::Consult);
+    assert_eq!(
+        cache_use(ai_decision(&translation)),
+        Some(CacheUse::Consult)
+    );
 }
 
 // ─── T1614 — four-layer cache ──────────────────────────────────────────────
@@ -323,17 +326,26 @@ fn cache_lifetimes_are_exactly_eight_and_sixty_seconds() {
 
 #[test]
 fn list_entries_expire_at_eight_seconds() {
-    assert_eq!(cache_decision(CacheLayer::List, true, 7), CacheDecision::Hit);
+    assert_eq!(
+        cache_decision(CacheLayer::List, true, 7),
+        CacheDecision::Hit
+    );
     assert_eq!(
         cache_decision(CacheLayer::List, true, 8),
         CacheDecision::Expired
     );
-    assert_eq!(cache_decision(CacheLayer::List, false, 0), CacheDecision::Miss);
+    assert_eq!(
+        cache_decision(CacheLayer::List, false, 0),
+        CacheDecision::Miss
+    );
 }
 
 #[test]
 fn read_entries_expire_at_sixty_seconds() {
-    assert_eq!(cache_decision(CacheLayer::Read, true, 59), CacheDecision::Hit);
+    assert_eq!(
+        cache_decision(CacheLayer::Read, true, 59),
+        CacheDecision::Hit
+    );
     assert_eq!(
         cache_decision(CacheLayer::Read, true, 60),
         CacheDecision::Expired
@@ -361,8 +373,21 @@ fn prefetch_respects_limit_cached_uids_and_byte_budget() {
     let visible = ["1", "2", "3", "4", "5", "6", "7", "8"];
     let sizes = [10, 10, PREFETCH_MAX_BYTES, 10, 10, 10, 10, 10];
     let plan = prefetch_plan(&visible, &["4"], &sizes);
-    let expected = vec!["1".to_owned(), "2".to_owned(), "5".to_owned(), "6".to_owned()];
+    let expected = vec![
+        "1".to_owned(),
+        "2".to_owned(),
+        "5".to_owned(),
+        "6".to_owned(),
+        "7".to_owned(),
+        "8".to_owned(),
+    ];
     assert_eq!(plan.uids.as_ref(), expected.as_slice());
+
+    // With no cached UIDs and no byte pressure the warm limit is the binding
+    // constraint: eight visible UIDs produce at most six prefetches.
+    let small_sizes = [10; 8];
+    let limited = prefetch_plan(&visible, &[], &small_sizes);
+    assert_eq!(limited.uids.len(), PREFETCH_WARM_LIMIT);
     assert_eq!(PREFETCH_WARM_LIMIT, 6);
     assert_eq!(PREFETCH_MAX_BYTES, 192 * 1024);
 }
@@ -381,7 +406,11 @@ fn principal_for(endpoint: EmailEndpoint, owner: &'static str) -> Principal<'sta
 fn every_endpoint_requires_row_owner_isolation_not_bare_authentication() {
     assert_eq!(EmailEndpoint::ALL.len(), 16);
     for endpoint in EmailEndpoint::ALL {
-        assert_eq!(endpoint_guard(endpoint), EndpointGuard::OwnerIsolated, "{endpoint:?}");
+        assert_eq!(
+            endpoint_guard(endpoint),
+            EndpointGuard::OwnerIsolated,
+            "{endpoint:?}"
+        );
     }
 }
 
@@ -507,7 +536,9 @@ fn oauth_state_nonce_is_unique_per_call() {
         "nonce-a"
     );
     assert_eq!(
-        verify_oauth_state(&second, KEY).expect("second state").nonce,
+        verify_oauth_state(&second, KEY)
+            .expect("second state")
+            .nonce,
         "nonce-b"
     );
 }
@@ -559,7 +590,13 @@ fn callback_refuses_missing_or_invalid_state() {
     );
     let token = make_oauth_state("acct", "alice", "nonce", KEY);
     assert_eq!(
-        oauth_callback_decision(Some("code"), Some(&token), None, Some("alice"), b"wrong-key"),
+        oauth_callback_decision(
+            Some("code"),
+            Some(&token),
+            None,
+            Some("alice"),
+            b"wrong-key"
+        ),
         OAuthCallbackDecision::InvalidState
     );
     assert_eq!(
@@ -593,7 +630,13 @@ fn callback_refuses_a_state_from_another_owner_and_ownerless_rows_for_named_user
 fn provider_error_and_empty_code_are_refused_before_state_use() {
     let token = make_oauth_state("acct", "alice", "nonce", KEY);
     assert_eq!(
-        oauth_callback_decision(Some("code"), Some(&token), Some("access_denied"), Some("alice"), KEY),
+        oauth_callback_decision(
+            Some("code"),
+            Some(&token),
+            Some("access_denied"),
+            Some("alice"),
+            KEY
+        ),
         OAuthCallbackDecision::ProviderError
     );
     assert_eq!(

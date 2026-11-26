@@ -730,6 +730,66 @@ fn keeper_score(task: &ExistingHousekeeping, default: &HousekeepingDefault) -> (
     )
 }
 
+fn normalize_keeper(
+    task: &ExistingHousekeeping,
+    default: &HousekeepingDefault,
+    prefs: UserTaskPrefs,
+    steps: &mut Vec<ReconcileStep>,
+) {
+    if default.legacy_names.contains(&task.name.as_str()) {
+        steps.push(ReconcileStep::Rename {
+            id: task.id.clone(),
+            to: default.name,
+        });
+    }
+    if let HousekeepingTrigger::Schedule { cron } = default.trigger
+        && task.schedule.as_deref() == Some("cron")
+        && default
+            .old_cron_expressions
+            .iter()
+            .any(|old| task.cron_expression.as_deref() == Some(*old))
+    {
+        steps.push(ReconcileStep::MigrateCron {
+            id: task.id.clone(),
+            to: cron,
+        });
+    }
+    if task.trigger_kind != default.trigger.kind() {
+        steps.push(ReconcileStep::NormalizeTrigger {
+            id: task.id.clone(),
+            to: default.trigger.kind(),
+        });
+    } else if let HousekeepingTrigger::Event { event, count } = default.trigger
+        && (task.trigger_event.as_deref() != Some(event) || task.trigger_count != count)
+    {
+        steps.push(ReconcileStep::NormalizeTrigger {
+            id: task.id.clone(),
+            to: TriggerKind::Event,
+        });
+    }
+    let desired = reconciled_status(default, task.status, prefs);
+    if desired != task.status {
+        steps.push(ReconcileStep::SetStatus {
+            id: task.id.clone(),
+            status: desired,
+        });
+    }
+    if task.notifications_enabled {
+        steps.push(ReconcileStep::DisableNotifications {
+            id: task.id.clone(),
+        });
+    }
+    if task
+        .output_target
+        .as_deref()
+        .is_none_or(|target| target == "session")
+    {
+        steps.push(ReconcileStep::SetOutputTargetNone {
+            id: task.id.clone(),
+        });
+    }
+}
+
 /// Plans every `ensure_defaults` write in a deterministic order.
 ///
 /// Retirements come first, then duplicate removal, then normalisation of the
@@ -776,62 +836,7 @@ pub fn reconcile_housekeeping(
         let Some(task) = kept.iter().find(|task| task.action == default.action) else {
             continue;
         };
-        if default
-            .legacy_names
-            .iter()
-            .any(|legacy| *legacy == task.name)
-        {
-            steps.push(ReconcileStep::Rename {
-                id: task.id.clone(),
-                to: default.name,
-            });
-        }
-        if let HousekeepingTrigger::Schedule { cron } = default.trigger
-            && task.schedule.as_deref() == Some("cron")
-            && default
-                .old_cron_expressions
-                .iter()
-                .any(|old| task.cron_expression.as_deref() == Some(*old))
-        {
-            steps.push(ReconcileStep::MigrateCron {
-                id: task.id.clone(),
-                to: cron,
-            });
-        }
-        if task.trigger_kind != default.trigger.kind() {
-            steps.push(ReconcileStep::NormalizeTrigger {
-                id: task.id.clone(),
-                to: default.trigger.kind(),
-            });
-        } else if let HousekeepingTrigger::Event { event, count } = default.trigger {
-            if task.trigger_event.as_deref() != Some(event) || task.trigger_count != count {
-                steps.push(ReconcileStep::NormalizeTrigger {
-                    id: task.id.clone(),
-                    to: TriggerKind::Event,
-                });
-            }
-        }
-        let desired = reconciled_status(default, task.status, prefs);
-        if desired != task.status {
-            steps.push(ReconcileStep::SetStatus {
-                id: task.id.clone(),
-                status: desired,
-            });
-        }
-        if task.notifications_enabled {
-            steps.push(ReconcileStep::DisableNotifications {
-                id: task.id.clone(),
-            });
-        }
-        if task
-            .output_target
-            .as_deref()
-            .is_none_or(|target| target == "session")
-        {
-            steps.push(ReconcileStep::SetOutputTargetNone {
-                id: task.id.clone(),
-            });
-        }
+        normalize_keeper(task, default, prefs, &mut steps);
     }
 
     for default in HOUSEKEEPING_DEFAULTS {
@@ -971,7 +976,6 @@ pub struct ShellAuthorization {
 /// Returns [`ShellRefusal::NonAdmin`] for an unauthenticated, bearer-only or
 /// non-admin caller when auth is configured, and [`ShellRefusal::CrossSite`]
 /// for a cross-site browser request from an authorised caller.
-#[must_use]
 pub fn authorize_shell(input: &ShellGateInput) -> Result<ShellAuthorization, ShellRefusal> {
     let admin = !input.auth_configured
         || matches!(
@@ -1050,7 +1054,7 @@ pub struct ShellPlan {
 impl ShellPlan {
     /// Plans a one-shot exec. Exec is always plain piping.
     #[must_use]
-    pub fn exec_plan(_auth: ShellAuthorization, request: ShellRequest) -> Self {
+    pub fn exec_plan(_auth: ShellAuthorization, request: &ShellRequest) -> Self {
         Self {
             command: request.command.trim().to_owned(),
             timeout: resolve_timeout(request.timeout, EXEC_TIMEOUT_SECS),
@@ -1060,15 +1064,14 @@ impl ShellPlan {
 
     /// Plans an SSE stream, selecting the backend for this host.
     #[must_use]
-    pub fn stream_plan(_auth: ShellAuthorization, os: HostOs, request: ShellRequest) -> Self {
+    pub fn stream_plan(_auth: ShellAuthorization, os: HostOs, request: &ShellRequest) -> Self {
         let backend = match (os, request.use_tmux, request.use_pty) {
             (_, true, _) => match os {
                 HostOs::Windows => StreamBackend::WindowsDetached,
                 HostOs::Posix => StreamBackend::Tmux,
             },
             (HostOs::Posix, false, true) => StreamBackend::Pty,
-            (HostOs::Windows, false, _) => StreamBackend::Pipe,
-            (HostOs::Posix, false, false) => StreamBackend::Pipe,
+            (HostOs::Windows, false, _) | (HostOs::Posix, false, false) => StreamBackend::Pipe,
         };
         Self {
             command: request.command.trim().to_owned(),
@@ -1457,9 +1460,9 @@ pub enum TaskUiEvent {
 #[must_use]
 pub const fn refresh_action(policy: TaskRefreshPolicy, event: TaskUiEvent) -> RefreshAction {
     match (policy, event) {
-        (TaskRefreshPolicy::Broadcast, TaskUiEvent::Unrelated) => RefreshAction::Ignore,
+        (TaskRefreshPolicy::Broadcast, TaskUiEvent::Unrelated)
+        | (TaskRefreshPolicy::Poll { .. }, _) => RefreshAction::Ignore,
         (TaskRefreshPolicy::Broadcast, _) => RefreshAction::Reload,
-        (TaskRefreshPolicy::Poll { .. }, _) => RefreshAction::Ignore,
     }
 }
 

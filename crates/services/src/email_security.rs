@@ -46,8 +46,7 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// Base64url alphabet (`-` and `_` instead of `+` and `/`), as used by
 /// `base64.urlsafe_b64encode`.
-const BASE64URL: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// Round constants for SHA-256 (FIPS 180-4).
 const SHA256_K: [u32; 64] = [
@@ -261,12 +260,12 @@ fn b64url_encode(data: &[u8]) -> String {
     for [first, second, third] in full_groups {
         let (first, second, third) = (*first, *second, *third);
         out.push(char::from(BASE64URL[usize::from(first >> 2)]));
-        out.push(char::from(BASE64URL[usize::from(
-            (first & 0x03) << 4 | second >> 4,
-        )]));
-        out.push(char::from(BASE64URL[usize::from(
-            (second & 0x0f) << 2 | third >> 6,
-        )]));
+        out.push(char::from(
+            BASE64URL[usize::from((first & 0x03) << 4 | second >> 4)],
+        ));
+        out.push(char::from(
+            BASE64URL[usize::from((second & 0x0f) << 2 | third >> 6)],
+        ));
         out.push(char::from(BASE64URL[usize::from(third & 0x3f)]));
     }
     match remainder {
@@ -279,9 +278,9 @@ fn b64url_encode(data: &[u8]) -> String {
         [first, second] => {
             let (first, second) = (*first, *second);
             out.push(char::from(BASE64URL[usize::from(first >> 2)]));
-            out.push(char::from(BASE64URL[usize::from(
-                (first & 0x03) << 4 | second >> 4,
-            )]));
+            out.push(char::from(
+                BASE64URL[usize::from((first & 0x03) << 4 | second >> 4)],
+            ));
             out.push(char::from(BASE64URL[usize::from((second & 0x0f) << 2)]));
             out.push('=');
         }
@@ -291,26 +290,37 @@ fn b64url_encode(data: &[u8]) -> String {
 }
 
 fn b64url_value(byte: u8) -> Option<u8> {
-    BASE64URL.iter().position(|&candidate| candidate == byte).and_then(|index| u8::try_from(index).ok())
+    BASE64URL
+        .iter()
+        .position(|&candidate| candidate == byte)
+        .and_then(|index| u8::try_from(index).ok())
 }
 
 /// Strict base64url decoder: rejects non-alphabet bytes, misplaced padding and
 /// non-canonical encodings instead of guessing.
 fn b64url_decode(token: &str) -> Option<Vec<u8>> {
     let bytes = token.as_bytes();
-    if bytes.is_empty() || bytes.len() % 4 != 0 {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
         return None;
     }
     let padding = bytes.iter().rev().take_while(|&&byte| byte == b'=').count();
-    if padding > 2 || bytes[..bytes.len() - padding].iter().any(|&byte| byte == b'=') {
+    if padding > 2 || bytes[..bytes.len() - padding].contains(&b'=') {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len().saturating_mul(3) / 4);
-    for group in bytes.as_chunks::<4>().0 {
+    let groups = bytes.as_chunks::<4>().0;
+    for (group_index, group) in groups.iter().enumerate() {
+        // Only the final group can carry padding; earlier groups are four
+        // data characters even when the token as a whole ends with `=`.
+        let group_padding = if group_index + 1 == groups.len() {
+            padding
+        } else {
+            0
+        };
         let mut value = 0_u32;
         let mut available = 0_u32;
         for (index, &byte) in group.iter().enumerate() {
-            if index < 4 - padding {
+            if index < 4 - group_padding {
                 value = value << 6 | u32::from(b64url_value(byte)?);
                 available += 6;
             } else if byte != b'=' {
@@ -346,12 +356,16 @@ pub const DEFAULT_INDEX_NAME: &str = "ux_email_accounts_one_default_per_owner";
 #[must_use]
 pub fn default_index_ddl(dialect: SqlDialect) -> &'static str {
     match dialect {
-        SqlDialect::Sqlite => "CREATE UNIQUE INDEX IF NOT EXISTS \
+        SqlDialect::Sqlite => {
+            "CREATE UNIQUE INDEX IF NOT EXISTS \
             ux_email_accounts_one_default_per_owner \
-            ON email_accounts (COALESCE(owner, '')) WHERE is_default = 1",
-        SqlDialect::Postgresql => "CREATE UNIQUE INDEX IF NOT EXISTS \
+            ON email_accounts (COALESCE(owner, '')) WHERE is_default = 1"
+        }
+        SqlDialect::Postgresql => {
+            "CREATE UNIQUE INDEX IF NOT EXISTS \
             ux_email_accounts_one_default_per_owner \
-            ON email_accounts ((COALESCE(owner, ''))) WHERE is_default IS TRUE",
+            ON email_accounts ((COALESCE(owner, ''))) WHERE is_default IS TRUE"
+        }
     }
 }
 
@@ -442,9 +456,7 @@ pub fn set_default_decision(
     }
 
     let conflict = rows.iter().find(|row| {
-        row.is_default
-            && row.id != target_id
-            && normalized_owner(row.owner.as_deref()) == scope
+        row.is_default && row.id != target_id && normalized_owner(row.owner.as_deref()) == scope
     });
     match conflict {
         Some(row) => SetDefaultDecision::Conflict {
@@ -835,8 +847,7 @@ impl Principal<'_> {
     pub const fn effective_owner(&self) -> &str {
         match self {
             Self::SingleUser => "",
-            Self::User(owner) => owner,
-            Self::ValidatedState { owner } => owner,
+            Self::User(owner) | Self::ValidatedState { owner } => owner,
         }
     }
 }

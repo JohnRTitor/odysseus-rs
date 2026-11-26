@@ -222,16 +222,19 @@ fn exhausted_rounds_use_only_the_last_five_tool_results() {
         "[bash] 0", "[bash] 1", "[bash] 2", "[bash] 3", "[bash] 4", "[bash] 5", "[bash] 6",
     ];
     let plan = grace_plan("   ", &results);
-    let SummaryPlan::Ask { context, fallback } = plan else {
-        panic!("blank final text after exhausted rounds must ask for a summary");
-    };
-    assert!(!context.contains("[bash] 0"));
-    assert!(context.contains("[bash] 2"));
-    assert!(context.contains("[bash] 6"));
+    let tail = &results[2..];
     assert_eq!(
-        fallback.as_deref(),
-        Some("[bash] 2\n[bash] 3\n[bash] 4\n[bash] 5\n[bash] 6")
+        plan,
+        SummaryPlan::Ask {
+            context: grace_context(tail),
+            fallback: Some(tail.join("\n")),
+        }
     );
+    if let SummaryPlan::Ask { context, .. } = plan {
+        assert!(!context.contains("[bash] 0"));
+        assert!(context.contains("[bash] 2"));
+        assert!(context.contains("[bash] 6"));
+    }
     assert_eq!(GRACE_TOOL_RESULT_LIMIT, 5);
 }
 
@@ -386,19 +389,18 @@ fn default_matching_rejects_wrong_trigger_shape() {
     assert!(!matches_housekeeping_default(&wrong, cron));
 }
 
-#[test]
-fn reconciliation_retires_dedupes_normalizes_and_seeds_in_order() {
-    let sessions = housekeeping_default("tidy_sessions").expect("canonical action");
-    let urgency = housekeeping_default("check_email_urgency").expect("canonical action");
-    let audit = housekeeping_default("audit_skills").expect("canonical action");
-
+fn mixed_reconciliation_rows(
+    sessions: &HousekeepingDefault,
+    urgency: &HousekeepingDefault,
+    audit: &HousekeepingDefault,
+) -> Vec<ExistingHousekeeping> {
     let mut old_session = row(sessions, "s1", 1);
-    old_session.name = "Tidy Chat Sessions".to_owned();
+    "Tidy Chat Sessions".clone_into(&mut old_session.name);
     old_session.status = TaskStatus::Active;
     let good_session = row(sessions, "s2", 2);
 
     let mut legacy_urgency = row(urgency, "u1", 3);
-    legacy_urgency.name = "Email Triage".to_owned();
+    "Email Triage".clone_into(&mut legacy_urgency.name);
     legacy_urgency.cron_expression = Some("*/15 * * * *".to_owned());
     legacy_urgency.status = TaskStatus::Active;
     legacy_urgency.notifications_enabled = true;
@@ -417,13 +419,22 @@ fn reconciliation_retires_dedupes_normalizes_and_seeds_in_order() {
         action: "tidy_calendar".to_owned(),
         ..row(sessions, "unused", 0)
     };
-    let rows = vec![
+    vec![
         retired,
         old_session,
         good_session,
         legacy_urgency,
         wrong_audit,
-    ];
+    ]
+}
+
+#[test]
+fn reconciliation_retires_dedupes_and_normalizes_in_order() {
+    let rows = mixed_reconciliation_rows(
+        housekeeping_default("tidy_sessions").expect("canonical action"),
+        housekeeping_default("check_email_urgency").expect("canonical action"),
+        housekeeping_default("audit_skills").expect("canonical action"),
+    );
     let steps = reconcile_housekeeping(&rows, UserTaskPrefs::default());
 
     assert_eq!(
@@ -480,15 +491,25 @@ fn reconciliation_retires_dedupes_normalizes_and_seeds_in_order() {
         }
     );
 
-    let seeds: Vec<&ReconcileStep> = steps[8..]
-        .iter()
-        .filter(|step| matches!(step, ReconcileStep::Seed { .. }))
-        .collect();
     assert_eq!(
         steps.len(),
         8 + 8,
         "three kept rows leave eight defaults to seed"
     );
+}
+
+#[test]
+fn reconciliation_seeds_every_missing_default_in_canonical_order() {
+    let rows = mixed_reconciliation_rows(
+        housekeeping_default("tidy_sessions").expect("canonical action"),
+        housekeeping_default("check_email_urgency").expect("canonical action"),
+        housekeeping_default("audit_skills").expect("canonical action"),
+    );
+    let steps = reconcile_housekeeping(&rows, UserTaskPrefs::default());
+    let seeds: Vec<&ReconcileStep> = steps[8..]
+        .iter()
+        .filter(|step| matches!(step, ReconcileStep::Seed { .. }))
+        .collect();
     assert_eq!(seeds.len(), 8);
     assert_eq!(
         seeds[0],
@@ -511,15 +532,15 @@ fn canonical_rows_are_idempotent_when_tasks_were_opened() {
         .enumerate()
         .map(|(index, default)| row(default, &format!("id-{index}"), index as u64))
         .collect();
-    assert!(
+    assert_eq!(
         reconcile_housekeeping(
             &rows,
             UserTaskPrefs {
                 tasks_enabled: false,
                 tasks_opened: true,
             }
-        )
-        .is_empty()
+        ),
+        Vec::new()
     );
 }
 
@@ -638,7 +659,7 @@ fn exec_plan_is_plain_and_stream_plan_selects_the_backend() {
             timeout,
         };
 
-    let exec = ShellPlan::exec_plan(auth(), request("  ls -la  ", true, true, None));
+    let exec = ShellPlan::exec_plan(auth(), &request("  ls -la  ", true, true, None));
     assert_eq!(exec.command, "ls -la");
     assert_eq!(
         exec.backend,
@@ -646,27 +667,29 @@ fn exec_plan_is_plain_and_stream_plan_selects_the_backend() {
     );
     assert_eq!(exec.timeout, CommandTimeout::Secs(EXEC_TIMEOUT_SECS));
 
-    let plain = ShellPlan::stream_plan(auth(), HostOs::Posix, request("ls", false, false, None));
+    let plain = ShellPlan::stream_plan(auth(), HostOs::Posix, &request("ls", false, false, None));
     assert_eq!(
         plain.backend,
         odysseus_services::shell_policy::StreamBackend::Pipe
     );
-    let pty = ShellPlan::stream_plan(auth(), HostOs::Posix, request("ls", true, false, None));
+    let pty = ShellPlan::stream_plan(auth(), HostOs::Posix, &request("ls", true, false, None));
     assert_eq!(
         pty.backend,
         odysseus_services::shell_policy::StreamBackend::Pty
     );
-    let tmux = ShellPlan::stream_plan(auth(), HostOs::Posix, request("ls", true, true, None));
+    let tmux = ShellPlan::stream_plan(auth(), HostOs::Posix, &request("ls", true, true, None));
     assert_eq!(
         tmux.backend,
         odysseus_services::shell_policy::StreamBackend::Tmux
     );
-    let win_tmux = ShellPlan::stream_plan(auth(), HostOs::Windows, request("ls", true, true, None));
+    let win_tmux =
+        ShellPlan::stream_plan(auth(), HostOs::Windows, &request("ls", true, true, None));
     assert_eq!(
         win_tmux.backend,
         odysseus_services::shell_policy::StreamBackend::WindowsDetached
     );
-    let win_pty = ShellPlan::stream_plan(auth(), HostOs::Windows, request("ls", true, false, None));
+    let win_pty =
+        ShellPlan::stream_plan(auth(), HostOs::Windows, &request("ls", true, false, None));
     assert_eq!(
         win_pty.backend,
         odysseus_services::shell_policy::StreamBackend::Pipe

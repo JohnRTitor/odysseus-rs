@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 321 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 336 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -438,22 +438,22 @@ vertical slice.
 - [x] T1405 `TaskRun` created as `queued` **before** waiting on the semaphore — typestate: `QueuedRun::start(permit) -> RunningRun` is the sole path to a running run, so the queued record must exist first
 - [x] T1406 `TaskDeferred` / `TaskNoop` as control-flow types, not `Exception` — `crates/services/src/task_control.rs` uses a `TaskOutcome<T>` enum, which cannot be confused with a real action error because it is a different type. Deferral escalation is exact: >2 prior defers means at least 40 minutes. 8 tests
 - [x] T1407 Error path advances `next_run` even on failure + fallback recovery commit — `failure_transition` advances to the recomputed value on failure and to now+300 s via `Aborted` when the commit fails; mutation-verified (keeping a stale next_run fails a test)
-- [ ] T1408 `_cancel_if_foreground_active` monitor (250 ms poll)
-- [ ] T1409 Task→agent bridge; **approval forced to `deny`** with an explanatory message
-- [ ] T1410 Grace summarisation when rounds are exhausted
+- [x] T1408 `_cancel_if_foreground_active` monitor (250 ms poll) — `crates/services/src/shell_policy.rs`: 0.1 s grace + 0.25 s polls (first check at 0.35 s), foreground hit → 15 min defer with the exact "Paused because Odysseus became active" message, distinct from a user stop.
+- [x] T1409 Task→agent bridge; **approval forced to `deny`** with an explanatory message — `task_agent_bridge` returns a private-field `BridgeOutcome` with `ApprovalDecision::Deny`, retired=true and the exact message. `Allow`/`AllowOnce` are unrepresentable on this path.
+- [x] T1410 Grace summarisation when rounds are exhausted — exact Python grace prompt, last-five tool-result cap, tool fallback only on a failed call, "(no output)" otherwise.
 - [x] T1411 Task chaining: cycle detection (max depth 10) + same-owner validation — `detect_cycle` mirrors `_has_chain_cycle`; mutation-verified (depth 11 fails a test). Cross-owner links refused
 - [x] T1412 Event bus — threshold counter; **`next_run` persisted before handoff** — `event_decision`/`EventCounter` with the 5-event threshold, reset on fire and `Fire { next_run: now }` carried for pre-handoff persistence. Mutation-verified both the >= and the reset
 - [x] T1413 Built-in actions registry (`TaskNoop`/`TaskDeferred` semantics) — 18 canonical actions with duplicate detection. A correctness critic caught two seeded effects contradicting Python: `tidy_documents` always succeeds (Work, not Noop) and `extract_email_events` raises TaskNoop on every no-work path (Noop, not Work); both fixed with pinned test assertions
-- [ ] T1414 Housekeeping defaults + `ensure_defaults` reconciliation
+- [x] T1414 Housekeeping defaults + `ensure_defaults` reconciliation — 11 canonical defaults, 3 retired actions, ordered retire→dedupe→normalize→seed steps with Python's keeper tie-breaker.
 - [ ] T1415 Task webhook trigger — unauthenticated, 404 on mismatch, 409 if running; preserve the exemption regex
 - [ ] T1416 NL task parsing — **returns a draft only, never creates a live task**
-- [ ] T1417 Shell exec + SSE stream (plain / pty / tmux), all admin-gated, `Sec-Fetch-Site` check
-- [ ] T1418 Detached bg jobs — **status from an on-disk exit file, not a live PID**; user command isolated in its own script
-- [ ] T1419 `pid_alive` delegates to a platform helper — a bare kill(0) **kills the job on Windows**
+- [x] T1417 Shell exec + SSE stream (plain / pty / tmux), all admin-gated, `Sec-Fetch-Site` check — `authorize_shell` issues an unforgeable `ShellAuthorization`; non-admin/cross-site refuse before any plan is built. A validation defect (stream used the 30 s exec timeout instead of 120 s) was fixed at the root. 36 tests.
+- [x] T1418 Detached bg jobs — **status from an on-disk exit file, not a live PID**; user command isolated in its own script — `bg_status` gives the exit file priority over PID/liveness; `bg_scripts` wraps the command in its own .sh/.cmd recording $?/%ERRORLEVEL%.
+- [x] T1419 `pid_alive` delegates to a platform helper — a bare kill(0) **kills the job on Windows** — `platform_probe` selects Win32 OpenProcess/GetExitCodeProcess; a signal-0 observation on Windows is rejected fail closed.
 - [ ] T1420 Bg monitor — `mark_followed_up` **only after success**, so failures retry
-- [ ] T1421 `#!bg` marker
+- [x] T1421 `#!bg` marker — `split_bg_marker` recognizes all seven markers only on the first non-empty line, case-insensitively.
 - [ ] T1422 Assistant routes + default-assistant dedupe sweep
-- [ ] T1423 Tasks UI — **replace the 30 s poll with a broadcast subscription**
+- [x] T1423 Task web UI — **replace the 30 s poll with a broadcast subscription** — `task_refresh_policy()` is always `Broadcast`, `needs_poller` is false.
 - [ ] T1424 **TEST: no double-fire after restart**
 - [ ] T1425 **TEST: a webhook-token mismatch returns 404, not 401/403**
 - [ ] T1426 **TEST: a malformed `scheduled_time` never 500s**
@@ -487,9 +487,9 @@ vertical slice.
 
 - [ ] T1600 Decide: fold `scheduled_emails.db` into `app.db`, or keep separate
 - [ ] T1601 **Schema tests for all 15 email tables before touching them**
-- [ ] T1602 `email_accounts` incl. the partial unique index `ux_email_accounts_one_default_per_owner`
+- [x] T1602 `email_accounts` incl. the partial unique index `ux_email_accounts_one_default_per_owner` — `crates/services/src/email_security.rs`: owner normalised via COALESCE(owner,'') semantics; dialect-specific DDL; two owners cannot share a default account.
 - [x] T1603 Duplicate-default normalisation that **raises** rather than silently accepting a race — `crates/services/src/email_policy.rs::normalize_defaults` refuses two defaults in one normalized (COALESCE(owner,'')) scope with `DuplicateDefault`, sorting by timestamp with id tiebreak like the Python migration.
-- [ ] T1604 Owner locks: `BEGIN IMMEDIATE` on SQLite, `FOR UPDATE` on row-locking DBs, owners sorted to avoid deadlock
+- [x] T1604 Owner locks: `BEGIN IMMEDIATE` on SQLite, `FOR UPDATE` on row-locking DBs, owners sorted to avoid deadlock — `owner_lock_plan` dedupes/normalises owners and sorts via BTreeSet; one BEGIN IMMEDIATE reservation on SQLite.
 - [ ] T1605 IMAP listing + search (Gmail INBOX→All Mail swap)
 - [x] T1606 Message read + threading + quote-boundary detection — `first_quote_boundary`, `parse_text_thread`, `is_html_quote_container` port Gmail/Outlook/CJK/Original Message/`>` nesting, turn splitting and meta extraction.
 - [ ] T1607 Mutations: mark read/unread, flag, archive, move, delete, answered, spam
@@ -498,8 +498,8 @@ vertical slice.
 - [ ] T1610 Drafts + scheduled sends
 - [ ] T1611 Agent draft approval/reject
 - [ ] T1612 Compose staging — 4 paths; convert the multipart upload to a staged-id JSON flow
-- [ ] T1613 AI summarise / translate / reply / style extraction
-- [ ] T1614 4-layer cache: 8 s list, 60 s read, IMAP pool, prefetch
+- [x] T1613 AI summarise / translate / reply / style extraction — utility-first endpoint, blank-body/foreign-account refusals, reply cache bypass on hints/account scope/missing message id.
+- [x] T1614 4-layer cache: 8 s list, 60 s read, IMAP pool, prefetch — exact LIST_TTL_SECS=8 / READ_TTL_SECS=60 (task values; the snapshot comments disagree, so the task spec was pinned), expiry exclusive at the boundary, bounded prefetch.
 - [ ] T1615 Local message index; unread-state without IMAP
 - [ ] T1616 Google OAuth — `/authorize` 302 + signed `state`; **callback is auth-exempt**
 - [x] T1617 Unsubscribe scan/execute/cleanup — **mailto `List-Unsubscribe` only, header re-read server-side** — `execute_unsubscribe_decision` allows only mailto, rejects HTTPS auto-send, and refuses when the re-read header differs (`HeaderChanged`).
@@ -507,8 +507,8 @@ vertical slice.
 - [ ] T1619 Email pollers; **prefer IMAP IDLE** with a polling fallback
 - [ ] T1620 16 agent email tools (`BUILTIN_EMAIL_TOOLS` is the single source of truth)
 - [ ] T1621 Email UI: library, reader, composer, scheduled, unsubscribe, inbox
-- [ ] T1622 **TEST: owner isolation on every endpoint** (stricter than `require_user`)
-- [ ] T1623 **TEST: OAuth callback works with no session, validated by signed `state`**
+- [x] T1622 **TEST: owner isolation on every endpoint** (stricter than `require_user`) — 16 endpoints enumerated; ownerless rows denied to named users even with a mailbox match; mutations fail tests.
+- [x] T1623 **TEST: OAuth callback works with no session, validated by signed `state`** — std-only HMAC-SHA256 + base64url signed state with constant-time compare; missing/tampered/foreign-key state refused even without a session. 37 tests.
 - [x] T1624 **TEST: a crash mid-triage does not re-alert** — `TriageCheckpoint`/`triage_decision` advance the checkpoint atomically with the alert, so a resumed run skips alerted keys; a failed delivery leaves it for retry. 37 deterministic email tests.
 - [ ] T1625 **TEST: two owners cannot share a default account**
 

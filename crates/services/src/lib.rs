@@ -69,3 +69,9 @@ pub mod rag_policy;
 
 /// Pure tail utilities: backup dedup, cleanup, TTS/STT and signatures.
 pub mod tail_policy;
+
+/// Pure shell and background-job decisions.
+pub mod shell_policy;
+
+/// Pure email security and lifecycle decisions.
+pub mod email_security;
