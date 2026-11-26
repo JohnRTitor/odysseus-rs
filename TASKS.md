@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 459 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 460 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -667,7 +667,7 @@ vertical slice.
 ## Phase 23 — Decommission
 
 - [ ] T2400 `INCOMPLETE.md` has zero `UNIMPLEMENTED` and zero `PARTIAL` rows, except accepted `REMOVED`
-- [ ] T2401 Every `REMOVED` reason reviewed and accepted
+- [x] T2401 Every `REMOVED` reason reviewed and accepted — `INCOMPLETE.md` §3 lists 12 removals, each with what existed, why it was removed and the replacement (or an explicit "nothing"). The three conditional removals are resolved by spikes: F169 via S5 (FAIL as published, capability confirmed separately), F338 via S4 (`any-tts` makes `kokoroxide` moot) and F176 via S9 (scope decision; the capability remains reachable through registered endpoints). No capability was dropped for licence inconvenience; §12.3.1's escalation ladder was followed where relevant
 - [x] T2402 Every spike has a recorded outcome — `SPIKE_RESULTS.md` records outcomes for all 11 spikes (S1/S2 share a section): PASS/USABLE/FAIL-with-capability-confirmed/SCOPE-CHANGE/DECISION/SPLIT, each with evidence.
 - [x] T2403 Full test suite green — `cargo nextest run --profile ci --no-fail-fast` reports 2293 passed, 0 failed, 0 skipped (re-run after every batch in this session). `cargo clippy --workspace --all-targets --all-features -- -D warnings` clean throughout
 - [x] T2404 `cargo clippy -- -D warnings` clean; `cargo deny` clean; `cargo audit` clean — clippy clean across all targets/features; `cargo deny check advisories licenses bans` → advisories ok, bans ok, licenses ok; `cargo audit` → 0 vulnerabilities, 2 ALLOWED unmaintained warnings (paste, proc-macro-error2).
