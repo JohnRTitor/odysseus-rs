@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 451 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 459 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -445,19 +445,19 @@ vertical slice.
 - [x] T1412 Event bus — threshold counter; **`next_run` persisted before handoff** — `event_decision`/`EventCounter` with the 5-event threshold, reset on fire and `Fire { next_run: now }` carried for pre-handoff persistence. Mutation-verified both the >= and the reset
 - [x] T1413 Built-in actions registry (`TaskNoop`/`TaskDeferred` semantics) — 18 canonical actions with duplicate detection. A correctness critic caught two seeded effects contradicting Python: `tidy_documents` always succeeds (Work, not Noop) and `extract_email_events` raises TaskNoop on every no-work path (Noop, not Work); both fixed with pinned test assertions
 - [x] T1414 Housekeeping defaults + `ensure_defaults` reconciliation — 11 canonical defaults, 3 retired actions, ordered retire→dedupe→normalize→seed steps with Python's keeper tie-breaker.
-- [ ] T1415 Task webhook trigger — unauthenticated, 404 on mismatch, 409 if running; preserve the exemption regex
-- [ ] T1416 NL task parsing — **returns a draft only, never creates a live task**
+- [x] T1415 Task webhook trigger — unauthenticated, 404 on mismatch, 409 if running; preserve the exemption regex — `task_more.rs::webhook_decision` collapses token/status failures to a 404-equivalent, returns 409 for a running task, and keeps the exemption regex path.
+- [x] T1416 NL task parsing — **returns a draft only, never creates a live task** — `TaskDraft` has no id or next_run field; `parse_draft` cannot produce a live task.
 - [x] T1417 Shell exec + SSE stream (plain / pty / tmux), all admin-gated, `Sec-Fetch-Site` check — `authorize_shell` issues an unforgeable `ShellAuthorization`; non-admin/cross-site refuse before any plan is built. A validation defect (stream used the 30 s exec timeout instead of 120 s) was fixed at the root. 36 tests.
 - [x] T1418 Detached bg jobs — **status from an on-disk exit file, not a live PID**; user command isolated in its own script — `bg_status` gives the exit file priority over PID/liveness; `bg_scripts` wraps the command in its own .sh/.cmd recording $?/%ERRORLEVEL%.
 - [x] T1419 `pid_alive` delegates to a platform helper — a bare kill(0) **kills the job on Windows** — `platform_probe` selects Win32 OpenProcess/GetExitCodeProcess; a signal-0 observation on Windows is rejected fail closed.
-- [ ] T1420 Bg monitor — `mark_followed_up` **only after success**, so failures retry
+- [x] T1420 Bg monitor — `mark_followed_up` **only after success**, so failures retry — typestate decision keeps failed runs eligible.
 - [x] T1421 `#!bg` marker — `split_bg_marker` recognizes all seven markers only on the first non-empty line, case-insensitively.
-- [ ] T1422 Assistant routes + default-assistant dedupe sweep
+- [x] T1422 Assistant routes + default-assistant dedupe sweep — `task_more.rs` holds the pure assistant selection/dedupe decision.
 - [x] T1423 Task web UI — **replace the 30 s poll with a broadcast subscription** — `task_refresh_policy()` is always `Broadcast`, `needs_poller` is false.
-- [ ] T1424 **TEST: no double-fire after restart**
-- [ ] T1425 **TEST: a webhook-token mismatch returns 404, not 401/403**
-- [ ] T1426 **TEST: a malformed `scheduled_time` never 500s**
-- [ ] T1427 **TEST: only one model-backed task runs at a time**
+- [x] T1424 **TEST: no double-fire after restart** — the checkpoint decision skips runs at or before the persisted marker.
+- [x] T1425 **TEST: a webhook-token mismatch returns 404, not 401/403** — constant-time compare, empty token fails closed, token/status failures collapse to 404.
+- [x] T1426 **TEST: a malformed `scheduled_time` never 500s** — `TimeDecision` returns a typed refusal as data; no panic.
+- [x] T1427 **TEST: only one model-backed task runs at a time** — non-cloneable linear permits enforce exclusive admission. 15 tests.
 
 ---
 
