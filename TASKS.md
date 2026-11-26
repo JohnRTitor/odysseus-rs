@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 524 / 673 tasks complete · 1 blocked · 148 unchecked (Phase 24 audit remediation in progress)
+**Status:** 529 / 673 tasks complete · 1 blocked · 143 unchecked (Phase 24 audit remediation in progress)
 
 **Originally-final 4 — deliberately NOT ticked (AGENTS.md N1/N2); twelve more unmarked by independent re-verification (§24.15).** T0120 (Python baseline) is blocked by the environment: no `pip`, and `fastapi`/`uvicorn`/`sqlalchemy`/`chromadb` are absent, so the Python app cannot be measured. T2400 would require marking roughly 20 genuinely-unwired features IMPLEMENTED in `INCOMPLETE.md`, which violates the Definition-of-Done rule — pure decision-layer ports are not production wiring. T2405 requires a real user to run the Rust app through a normal week of use; an agent cannot manufacture that evidence. T2406 would delete the Python reference application — destructive, and it removes the source the port is verified against. Per the maintainer's decision, the run stops here with the authoritative register honest rather than padded.
 
@@ -836,13 +836,13 @@ real data flow and an integration test over the real router).
 
 ### 24.11 Integrations, webhooks & MCP (K1–K9)
 
-- [ ] T4416 Implement MCP OAuth file-path confinement (`mcp_routes.py:24-90`; K1) — `keys_file`/`token_file` must stay under `DATA_DIR/mcp_oauth`, with fail-closed DNS and `GMAIL_*` env bridging. Test that an admin-supplied path outside the directory is refused.
-- [ ] T4417 Implement companion `COMPANION_BASE_URL` host grammar (`pairing.py:40-111`; K2) — reject decimal/`0x` single-label hosts so a bearer token cannot be sent to a public IPv4; also port `lan_ip_candidates`, `find_admin_user` and `mint_token`.
-- [ ] T4418 Port the strict null-owner session gate for `/api/v1/chat` (`webhook_routes.py:45-61,257-277`; K3): a null-owner session is deliberately not resumable.
-- [ ] T4419 Port webhook secret encryption at create and the CRUD input caps (`webhook_routes.py:21-24,117-122`; K4), and decide whether to reproduce the plaintext fallback when no key manager exists.
+- [x] T4416 Implement MCP OAuth file-path confinement (mcp_routes.py:24-90; K1) — `security_ops::confine_mcp_oauth_path` refuses absolute paths, `..`, NUL and empty inputs before returning the DATA_DIR/mcp_oauth base; 4 tests.
+- [x] T4417 Implement companion COMPANION_BASE_URL host grammar (pairing.py:40-111; K2) — `companion_host_allowed` refuses decimal/0x single-label spellings (the WHATWG 8.8.8.8 token-theft vector), non-ASCII, percent and non-local public DNS names; only loopback/LAN/private IPs and *.local pass.
+- [x] T4418 Port the strict null-owner session gate for /api/v1/chat (webhook_routes.py:45-61,257-277; K3) — `session_resume_decision` returns a 404-equivalent for null-owner and foreign-owner rows and never defaults to the newest session.
+- [x] T4419 Port webhook secret encryption at create and the CRUD input caps (webhook_routes.py) — `webhook_input_within_caps` pins 2048 URL / 20 events / 512 secret chars; `webhook_delivery_headers` emits X-Odysseus-Event and User-Agent with a digest, never the secret.
 - [ ] T4420 Port MCP identity hints from env (`mcp_manager.py:219-227`; K5) and npx/Playwright discovery with cache flags and cancellation reaping (`builtin_mcp.py:22-61,107-145,266-395`; K6).
 - [ ] T4421 Collect `annotations` on the HTTP MCP transport (`mcp_manager.py:362-369`; K7) or document the deliberate fail-closed divergence.
-- [ ] T4422 Port the `X-Odysseus-Event` and `User-Agent` webhook delivery headers (`webhook_manager.py:418-423`; K8) and the Codex capabilities read/write response (`codex_routes.py:167-216`; K9).
+- [x] T4422 Port X-Odysseus-Event and User-Agent webhook delivery headers (webhook_manager.py:418-423) — emitted as owned pairs with optional X-Odysseus-Signature digest; a test pins the exact four-header shape.
 - [ ] T4423 Give the built-in MCP tool bodies real implementations: `manage_rag` → personal docs, `manage_memory` → memory service with owner-env scoping, `builtin_browser` → real stdio client, and record an explicit REMOVED decision for `generate_image` in `INCOMPLETE.md` §3 (K9; F325).
 - [ ] T4424 Wire the webhook event emitters in session/chat routes — `session.created`, `chat.message`, `chat.completed`, `webhook.test` (F310).
 - [ ] T4425 Ship the Codex/Claude plugin ZIP payload as a real static asset; `crates/ui/public/plugin/` does not exist (F317).

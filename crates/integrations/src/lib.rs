@@ -13,3 +13,6 @@ pub mod mcp_flow;
 pub mod mcp_policy;
 pub mod redaction;
 pub mod webhook_policy;
+
+/// Pure integration security decisions.
+pub mod security_ops;
