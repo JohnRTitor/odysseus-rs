@@ -66,9 +66,56 @@ fn py_strip(value: &str) -> &str {
     value.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}'))
 }
 
+/// Prefix that marks a note id as a server-side test reminder.
+///
+/// Python's `note_routes.py:859-864` treats any `note_id` starting with this
+/// prefix as an admin-only test fixture: a non-admin asking to fire one gets a
+/// 403. The prefix is checked on the raw id, before any body override is read,
+/// so a caller cannot turn a test id into a normal one.
+pub const TEST_NOTE_PREFIX: &str = "test-";
+
+/// Whether a note id is an admin-only test reminder.
+#[must_use]
+pub fn is_test_note_id(note_id: &str) -> bool {
+    note_id.starts_with(TEST_NOTE_PREFIX)
+}
+
+/// The three outcomes of a reminder-dispatch request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DispatchDecision {
+    /// A normal reminder, dispatched for its owner.
+    Allowed,
+    /// A test reminder requested by a non-admin — refused (403).
+    AdminOnly,
+    /// No note id was supplied.
+    MissingNoteId,
+}
+
+/// Decides whether a reminder may be dispatched.
+///
+/// `is_admin_or_single_user` is injected: in single-user mode Python treats the
+/// sole user as admin, so the guard does not fire. An empty id is refused
+/// before the prefix check, matching the Python's 400 response.
+#[must_use]
+pub fn dispatch_decision(note_id: Option<&str>, is_admin_or_single_user: bool) -> DispatchDecision {
+    let Some(note_id) = note_id else {
+        return DispatchDecision::MissingNoteId;
+    };
+    if note_id.is_empty() {
+        return DispatchDecision::MissingNoteId;
+    }
+    if is_test_note_id(note_id) && !is_admin_or_single_user {
+        return DispatchDecision::AdminOnly;
+    }
+    DispatchDecision::Allowed
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_SYNTHESIS_TONE, SYNTHESIS_INSTRUCTION, synthesis_system_prompt};
+    use super::{
+        DEFAULT_SYNTHESIS_TONE, DispatchDecision, SYNTHESIS_INSTRUCTION, dispatch_decision,
+        is_test_note_id, synthesis_system_prompt,
+    };
 
     /// Independently transcribed from the Python source, so a stubbed or
     /// mangled implementation cannot pass by sharing its constants.
@@ -204,6 +251,40 @@ mod tests {
                 "themselves and the moment to remember has arrived. Keep it under 18 words. ",
                 "Be human, gentle, and direct — never robotic.",
             ),
+        );
+    }
+
+    #[test]
+    fn test_prefixed_note_ids_are_admin_only() {
+        assert!(is_test_note_id("test-reminder"));
+        assert!(!is_test_note_id("reminder"));
+        assert_eq!(
+            dispatch_decision(Some("test-reminder"), false),
+            DispatchDecision::AdminOnly
+        );
+        assert_eq!(
+            dispatch_decision(Some("test-reminder"), true),
+            DispatchDecision::Allowed
+        );
+    }
+
+    #[test]
+    fn empty_and_missing_ids_are_refused_before_the_prefix_check() {
+        assert_eq!(
+            dispatch_decision(None, true),
+            DispatchDecision::MissingNoteId
+        );
+        assert_eq!(
+            dispatch_decision(Some(""), true),
+            DispatchDecision::MissingNoteId
+        );
+    }
+
+    #[test]
+    fn normal_note_ids_are_allowed_for_everyone() {
+        assert_eq!(
+            dispatch_decision(Some("my-note"), false),
+            DispatchDecision::Allowed
         );
     }
 }

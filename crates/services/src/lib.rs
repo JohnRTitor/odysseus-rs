@@ -51,3 +51,12 @@ pub mod settings_policy;
 
 /// More pure task decisions: drafts, webhook guards and admission.
 pub mod task_more;
+
+/// Pure research lifecycle and report decisions.
+pub mod research_policy;
+
+/// Pure cookbook validation and model-fit decisions.
+pub mod cookbook_policy;
+
+/// Pure document edit, tidy and concurrency decisions.
+pub mod document_policy;

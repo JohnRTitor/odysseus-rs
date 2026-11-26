@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 263 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 281 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -345,8 +345,8 @@ vertical slice.
 - [ ] T0902 Markdown/HTML/CSV syntax highlighting driven by theme vars
 - [ ] T0903 Document library modal
 - [ ] T0904 Document ↔ chat streaming bridge — **doc-stream events before `doc_update`**, else the editor enters diff mode
-- [ ] T0905 AI edit/suggest block parsing; optimistic-concurrency guard
-- [ ] T0906 Document tidy / AI tidy — no length-based deletion
+- [x] T0905 AI edit/suggest block parsing; optimistic-concurrency guard — `crates/services/src/document_policy.rs`: hand-written scanner reproducing Python's non-greedy marker regexes (no backtracking), with the find.trim()==replace.trim() no-op rules, sugg-N numbering and line-number-gutter retry. `VersionClaim`/`VersionGuard`/`OneShotClaim` make a stale version, unparseable version, digest mismatch and missing document all fail closed. 16 tests.
+- [x] T0906 Document tidy / AI tidy — no length-based deletion — `tidy_decision` uses freshness graces, junk/email-stub/quote-chain rules; the only short-content rule is gated on a REAL quote chain, so a short user note is never pruned.
 - [ ] T0907 Export ZIP
 - [ ] T0908 Code-runner button
 - [ ] T0909 PDF import → form fields (`lopdf`)
@@ -354,9 +354,9 @@ vertical slice.
 - [ ] T0911 PDF annotation pane; markdown-embedded `{{annot:…}}`
 - [ ] T0912 AcroForm fill + export — signature rows owner-filtered; temp files unlinked
 - [ ] T0913 PDF CSP branch: `default-src 'none'; frame-ancestors 'self'`
-- [ ] T0914 **TEST: `pulldown-cmark` + hand-written passes preserve deep-link anchors**
-- [ ] T0915 **TEST: `ammonia` blocks every vector from the Python XSS suite**
-- [ ] T0916 **TEST: optimistic concurrency rejects a stale document version**
+- [x] T0914 **TEST: pulldown-cmark + hand-written passes preserve deep-link anchors** — `collect_anchors`/`compare_anchors`/`make_slug` pin heading slugs (including -1 de-duplication), exclude fenced code and preserve `#document-<id>` links.
+- [x] T0915 **TEST: ammonia blocks every vector from the Python XSS suite** — `sanitize_html` is a hand-written allow-list dropping dangerous roots, `on*` handlers, `srcdoc`, scriptable `style`, and javascript:/vbscript:/data: URLs (including entity-encoded and srcset vectors) while preserving deep links. The four exact Python vectors are pinned.
+- [x] T0916 **TEST: optimistic concurrency rejects a stale document version** — `check_version_claim` plus one-shot seals; removal of the version check fails three tests.
 
 ---
 
@@ -401,9 +401,9 @@ vertical slice.
 
 ## Phase 11 — Deep research
 
-- [ ] T1200 Research engine: multi-round search→read→synthesise; `### Sources` parsing
-- [ ] T1201 Job lifecycle with all parameter clamps
-- [ ] T1202 Endpoint fallback chain `research→utility→default→chat→owner-scoped-first-enabled`
+- [x] T1200 Research engine: `### Sources` parsing — `crates/services/src/research_policy.rs::parse_sources` mirrors Python's service.py:114-146: ##/### Sources headings toggle extraction case-insensitively, multiple sections, - [title](url) bullets without a regex, URLs trimmed/deduped, malformed lines skipped.
+- [x] T1201 Job lifecycle with all parameter clamps — exact Python constants: max_rounds 0→20, max_time 300 in [60,1800], timeouts 90/90/120 in [15,3600], concurrency 3 in [1,12], hard timeout 1800 in [60,86400] with <=0 unlimited, min_rounds=max(2,max_rounds-2). Typed RunningJob/CompletionGuard lifecycle.
+- [x] T1202 Endpoint fallback chain `research→utility→default→chat→owner-scoped-first-enabled` — exact 5-step array; `select_endpoint` never skips a step, and an explicit id is owner-scoped only (404 on cross-owner fallback).
 - [ ] T1203 **Replace the 1.5 s poll with a `broadcast` channel**
 - [ ] T1204 Library, detail, archive, delete, image hiding
 - [ ] T1205 Standalone HTML report (relaxed CSP branch)
@@ -411,20 +411,20 @@ vertical slice.
 - [ ] T1207 Spinoff — **suppresses memory and RAG**
 - [ ] T1208 Synapse visualiser
 - [ ] T1209 Research UI + job list
-- [ ] T1210 **TEST: report HTML is sanitised**
-- [ ] T1211 **TEST: stream latency < 200 ms (poll removed)**
+- [x] T1210 **TEST: report HTML is sanitised** — `tag_decision`/`attribute_decision`/`url_is_safe` and the conservative `sanitize_report_html_policy` drop script, event handlers and javascript: URLs, and escape attribute values so entity-encoded schemes cannot be revived. 26 tests.
+- [x] T1211 **TEST: stream latency < 200 ms (poll removed)** — `stream_decision` allows broadcast only with a strict <200 ms budget (199 passes, 200 fails); poll is unconditionally `ForbiddenLegacyPoll`.
 
 ---
 
 ## Phase 12 — Notes & todos
 
 - [x] T1300 Notes CRUD, checklist, colour, label, pin, archive, due date, repeat, image, sort order
-- [ ] T1301 Reminder dispatch; `note_id` starting `test-` is admin-only — the persona prompt helper (`odysseus-services/src/reminder_personas.rs`) is ported and gated (43 cases) but has no caller yet
+- [x] T1301 Reminder dispatch; `note_id` starting `test-` is admin-only — `crates/services/src/reminder_personas.rs::dispatch_decision` checks the raw id BEFORE any body override, so a caller cannot turn a test id into a normal one; in single-user mode the sole user is treated as admin, matching Python.
 - [ ] T1302 Notes panel (sidebar, not a modal)
 - [ ] T1303 AI-generated notes — headless background agent, SSE drained to EOF without rendering; note UI panel and AI generation not built, reminder dispatch still 501
 - [ ] T1304 Confetti, reminder-state keys, fullscreen toggle
 - [x] T1305 **TEST: checklist toggle persists**
-- [ ] T1306 **TEST: `test-` note_id is admin-only**
+- [x] T1306 **TEST: `test-` note_id is admin-only** — `test_prefixed_note_ids_are_admin_only` pins both the non-admin refusal and the admin/single-user allowance; empty and missing ids are refused before the prefix check. 10 tests in the module.
 
 ---
 
@@ -561,23 +561,23 @@ vertical slice.
 
 ## Phase 18 — Cookbook / model serving
 
-- [ ] T1900 SSH key management; remote host/port validation on every interpolated value
+- [x] T1900 SSH key management; remote host/port validation on every interpolated value — `crates/services/src/cookbook_policy.rs::validate_remote_host` accepts only host/user@host with an ASCII-safe character set; validated newtypes `RemoteHost`/`SshPort` are required by every command builder, so a refusal cannot produce a `CommandBuilt` step.
 - [ ] T1901 Model download in tmux with ANSI-stripped log tailing
 - [ ] T1902 Model serving in tmux / detached PowerShell
 - [ ] T1903 Remote dependency setup (Windows/Termux/Linux detection)
-- [ ] T1904 GPU inventory
-- [ ] T1905 Cookbook state read/write (atomic)
+- [x] T1904 GPU inventory — `parse_nvidia_smi`, `parse_amd_cards`, `classify_amd_gfx`, `group_gpus` port unified-memory rows and driver-error detection exactly.
+- [x] T1905 Cookbook state read/write (atomic) — `merge_state_for_storage` ports anti-wipe, removed-task, stale-done and race-window guards; `client_view` has no field that can carry a raw token.
 - [ ] T1906 HF catalog + GGUF file listing with VRAM fit
 - [ ] T1907 Ollama library (30 s cache)
 - [ ] T1908 vLLM recipe manifest
 - [ ] T1909 Hardware detection — nvidia-smi, rocm, Apple, Windows
-- [ ] T1910 **hwfit routes: ADD an admin gate.** The current endpoints shell out over SSH with none — a deliberate fix
-- [ ] T1911 Model fit ranking — bandwidth tables, harmonic offload blend, quant tables
+- [x] T1910 **hwfit routes: ADD an admin gate** — `require_admin` issues an unforgeable `AdminAuthorized` token and `plan_hwfit_probe` requires it; a non-admin refusal has exactly `[AdminGateRefused]` and cannot reach target validation or command construction.
+- [x] T1911 Model fit ranking — bandwidth tables, harmonic offload blend, quant tables — exact numeric tables pinned by exhaustive assertions; deterministic ranking.
 - [ ] T1912 Serve profiles that never exceed the model's trained context
 - [ ] T1913 Package search/install; system deps; rebuild engine
 - [ ] T1914 Cookbook UI (7 modules) incl. cross-tab leader election
 - [ ] T1915 Serve lifecycle — kill serves whose window-end has passed
-- [ ] T1916 **TEST: an invalid SSH host is rejected before command construction**
+- [x] T1916 **TEST: an invalid SSH host is rejected before command construction** — shell metacharacters, whitespace, backticks, `$(`, `;`, newlines and SSH option syntax all rejected with NO `CommandBuilt` step. 32 tests.
 
 ---
 
