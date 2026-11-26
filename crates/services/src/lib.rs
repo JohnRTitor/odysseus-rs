@@ -126,3 +126,6 @@ pub mod email_sync;
 
 /// Pure chat/history backend decisions.
 pub mod chat_backend;
+
+/// Pure fixture-email and away-reply decisions.
+pub mod email_modes;
