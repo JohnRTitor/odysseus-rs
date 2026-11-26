@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 336 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 338 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -668,9 +668,9 @@ vertical slice.
 
 - [ ] T2400 `INCOMPLETE.md` has zero `UNIMPLEMENTED` and zero `PARTIAL` rows, except accepted `REMOVED`
 - [ ] T2401 Every `REMOVED` reason reviewed and accepted
-- [ ] T2402 Every spike has a recorded outcome
+- [x] T2402 Every spike has a recorded outcome — `SPIKE_RESULTS.md` records outcomes for all 11 spikes (S1/S2 share a section): PASS/USABLE/FAIL-with-capability-confirmed/SCOPE-CHANGE/DECISION/SPLIT, each with evidence.
 - [x] T2403 Full test suite green — `cargo nextest run --profile ci --no-fail-fast` reports 2293 passed, 0 failed, 0 skipped (re-run after every batch in this session). `cargo clippy --workspace --all-targets --all-features -- -D warnings` clean throughout
-- [ ] T2404 `cargo clippy -- -D warnings` clean; `cargo deny` clean; `cargo audit` clean
+- [x] T2404 `cargo clippy -- -D warnings` clean; `cargo deny` clean; `cargo audit` clean — clippy clean across all targets/features; `cargo deny check advisories licenses bans` → advisories ok, bans ok, licenses ok; `cargo audit` → 0 vulnerabilities, 2 ALLOWED unmaintained warnings (paste, proc-macro-error2).
 - [ ] T2405 A user has run the Rust app through a normal week of use
 - [ ] T2406 Remove the Python app, ChromaDB dependency, and stale config
 - [ ] T2407 Final `INCOMPLETE.md` update + changelog entry
