@@ -603,7 +603,7 @@ mod tests {
         Request::builder()
             .method(method)
             .uri(uri)
-            .header("cookie", format!("session={session}"))
+            .header("cookie", format!("odysseus_session={session}"))
             .header("content-type", content_type)
             .body(body)
             .expect("a request")

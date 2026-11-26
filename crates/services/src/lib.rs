@@ -111,3 +111,6 @@ pub mod vec_policy;
 
 /// Pure memory-extraction and vector-lane decisions.
 pub mod memory_extract;
+
+/// URL redaction for logs.
+pub mod log_safety;

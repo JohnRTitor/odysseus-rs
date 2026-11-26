@@ -35,7 +35,7 @@ use {
 use crate::{AppState, identity::AuthContext};
 
 /// The cookie carrying the browser session.
-pub const SESSION_COOKIE: &str = "session";
+pub const SESSION_COOKIE: &str = "odysseus_session";
 
 /// The in-process token header, from `core/middleware.py:22`.
 pub const INTERNAL_TOOL_HEADER: &str = "x-odysseus-internal-token";
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(
             session_cookie(&headers(&[(
                 "cookie",
-                "theme=dark; session=abc123; other=1"
+                "theme=dark; odysseus_session=abc123; other=1"
             )]))
             .as_deref(),
             Some("abc123")

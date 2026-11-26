@@ -834,7 +834,7 @@ async fn a_token_whose_owner_was_deleted_stops_authenticating() {
 #[tokio::test]
 async fn an_invalid_session_is_refused() {
     let h = Harness::new();
-    for cookie in ["session=nope", "session=", "other=1"] {
+    for cookie in ["odysseus_session=nope", "odysseus_session=", "session=valid-looking-but-wrong-name"] {
         let response = send(
             h.router(),
             from_peer(
