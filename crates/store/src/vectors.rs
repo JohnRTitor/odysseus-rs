@@ -14,14 +14,16 @@
 //!   caller-supplied embeddings; no generator lives in this crate). This module validates the
 //!   dimension and rejects non-finite values; it never substitutes a zero
 //!   vector, a hash, or any other stand-in for a real embedding.
-//! * **No relevance threshold is claimed.** `sqlite-vec` defaults to L2, which
-//!   is the distance family ChromaDB used. Converting a distance into a
-//!   "similar enough" decision is the gated golden-set task **F118**; until that
-//!   set exists there is no validated default. [`SearchOptions::max_distance`]
-//!   is a caller-supplied, *unvalidated* knob whose default is `None` (no
-//!   filtering), and the distance metric is configurable via
-//!   [`VectorConfig::with_metric`] so a future golden set can be measured
-//!   against the right metric.
+//! * **No relevance threshold is claimed.** Python's ChromaDB collections set
+//!   `hnsw:space: cosine` explicitly (`embedding_lanes.py:79-87`), and the
+//!   captured golden set declares cosine (`docs/baseline/vector_golden_set.json`
+//!   §`metric`); [`VectorConfig::new`] therefore uses cosine. L2 remains
+//!   `sqlite-vec`'s own default and is available through
+//!   [`VectorConfig::with_metric`], but a threshold calibrated on cosine is not
+//!   valid under it. Converting a distance into a "similar enough" decision is
+//!   the gated golden-set task **F118**; until that set is replayed there is no
+//!   validated threshold. [`SearchOptions::max_distance`] is a caller-supplied,
+//!   *unvalidated* knob whose default is `None` (no filtering).
 //! * **Owner scoping is mandatory.** Every read and write requires an [`Owner`].
 //!   A vector id that already exists under a different owner is denied with
 //!   [`VectorError::OwnerMismatch`] rather than being silently overwritten or
@@ -154,18 +156,20 @@ impl Collection {
 
 /// Distance metric used by an index.
 ///
-/// [`DistanceMetric::L2`] is `sqlite-vec`'s own default and is what the Python
-/// ChromaDB collections used. The alternatives are exposed so a future golden
-/// set (F118) can measure and record a validated default; none is claimed here.
+/// [`DistanceMetric::Cosine`] matches the Python ChromaDB collections, which
+/// set `hnsw:space: cosine` explicitly (`embedding_lanes.py:79-87`), and the
+/// captured golden set (`docs/baseline/vector_golden_set.json` §`metric`).
+/// [`DistanceMetric::L2`] is only `sqlite-vec`'s own default; it is available
+/// for explicit comparisons, but no relevance threshold is calibrated for it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DistanceMetric {
-    /// Squared-Euclidean-family L2, the `sqlite-vec` default.
-    #[default]
+    /// Squared-Euclidean-family L2, `sqlite-vec`'s default — not Python's space.
     L2,
     /// Manhattan distance.
     L1,
-    /// Cosine distance (`1 - cosine_similarity`).
+    /// Cosine distance (`1 - cosine_similarity`), Python's ChromaDB space.
+    #[default]
     Cosine,
 }
 
@@ -194,14 +198,17 @@ pub struct VectorConfig {
 }
 
 impl VectorConfig {
-    /// Builds a configuration with the default [`DistanceMetric::L2`].
+    /// Builds a configuration with [`DistanceMetric::Cosine`], the space the
+    /// Python collections used and the one the captured golden set declares.
+    ///
+    /// Use [`Self::with_metric`] when an explicit non-cosine space is wanted.
     ///
     /// # Errors
     ///
     /// Returns [`VectorError::InvalidArgument`] if `dimension` is zero or above
     /// the bounded maximum.
     pub fn new(dimension: u16) -> VectorResult<Self> {
-        Self::with_metric(dimension, DistanceMetric::L2)
+        Self::with_metric(dimension, DistanceMetric::Cosine)
     }
 
     /// Builds a configuration with an explicit distance metric.
@@ -1100,12 +1107,41 @@ mod tests {
     }
 
     #[test]
+    fn default_config_uses_python_cosine_space() {
+        let config = VectorConfig::new(3).expect("valid config");
+        assert_eq!(config.metric(), DistanceMetric::Cosine);
+        assert_eq!(DistanceMetric::default(), DistanceMetric::Cosine);
+        assert_eq!(config.metric().as_ddl_token(), "cosine");
+
+        let (_dir, vectors) = store();
+        vectors.migrate_vectors().expect("migration");
+        for collection in [Collection::Memories, Collection::PersonalDocs] {
+            let table = collection.table_name();
+            let conn = vectors.store.connect().expect("connect");
+            let sql: String = conn
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .expect("vec0 table must exist");
+            assert!(
+                sql.contains("distance_metric=cosine"),
+                "{table} must use the Python/golden-set metric: {sql}"
+            );
+        }
+    }
+
+    #[test]
     fn distance_metric_is_configuration_not_a_hard_coded_policy() {
         // Two separate databases: the metric is fixed when a vec0 table is
         // created, so comparing them requires independent files.
         let l2_dir = tempfile::tempdir().expect("tempdir");
         let l2_db = Store::open(l2_dir.path().join("l2.db"));
-        let l2 = VectorStore::open(&l2_db, VectorConfig::new(3).expect("config"));
+        let l2 = VectorStore::open(
+            &l2_db,
+            VectorConfig::with_metric(3, DistanceMetric::L2).expect("config"),
+        );
 
         let cos_dir = tempfile::tempdir().expect("tempdir");
         let cos_db = Store::open(cos_dir.path().join("cosine.db"));

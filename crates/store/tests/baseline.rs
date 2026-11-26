@@ -279,9 +279,14 @@ fn opens_a_real_python_created_database_when_available() -> Result<(), Box<dyn s
     let (tables, indexes, triggers) = (count("table"), count("index"), count("trigger"));
     eprintln!("real db: {tables} tables, {indexes} indexes, {triggers} triggers");
 
-    assert!(
-        tables >= 28,
-        "a real installation should have at least the 28 baseline tables, found {tables}"
+    assert_eq!(
+        tables, 33,
+        "a real Python app.db has 28 declared tables (27 baseline plus \
+         email_account_owner_locks) and five FTS5 shadow tables; found {tables}"
+    );
+    assert_eq!(
+        indexes, 81,
+        "a real Python app.db declares 81 indexes; found {indexes}"
     );
     assert_eq!(
         triggers, 3,

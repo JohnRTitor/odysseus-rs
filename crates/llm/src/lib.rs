@@ -58,3 +58,6 @@ pub mod sanitize;
 pub mod slot_gate;
 pub mod stream;
 pub mod tls;
+
+/// Request-shaping decisions from `llm_core.py`.
+pub mod shape;
