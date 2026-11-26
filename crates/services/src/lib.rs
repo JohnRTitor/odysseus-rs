@@ -114,3 +114,6 @@ pub mod memory_extract;
 
 /// URL redaction for logs.
 pub mod log_safety;
+
+/// Pure search analytics and task-endpoint decisions.
+pub mod search_ops;
