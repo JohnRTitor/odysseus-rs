@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 281 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 283 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -333,8 +333,8 @@ vertical slice.
 - [ ] T0817 Teacher escalation — inline SSE so the user sees it; recursion guard
 - [x] T0818 Tier 1 regex eval; Tier 2 opt-in LLM eval — the five tool-error and six give-up patterns are ported without the regex crate (boundary-aware ASCII case-folding), with Python reason strings and the `tier2_enabled` opt-in gate. Tier 2's LLM transport stays with the caller. Deterministic; an injection-shaped tool result returns Failure.
 - [ ] T0819 **TEST: golden-set top-10 agreement meets the agreed threshold**
-- [ ] T0820 **TEST: untrusted content never lands in a `system` message**
-- [ ] T0821 **TEST: the system prefix is byte-identical across turns**
+- [x] T0820 **TEST: untrusted content never lands in a `system` message** — `crates/agent/tests/context.rs::system_messages_come_only_from_the_static_prompt_and_policy` pins the framing boundary: only the static prompt and policy may be system; tool results, retrieved memories, web pages and user text are framed user/tool.
+- [x] T0821 **TEST: the system prefix is byte-identical across turns** — `system_prefix_is_byte_identical_across_turns_while_time_moves` plus `changed_instructions_do_change_the_system_prefix`: date/time is injected as a user message so the prefix is stable, while a real instruction change does alter it (the KV-cache rule).
 
 ---
 
