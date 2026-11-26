@@ -108,3 +108,6 @@ pub mod document_pdf;
 
 /// Pure vector collection and golden-set decisions.
 pub mod vec_policy;
+
+/// Pure memory-extraction and vector-lane decisions.
+pub mod memory_extract;
