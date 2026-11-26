@@ -9,7 +9,9 @@
 
 pub mod envelope;
 pub mod parsing;
+pub mod path_guard;
 pub mod policy;
 pub mod registry;
 pub mod schemas;
 pub mod security;
+pub mod selection;

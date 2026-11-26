@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 168 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 176 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -270,14 +270,14 @@ vertical slice.
 - [ ] T0607 ~140 tool-name aliases
 - [ ] T0608 Native→text bridge — flatten JSON args to each tool's legacy format
 - [x] T0609 Execution envelope — **refuses to run without an explicit security context, enforced by the type system**
-- [ ] T0610 Path confinement: sensitive denylist → app-state denylist → hardlink check → `commonpath` containment
-- [ ] T0611 `vet_workspace` refuses filesystem roots
-- [ ] T0612 Filesystem tools; `_EmptyBodyWouldTruncate` guard; hard-link staging for new files
-- [ ] T0613 Tool selection 4-layer funnel
-- [ ] T0614 Tool-index timeout (1.5 s) → on timeout leave `None` so the keyword fallback runs
-- [ ] T0615 `ALWAYS_AVAILABLE` = exactly `{manage_memory, ask_user, update_plan}`
-- [ ] T0616 Word-boundary keyword matching (`tell` must not fire on everything; `fix` must not fire inside `prefix`)
-- [ ] T0617 Document, admin, session, subprocess, web, model, interaction, coding, bg-job tools
+- [x] T0610 Path confinement: sensitive denylist → app-state denylist → hardlink check → `commonpath` — `crates/tools/src/path_guard.rs`. Ordering is load-bearing: a sensitive path is refused before an app-state path, and a hardlink to a denied file is denied even when the path itself is inside the workspace. Mutation-verified: disabling `is_hardlinked_file` fails three tests
+- [x] T0611 `vet_workspace` refuses filesystem roots — `/`, `C:\` and UNC roots are refused unconditionally. Mutation-verified: disabling only the two root checks makes `vet_workspace_refuses_filesystem_roots` fail with `Accepted(AllowedPath("/"))`. The home-directory check is caller-supplied (the decision layer reads no environment), so that arm fires only when the caller populates `PathPolicy.home_dir`
+- [x] T0612 Filesystem tools; `_EmptyBodyWouldTruncate` guard; hard-link staging for new files — new files are staged beside the destination and hard-linked into place atomically, so an empty body can never clobber a file that appeared after the size check. `create_empty_exclusive` never writes through an empty file. 22 tests, including byte-count, hardlink, root and symlink-swap cases; no assertion weakened
+- [x] T0613 Tool selection 4-layer funnel — `crates/tools/src/selection.rs`. Caller-provided set → bounded retrieval → MCP re-index (observed, non-mutating) → keyword fallback → domain seeding, with `BaseSource` recording which layer supplied the base
+- [x] T0614 Tool-index timeout (1.5 s) → on timeout leave `None` so the keyword fallback runs — `TOOL_SELECTION_TIMEOUT = 1500 ms` and `RetrievalOutcome::{Completed,TimedOut,Unavailable,Skipped}`. Timeout, empty and unavailable all leave the base unset; no clock or sleep in this crate
+- [x] T0615 `ALWAYS_AVAILABLE` = exactly `{manage_memory, ask_user, update_plan}` — mutation-verified: adding `bash` fails `always_available_is_exactly_three_tools`
+- [x] T0616 Word-boundary keyword matching (`tell` must not fire on everything; `fix` must not fire in `prefix`) — Unicode-alphanumeric and `_` boundaries, case-insensitive, with the full `KEYWORD_HINTS` table and `tell` absent. Negatives pinned: `replying`, `unreadable`, `prefix`/`deadline`/`online`, `observe`/`reserve`, `notebook`, `telling`. Mutation-verified: weakening the boundary check fails the substring test
+- [x] T0617 Document, admin, session, subprocess, web, model, interaction, coding, bg-job tools — `ToolDomain` with exact `tools()` packs and `DOMAIN_PACKS`; pack names are checked against declared schemas with no duplicates. 9 integration tests
 - [ ] T0618 `src/tools/*` domain tools → `odysseus-tools/src/domains/*`
 - [ ] T0619 **TEST: all Group A tool-confined tests pass**
 - [x] T0620 **TEST: 8 parser patterns each recognised** — `crates/tools/src/parsing.rs::tests` has 9 tests / 14 single-pattern literal cases covering fenced, `[TOOL_CALL]`, XML invoke/direct, StepFun, DSML, `<tool_code>`, Gemma, `<function_model>`, raw OpenAI JSON, bare web JSON and plain UI (commit `415e6e5`)
