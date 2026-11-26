@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 167 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 168 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -164,7 +164,7 @@ vertical slice.
 - [x] T0211 `_parse_msg_content` JSON heuristic ported **exactly** — a string that *looks* like JSON must stay a string. Both cheap guards (`[{` prefix, `"type"` with its quotes) run before any parse; the parse target is `Vec<Value>` so a valid JSON *object* is rejected the way Python's `isinstance(parsed, list)` rejects it; and every element must be an object whose `type` is one of the 8 recognised block kinds. 13 tests covering the case the task warns about — an array with one good and one bad element, i.e. a user pasting an API schema. **Verified by mutation**: relaxing the block-type check to "any object" fails exactly three tests, including that one
 - [x] T0212 Leptos session list, SSR + hydration
 - [x] T0213 Session create/rename/archive/delete/favorite UI
-- [ ] T0214 History paging: 8 mobile / 24 desktop; `HISTORY_DISPLAY_CHAR_LIMIT = 160000`, tail 20000
+- [x] T0214 History paging: 8 mobile / 24 desktop; `HISTORY_DISPLAY_CHAR_LIMIT = 160000`, tail 20000 — `crates/ui/src/sessions.rs` already holds both constants, `history_page_limit(width_px)` with the 768 px breakpoint, and `clip_history` which counts **UTF-16 code units** as the JS does (so a multi-byte message does not get clipped at the wrong character), keeps the head plus a 20 000-unit tail, and groups the omitted count into the marker. 10 tests pin the page sizes and the head/tail preservation. The box was stale: implementation and tests had landed earlier without the tick
 - [x] T0215 Skeleton loader (8–16 fake bubbles sized to viewport)
 - [x] T0216 Incognito sessions in `sessionStorage` (distinct from localStorage)
 - [x] T0217 Session folders, max 5 visible, `SIDEBAR_MAX_VISIBLE = 10`
