@@ -8,6 +8,7 @@
 #![deny(missing_docs)]
 
 /// Outbound network policy helpers (SSRF guard).
+pub mod memory;
 pub mod net;
 
 /// Server-side mirror of the built-in reminder-synthesis personas.
@@ -24,6 +25,7 @@ pub mod personal_docs;
 
 /// Control-flow outcomes for scheduled-task actions, ported from `builtin_actions.py`.
 pub mod task_control;
+pub mod task_policy;
 
 /// Pure scheduling decisions for scheduled tasks, ported from `task_scheduler.py`.
 pub mod tasks;

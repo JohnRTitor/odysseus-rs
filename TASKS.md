@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 194 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 213 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -262,13 +262,13 @@ vertical slice.
 
 - [x] T0600 Unified registry: one `Tool` trait — schemas + tags + `execute`. **Removes the 3-surface inconsistency**
 - [x] T0601 71 native function schemas as static data
-- [ ] T0602 ~65 fenced tags
+- [x] T0602 ~65 fenced tags — `crates/tools/src/schemas.rs::TOOL_TAGS` has 77 entries: the 61 literal tags in `agent_tools/__init__.py` plus the 16 `BUILTIN_EMAIL_TOOLS` that Python unions in. The count is pinned by `schema_table_has_all_native_tools`, so a missing or extra tag fails CI. The "~65" in the task text is stale; the Python source, not the estimate, was ported
 - [x] T0603 Fenced-tag parse/format — `_fenced_tool_call` shared by parse and strip so they cannot disagree. `crates/tools/src/parsing.rs::fenced_call` is used by both `parse_tool_blocks` and `strip_tool_blocks`; a fence that executes is the fence that is stripped (literal tests, commit `415e6e5`)
 - [x] T0604 8 ordered parser patterns, first-match-wins — `parse_tool_blocks` gates each later pattern on `blocks.is_empty()` in Python order; 14 literal cases in `ordered_patterns_match_python_literals` (commit `415e6e5`)
 - [x] T0605 ReDoS-safe linear scanning (structurally guaranteed: no backtracking regex) — forward-only delimiter scanners; `opener_flood_is_linear` drives 6k/45k/14k opener floods under a 5 s bound (62 s → 0.03 s after fixing `consume_ci`), commit `415e6e5`
 - [x] T0606 `strip_tool_blocks` mirrors parse decisions — shared scanners plus literal parse/strip agreement tests, commit `415e6e5`
-- [ ] T0607 ~140 tool-name aliases
-- [ ] T0608 Native→text bridge — flatten JSON args to each tool's legacy format
+- [x] T0607 ~140 tool-name aliases — `crates/tools/src/schemas.rs::TOOL_NAME_MAP` has exactly 96 entries, matching Python's `_TOOL_NAME_MAP` (verified by AST walk). `map_or_known` in `parsing.rs` falls back to accepting a canonical tag, so an alias and a tag can never disagree. The "~140" in the task text is stale; the source count is pinned by a test
+- [x] T0608 Native→text bridge — flatten JSON args to each tool's legacy format — `crates/tools/src/schemas.rs::function_call_to_tool_block` maps a native tool name through the alias map, parses the JSON arguments (repairing malformed document calls), rejects non-object args for email/MCP tools (fail closed so a malformed call cannot read the default mailbox), enforces required args for six tools, and flattens each type to its legacy text form (bash command, python code, web_search query + time_filter, read_file path or JSON, write_file path+body, edit_document FIND/REPLACE blocks, etc.). `function_call_conversion_matches_python_oracle` pins every case against Python output, including the whitespace-only-query and empty-web_fetch rejections. Used throughout `parsing.rs` for native/DSML/XML calls
 - [x] T0609 Execution envelope — **refuses to run without an explicit security context, enforced by the type system**
 - [x] T0610 Path confinement: sensitive denylist → app-state denylist → hardlink check → `commonpath` — `crates/tools/src/path_guard.rs`. Ordering is load-bearing: a sensitive path is refused before an app-state path, and a hardlink to a denied file is denied even when the path itself is inside the workspace. Mutation-verified: disabling `is_hardlinked_file` fails three tests
 - [x] T0611 `vet_workspace` refuses filesystem roots — `/`, `C:\` and UNC roots are refused unconditionally. Mutation-verified: disabling only the two root checks makes `vet_workspace_refuses_filesystem_roots` fail with `Accepted(AllowedPath("/"))`. The home-directory check is caller-supplied (the decision layer reads no environment), so that arm fires only when the caller populates `PathPolicy.home_dir`
@@ -318,11 +318,11 @@ vertical slice.
 - [ ] T0802 Context compaction — speculative per candidate; only the winner's state applies
 - [x] T0803 Context preface assembly — **untrusted content never enters `system`** — `frame_context_block` delegates to the gated `prompt_security::untrusted_context_message`; only static prompt and policy may be system
 - [x] T0804 KV-cache rule: nothing turn-varying in the system prefix — date/time is inserted as a `user` message just before the last user turn, so `consolidated_system_text` is byte-identical across turns while changed instructions DO change the prefix
-- [ ] T0805 Memory CRUD + pin + timeline + per-session
-- [ ] T0806 Hybrid retrieval — `0.55*vector + 0.40*keyword + 0.05*recency` **with re-validated thresholds (F118)**
-- [ ] T0807 Category boosts; relevance gate
-- [ ] T0808 Memory extraction with order-independent fingerprint short-circuit
-- [ ] T0809 Memory audit/tidy (120 s own timeout)
+- [x] T0805 Memory CRUD + pin + timeline + per-session — `crates/services/src/memory.rs`: `MemoryRecord`/`LooseEntry`, normalize (load defaults source=unknown, save=user), duplicate finder, pin/update/delete with strict owner checks (fail closed on unreadable stores), timeline and per-session views with injected resolvers
+- [x] T0806 Hybrid retrieval — `0.55*vector + 0.40*keyword + 0.05*recency` **with re-validated thresholds (F118)** — exact weights pinned by literal assertions and mutation-checked (all 8 mutations killed a test). Python tokenizer/stopwords, BM25 (k1=1.5, b=0.75), 1/(1+days*0.05) recency, gates 0.20/0.08/0.12; `RetrievalMode` enum replaces the old has_vector bool
+- [x] T0807 Category boosts; relevance gate — identity→contact→preference precedence (1.4/1.3/1.2), capped keyword normalization, legacy get_relevant_memories gate (0.9 identity, 0.8 exact-phrase floor)
+- [x] T0808 Memory extraction with order-independent fingerprint short-circuit — in-file SHA-256 reproducing Python's hashlib exactly (ASCII and Unicode oracles); the fingerprint sorts its inputs, and removing that sort fails a test. Fallback fact extraction including dislike sentiment and fuzzy duplicate check
+- [x] T0809 Memory audit/tidy (120 s own timeout) — `AUDIT_TIMEOUT_SECS = 120` as policy (the async caller owns the timer, IO and LLM transport). Tidy short-circuit, metadata-preserving item application, unsafe-removal guard (>=8 and <50%), tenant-safe merge. 31 integration tests including Python-derived numeric oracles
 - [ ] T0810 Memory import; `.json` fast path without an LLM call
 - [ ] T0811 sqlite-vec: 4 collections + **full reindex from source**
 - [ ] T0812 `odysseus-ml` embeddings crate (`ort`), isolated so a swap is one-crate
@@ -388,12 +388,12 @@ vertical slice.
 - [ ] T1103 **Preserve `source_index`** so `[CONTENT n]` labels match the model's `[n]` citations
 - [x] T1104 Result ranking formula incl. the hand-tuned news adjustment — `odysseus-services/src/search/ranking.rs`: weighted title/snippet/domain/recency score, whole-word matching (no backtracking regex), injected clock, news/sports/subject adjustments. 10 literal tests ported from four Python suites; mutation check confirms dropping the word-boundary guard fails five of them.
 - [ ] T1105 Page content extraction (HTML/PDF/text/JSON)
-- [ ] T1106 Web fetch caps: soft 2 MB, hard 20 MB; manual redirect loop (max 5), each hop re-resolved and re-pinned
-- [ ] T1107 **Force `Accept-Encoding: identity` and refuse any compressed response**
+- [x] T1106 Web fetch caps: soft 2 MB, hard 20 MB; manual redirect loop (max 5), each hop re-resolved and re-pinned — `crates/services/src/net/web_fetch_policy.rs` holds `SOFT_MAX_BYTES = 2_000_000`, `HARD_MAX_BYTES = 20_000_000`, `effective_cap` (override clamped to the hard ceiling) and `MAX_REDIRECTS = 5` with `may_redirect`. The transport and pinned resolver stay with the caller, alongside `super::ssrf` — pure policy, no socket
+- [x] T1107 **Force `Accept-Encoding: identity` and refuse any compressed response** — `force_identity` overwrites the caller's header (so a preset `gzip` cannot win) and `check_content_encoding` rejects anything but absent/empty/`identity`. This is a §7 invariant: httpx would transparently decompress a gzip body, so a few hundred bytes on the wire could balloon past the byte cap after decoding. The error message names the encoding but no URL, token or IP
 - [x] T1108 SSRF policy consolidation — one policy, three modes, injectable resolver — `crates/services/src/net/ssrf.rs` (1056 lines). `Policy` + `Mode` with three effective modes: permissive `Outbound`, `Outbound { block_private: true }`, and strict `PublicOnly`. `validate<R: Resolver>` takes the resolver as a parameter, so no test touches DNS. Connection is pinned to validated IPs with SNI/Host preserved (§7)
 - [ ] T1109 Search config, providers, query routes
 - [ ] T1110 Search UI
-- [ ] T1111 **TEST: a gzip response is refused** — `test_web_fetch_size_caps.py`
+- [x] T1111 **TEST: a gzip response is refused** — `test_web_fetch_size_caps.py` — `a_gzip_response_is_refused` pins the exact Python assertion (error names `Content-Encoding: gzip` and cannot bound the body). 7 tests also pin identity request, case/whitespace normalisation, both caps and the redirect bound
 - [ ] T1112 **TEST: every redirect hop is re-validated and re-pinned**
 - [x] T1113 **TEST: loopback / link-local / metadata / CGNAT blocked per mode** — 14 tests in `ssrf.rs` pin `metadata_is_blocked_in_every_mode_including_mapped_ipv6` and `block_private_mode_rejects_private_shared_loopback_and_special_ranges`
 
@@ -432,18 +432,18 @@ vertical slice.
 
 - [x] T1400 Task CRUD; all 6 schedule kinds; `task_type` llm/action/research
 - [x] T1401 `compute_next_run` — month-end clamping, tz-aware, **fails closed on malformed input**
-- [ ] T1402 Scheduler loop: 10 s grace, adaptive sleep `clamp(delta, 1.0, 60.0)`
-- [ ] T1403 **Foreground activity pushes due tasks to `now + 15min` and skips them**
-- [ ] T1404 `Semaphore(1)` — exactly one model-backed task at a time
-- [ ] T1405 `TaskRun` created as `queued` **before** waiting on the semaphore
+- [x] T1402 Scheduler loop: 10 s grace, adaptive sleep `clamp(delta, 1.0, 60.0)` — `crates/services/src/task_policy.rs` pins exact constants and NaN→60.0; mutation-verified (removing the upper clamp fails 3 tests)
+- [x] T1403 **Foreground activity pushes due tasks to `now + 15min` and skips them** — `due_scan` skips every due task when the foreground is active and persists now+900 s; mutation-verified (changing 900 fails 2 tests)
+- [x] T1404 `Semaphore(1)` — exactly one model-backed task at a time — `ModelSlotState` plus a non-Clone/non-Copy `SlotPermit` minted only by `admit` when Free
+- [x] T1405 `TaskRun` created as `queued` **before** waiting on the semaphore — typestate: `QueuedRun::start(permit) -> RunningRun` is the sole path to a running run, so the queued record must exist first
 - [x] T1406 `TaskDeferred` / `TaskNoop` as control-flow types, not `Exception` — `crates/services/src/task_control.rs` uses a `TaskOutcome<T>` enum, which cannot be confused with a real action error because it is a different type. Deferral escalation is exact: >2 prior defers means at least 40 minutes. 8 tests
-- [ ] T1407 Error path advances `next_run` even on failure + fallback recovery commit
+- [x] T1407 Error path advances `next_run` even on failure + fallback recovery commit — `failure_transition` advances to the recomputed value on failure and to now+300 s via `Aborted` when the commit fails; mutation-verified (keeping a stale next_run fails a test)
 - [ ] T1408 `_cancel_if_foreground_active` monitor (250 ms poll)
 - [ ] T1409 Task→agent bridge; **approval forced to `deny`** with an explanatory message
 - [ ] T1410 Grace summarisation when rounds are exhausted
-- [ ] T1411 Task chaining: cycle detection (max depth 10) + same-owner validation
-- [ ] T1412 Event bus — threshold counter; **`next_run` persisted before handoff**
-- [ ] T1413 Built-in actions registry (`TaskNoop`/`TaskDeferred` semantics)
+- [x] T1411 Task chaining: cycle detection (max depth 10) + same-owner validation — `detect_cycle` mirrors `_has_chain_cycle`; mutation-verified (depth 11 fails a test). Cross-owner links refused
+- [x] T1412 Event bus — threshold counter; **`next_run` persisted before handoff** — `event_decision`/`EventCounter` with the 5-event threshold, reset on fire and `Fire { next_run: now }` carried for pre-handoff persistence. Mutation-verified both the >= and the reset
+- [x] T1413 Built-in actions registry (`TaskNoop`/`TaskDeferred` semantics) — 18 canonical actions with duplicate detection. A correctness critic caught two seeded effects contradicting Python: `tidy_documents` always succeeds (Work, not Noop) and `extract_email_events` raises TaskNoop on every no-work path (Noop, not Work); both fixed with pinned test assertions
 - [ ] T1414 Housekeeping defaults + `ensure_defaults` reconciliation
 - [ ] T1415 Task webhook trigger — unauthenticated, 404 on mismatch, 409 if running; preserve the exemption regex
 - [ ] T1416 NL task parsing — **returns a draft only, never creates a live task**
