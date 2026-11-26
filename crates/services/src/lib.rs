@@ -105,3 +105,6 @@ pub mod tail_more;
 
 /// Pure PDF and document editor decisions.
 pub mod document_pdf;
+
+/// Pure vector collection and golden-set decisions.
+pub mod vec_policy;

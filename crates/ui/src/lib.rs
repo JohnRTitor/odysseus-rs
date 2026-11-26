@@ -48,3 +48,6 @@ pub mod route_panels;
 
 /// Pure streaming renderer decisions.
 pub mod renderer;
+
+/// Pure panel, editor and integration decisions.
+pub mod panels_more;

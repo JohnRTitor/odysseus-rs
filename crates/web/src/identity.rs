@@ -913,10 +913,7 @@ mod privilege_tests {
 
 #[cfg(test)]
 mod require_owner_tests {
-    use {
-        super::*,
-        axum::http::StatusCode,
-    };
+    use {super::*, axum::http::StatusCode};
 
     fn named() -> AuthContext {
         AuthContext::cookie_session("alice")
@@ -961,16 +958,18 @@ mod require_owner_tests {
     #[test]
     fn require_owner_refuses_an_ownerless_row_for_a_named_caller() {
         let ctx = named();
-        assert!(require_owner(
-            &ctx,
-            BypassConfig {
-                auth_disabled: false,
-                localhost_bypass: false,
-                is_configured: true,
-            },
-            false,
-            None,
-        )
-        .is_err());
+        assert!(
+            require_owner(
+                &ctx,
+                BypassConfig {
+                    auth_disabled: false,
+                    localhost_bypass: false,
+                    is_configured: true,
+                },
+                false,
+                None,
+            )
+            .is_err()
+        );
     }
 }
