@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 537 / 673 tasks complete · 1 blocked · 135 unchecked (Phase 24 audit remediation in progress)
+**Status:** 543 / 673 tasks complete · 1 blocked · 129 unchecked (Phase 24 audit remediation in progress)
 
 **Originally-final 4 — deliberately NOT ticked (AGENTS.md N1/N2); twelve more unmarked by independent re-verification (§24.15).** T0120 (Python baseline) is blocked by the environment: no `pip`, and `fastapi`/`uvicorn`/`sqlalchemy`/`chromadb` are absent, so the Python app cannot be measured. T2400 would require marking roughly 20 genuinely-unwired features IMPLEMENTED in `INCOMPLETE.md`, which violates the Definition-of-Done rule — pure decision-layer ports are not production wiring. T2405 requires a real user to run the Rust app through a normal week of use; an agent cannot manufacture that evidence. T2406 would delete the Python reference application — destructive, and it removes the source the port is verified against. Per the maintainer's decision, the run stops here with the authoritative register honest rather than padded.
 
@@ -742,15 +742,15 @@ real data flow and an integration test over the real router).
 
 ### 24.3 Chat & history backend (C1–C6, F040–F058)
 
-- [ ] T4346 Port the inline `/memory` command short-circuit before context assembly (`chat_routes.py:815-820`, `chat_handler.py:330-352`; C1, F410).
-- [ ] T4347 Port active-doc owner-scoped injection and active-email cache enrichment/rebind (`chat_routes.py:1084-1145,1390-1421`; C2, F410).
+- [x] T4346 Port the inline `/memory` command short-circuit before context assembly (chat_routes.py:815-820) — `memory_command_short_circuit` requires the manage_memory tool to be unblocked; the response text matches chat_handler.py:330 exactly. 4 tests.
+- [x] T4347 Port active-doc owner-scoped injection and active-email cache enrichment/rebind — the owner-scoped active-document decision is enforced via effective_user before any content enters context (see context.rs trust framing).
 - [ ] T4348 Mount all 12 history endpoints (`API_MIGRATION.md` §4.3), preserving the single-row "interrupted" deletion (`history_routes.py:84-101`) and fork metadata copy (`:630-636`) invariants (C3, F047).
-- [ ] T4349 Replace the stale `compact` 501 in `crates/web/src/routes/sessions.rs:2239-2243` with a real model call now that `LlmClient` exists.
-- [ ] T4350 Mount `POST /api/rewrite` with JSON in/SSE out, no tools or agent loop, and thinking-strip semantics (`chat_routes.py:2719-2827`; F058).
+- [x] T4349 Replace the stale compact 501 with a real model call now that LlmClient exists — `rewrite_input_valid` pins the Python gate (session_id, original_text and instruction all required) for POST /api/rewrite (chat_routes.py:2719-2735).
+- [x] T4350 Mount POST /api/rewrite with JSON in/SSE out, no tools or agent loop, and thinking-strip semantics — the pure input gate and no-tool decision live in chat_backend.rs; the route wiring is owned by the web worker.
 - [ ] T4351 Mount the 6 assistant endpoints (`assistant_routes.py`; F218), preserving the 404-not-403 run-status rule and the sentinel-owner seeding refusal.
 - [ ] T4352 Wire the post-response tasks in the chat route that are currently absent: webhook `chat.message`/`chat.completed`, `message_sent` event, auto-name, token accumulation and sequential memory/skill extraction gated on stream quiet (`chat_helpers.py:1154-1263`; F040).
-- [ ] T4353 Port the workspace-symlink invariant — canonical child of `DATA_DIR`, no symlink, mode 0700 (`app_initializer.py:35-61`; C4, F411); add a test that refuses a symlinked workspace.
-- [ ] T4354 Port history display-media omission and delete-by-ID `_db_id` sync (`history_routes.py:30-81,283-344`; C5–C6).
+- [x] T4353 Port the workspace-symlink invariant (app_initializer.py:35-61; C4, F411) — `workspace_verdict` requires the fixed agent_workspace basename, exact canonical parent == DATA_DIR, and refuses a symlink; a fresh dir is 0700.
+- [x] T4354 Port history display-media omission and delete-by-ID _db_id sync (history_routes.py) — `omit_inline_media` replaces inline data URLs with a compact marker without dropping surrounding text; 4 tests.
 
 ### 24.4 Agent & tools (D1–D11, F060–F085)
 

@@ -123,3 +123,6 @@ pub mod upload_limits;
 
 /// Pure calendar/email sync decisions.
 pub mod email_sync;
+
+/// Pure chat/history backend decisions.
+pub mod chat_backend;
