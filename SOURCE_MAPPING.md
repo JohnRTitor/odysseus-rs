@@ -458,3 +458,47 @@ crate — is a review property, not a dependency claim.
 One further rule from this section is **not** enforceable as a dependency
 constraint: "only `odysseus-web` knows about HTTP status codes" is a property of
 which types a crate references, and asserting it would mean parsing Rust source.
+
+---
+
+## 10. Re-audit corrections (2026-11-27)
+
+`INCOMPLETE.md` §9 records the full file-by-file re-audit. This section corrects
+targets that were wrong when written and registers source files that had no target
+at all. A path marked **absent** does not exist in the Rust tree; a worker following
+the earlier table would have been sent to a file that is not there.
+
+### 10.1 Corrected targets
+
+| Earlier target (absent) | Actual location in the tree |
+|---|---|
+| `odysseus-agent/src/{loop,resolve,threading,intents,preface,breaker,selection,approvals}.rs` | `crates/agent/src/loop_decisions.rs`, `loop_helpers.rs`, `loop_breaker.rs`, `budget.rs`, `compaction.rs`, `context.rs`, `goal.rs`, `prompt_security.rs`, `speculative.rs`, `verifier.rs`; tool authority in `crates/tools/src/{registry,parsing,schemas,policy,security,approval,envelope,selection}.rs` |
+| `odysseus-services/src/{log,keys,platform,paths,docker,youtube,embeddings,actions,interactive_gate,report,owner,interactions}.rs` | `crates/services/src/{vault,walk,topic,personal_docs,settings_policy,shell_policy,tail_policy,tail_more}.rs`; most of these behaviours are **not ported** (`INCOMPLETE.md` §9.1) |
+| `odysseus-services/src/{email,calendar}/**` submodules, `routes/{email,calendar,skills,memory,codex,companion,embedding}.rs` | Pure decisions in `crates/services/src/{email_*,calendar_*,skills_*,memory}.rs`; no route modules exist. `crates/integrations/src/api_routes.rs` holds route *specs* only |
+| `odysseus-integrations/src/{builtin_mcp,mcp/*,webhooks,device_flow,copilot,chatgpt}.rs` | `crates/integrations/src/{mcp_flow,mcp_policy,lifecycle,webhook_policy,api_routes,redaction}.rs`; device flow in `crates/store/src/oauth_device_flow.rs` + `crates/web/src/routes/oauth.rs` |
+| `odysseus-store/src/embed.rs` | Absent — embedding runtime is not ported (F124) |
+| `odysseus-ui/src/components/**`, `chats/*.rs` | `crates/ui/src/{app,renderer,transcript,stream_state,composer,throttle,route_panels,panels_more,theme,pwa}.rs`, all pure helpers with no production caller |
+| `odysseus-ui/public/sw.js`, `odysseus-ui/public/plugin/` | `static/sw.js` and `static/manifest.json`; the Codex/Claude plugin ZIP asset **does not exist** |
+| `odysseus-services/src/owner.rs` | Owner sweep not ported; `crates/web/src/identity.rs::require_owner` is the helper |
+| `odysseus-store/src/tokens.rs` | `crates/store/src/api_tokens.rs` |
+| `odysseus-web/src/auth.rs` | `crates/web/src/identity.rs` + `crates/web/src/middleware/auth.rs` |
+| `odysseus-domain/src/privileges.rs` | Privileges live in `crates/store/src/auth.rs` |
+
+### 10.2 Source files with no target (new work)
+
+Registered as `F400`–`F426` in `FEATURE_INVENTORY.md` §S, with evidence in
+`INCOMPLETE.md` §9.1: `static/login.html` (client UI), `settings/sidebar.js`,
+`init.js`, `chatStream.js`, `chatStreamErrors.js`, `group.js`, `liveThinkingThrottle.js`,
+`chatModelProvenance.js`, `src/task_endpoint.py`, `src/task_action_policy.py`,
+`src/research_utils.py`, `src/upload_limits.py`, `src/api_key_manager.py`,
+`core/log_safety.py` (production redactor), `core/middleware.py:24-40` (ASGI root
+prefix), `mcp_servers/{rag,memory,image_gen}_server.py` tool bodies, 13 `scripts/*.py`
+dev/ops utilities, `launcher.py`, `setup.py`, `src/assistant_log.py` and
+`src/youtube_handler.py`.
+
+### 10.3 Files that exist but are not wired
+
+`crates/agent/**`, `crates/tools/**`, `crates/integrations/**` and most of
+`crates/services/**` are pure decision layers reachable only from tests. Before
+marking any of them done, add the route/store dependency, wire a production caller
+and add an integration test over the real router (`REWRITE_PLAN.md` §11).

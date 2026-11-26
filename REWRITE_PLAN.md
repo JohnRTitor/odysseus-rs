@@ -1,7 +1,9 @@
 # Odysseus Rust Rewrite — Master Plan
 
-**Status:** planning complete, implementation not started
-**Source audited:** `/home/masum/Dev-Environment/Python/odysseus` @ `0b66c720`, `APP_VERSION = "1.0.3"`
+**Status:** implementation in progress — decision-layer ports largely complete,
+production wiring largely absent. See `INCOMPLETE.md` §9 (2026-11-27 re-audit).
+**Source audited:** `/home/masum/Dev-Environment/Python/odysseus` @ `0b66c720`, `APP_VERSION = "1.0.3"`;
+re-audited file by file on 2026-11-27 (318 Python source files, 385 distinct endpoint paths).
 **Target:** `/home/masum/Dev-Environment/Rust/odysseus-rs`
 
 ---
@@ -439,8 +441,31 @@ A feature must not leave `INCOMPLETE.md` until all eleven hold.
 | `SOURCE_MAPPING.md` | Current module → target crate/module, with rationale |
 | `API_MIGRATION.md` | 493 endpoints → target routes, SSE strategy |
 | `UI_MIGRATION.md` | 165 JS files → Leptos component architecture |
-| `DATA_MIGRATION.md` | 27 tables + FTS5 + 15 sidecar tables + files + state |
+| `DATA_MIGRATION.md` | 27 tables + FTS5 + 14 sidecar tables (docs still say 15) + files + state |
 | `PERFORMANCE_PLAN.md` | Current/target/validation per hotspot |
 | `TEST_MIGRATION.md` | 829 Python + 5 JS test files → Rust tests |
 | `INCOMPLETE.md` | **Authoritative** register of everything not DONE |
 | `TASKS.md` | Checkable execution checklist; one box per atomic unit |
+
+---
+
+## 13. Feature-completeness re-audit addendum (2026-11-27)
+
+The file-by-file audit in `INCOMPLETE.md` §9 found that the plan's phase ordering was
+executed as a set of *decision-layer ports* rather than end-to-end slices. The shipped
+router mounts 57 method+path combinations of 493 endpoints; the agent/tool, integration and most service
+crates have no production consumer. This does not change the architecture or the
+phase dependencies in §5 — it changes what remains to be done: each phase now has a
+concrete "wire the caller" task in `TASKS.md` §Phase 24, and 27 never-mapped feature
+families (`F400`–`F426`) were added to `FEATURE_INVENTORY.md` §S.
+
+Two plan statements are corrected by evidence:
+
+- §2's endpoint count (493) is the Python source count and remains correct, but it is
+  **not** the implemented count (57 method+path / 50 unique paths). Do not read `API_MIGRATION.md`'s target column
+  as current state.
+- §3.3's dead-code dispositions and §4's locked decisions stand, except that F176 is
+  now **REMOVED** (spike S9) rather than pending, as recorded in `INCOMPLETE.md` §3.
+
+Phase 23 (decommissioning) stays closed: `INCOMPLETE.md` still has UNIMPLEMENTED and
+PARTIAL rows, and a real user has not run the Rust app through a normal week.

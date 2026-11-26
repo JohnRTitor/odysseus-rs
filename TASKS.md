@@ -23,9 +23,9 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 484 / 488 complete · 1 blocked · Phase 4 in progress
+**Status:** 472 / 488 original tasks complete · 16 not complete (T0120 blocked by the environment; T2400, T2405, T2406 intentionally open; twelve boxes unmarked by independent re-verification — see §24.15) · 0 / 185 audit-remediation tasks complete (Phase 24: T4300–T4453 plus §24.15 T4454–T4484). **A tick means the task's acceptance criteria were met, not that the feature is user-visible**: the 2026-11-27 re-audit (`INCOMPLETE.md` §9) verified that most ports are pure decision layers with no production caller. **A ticked box whose stated acceptance criterion was verified false is now `[ ]` and points at its remediation entry in §24.15.**
 
-**Final 4 — deliberately NOT ticked (AGENTS.md N1/N2).** T0120 (Python baseline) is blocked by the environment: no `pip`, and `fastapi`/`uvicorn`/`sqlalchemy`/`chromadb` are absent, so the Python app cannot be measured. T2400 would require marking roughly 20 genuinely-unwired features IMPLEMENTED in `INCOMPLETE.md`, which violates the Definition-of-Done rule — pure decision-layer ports are not production wiring. T2405 requires a real user to run the Rust app through a normal week of use; an agent cannot manufacture that evidence. T2406 would delete the Python reference application — destructive, and it removes the source the port is verified against. Per the maintainer's decision, the run stops here with the authoritative register honest rather than padded.
+**Originally-final 4 — deliberately NOT ticked (AGENTS.md N1/N2); twelve more unmarked by independent re-verification (§24.15).** T0120 (Python baseline) is blocked by the environment: no `pip`, and `fastapi`/`uvicorn`/`sqlalchemy`/`chromadb` are absent, so the Python app cannot be measured. T2400 would require marking roughly 20 genuinely-unwired features IMPLEMENTED in `INCOMPLETE.md`, which violates the Definition-of-Done rule — pure decision-layer ports are not production wiring. T2405 requires a real user to run the Rust app through a normal week of use; an agent cannot manufacture that evidence. T2406 would delete the Python reference application — destructive, and it removes the source the port is verified against. Per the maintainer's decision, the run stops here with the authoritative register honest rather than padded.
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -81,7 +81,7 @@ is written.**
 - [x] T0046 Fernet encrypt/decrypt at the column boundary for the 7 encrypted columns. **`.app_key` must stay readable**
 - [x] T0047 Naive-UTC datetime conversion helpers; round-trip tests on every datetime column — `crates/store/src/datetime.rs`. The Python's format is **`YYYY-MM-DD HH:MM:SS.ffffff`** — a SPACE separator, six fractional digits, no timezone marker — taken from SQLAlchemy's SQLite `DATETIME` bind processor and confirmed against the installed `sqlalchemy-2.0.51`. The canonical unit is **microseconds since the epoch** (`i64`), not seconds and not `f64`: the format keeps microseconds, and `f64` cannot hold a microsecond instant near 2026 without a rounding step. The reader mirrors `datetime.fromisoformat()` and **refuses** an impossible day (`2026-02-30`) and a non-UTC offset, so a broken value is refused rather than normalised into a plausible wrong instant. **67 datetime columns round-trip** across 30 tables; the two that are timestamp-*named* but not naive-UTC instants (`notes.due_date` carries the user's own offset, `scheduled_tasks.scheduled_time` is a time of day) are reported rather than tested, and `email_accounts.oauth_token_expiry` round-trips in seconds. The test asserts against an **absolute constant**, not self-consistency, so a symmetric truncation is caught
 - [x] T0048 `chmod 0600` on the DB **and** its `-journal`/`-wal`/`-shm` sidecars — **done and now proven.** `restrict_permissions` tightens `app.db` and its `-journal`/`-wal`/`-shm` sidecars; 4 tests create the sidecars explicitly and assert `0600`. Deleting `.chain(self.sidecars())` was verified to leave the suite green beforehand, which is why the old test missed it
-- [x] T0049 **TEST: open a copy of the real `app.db`** — 33 tables, 81 indexes, 3 triggers, 0 FK violations, `.app_key` loads and round-trips
+- [ ] T0049 **TEST: open a copy of the real `app.db`** — 33 tables, 81 indexes, 3 triggers, 0 FK violations, `.app_key` loads and round-trips. **UNMARKED by independent re-verification:** `crates/store/tests/baseline.rs:279-289` asserts only `tables >= 28`, `triggers == 3` and 0 FK violations; the index count is merely printed, and 33/81 are never asserted. See T4477.
 - [x] T0050 **TEST: `PRAGMA foreign_key_check` returns zero rows**
 - [x] T0051 **TEST: an existing encrypted column decrypts with the real `.app_key`** — **CI-runnable half done.** A real encrypted column in a real migrated DB now round-trips through `load_key`. Python-produced-fixture parity still needs a maintainer with an interpreter; recorded in INCOMPLETE.md, not claimed
 
@@ -241,7 +241,7 @@ vertical slice.
 - [x] T0519 Completion verifier (max 2 rounds, default off) — `crates/agent/src/verifier.rs`, the pure pieces of the Python section at `agent_loop.py:3258`: `EFFECTFUL_TOOLS` (only a turn that used one of `create_document`/`update_document`/`edit_document`/`bash`/`python`/`write_file` earns a check), `build_actions_snapshot` (one compact block per execution, each output headed at 1200 chars and the whole record capped at 8000), `build_verifier_prompt`, and `parse_verdict`. The verdict parser takes the **last** `VERIFICATION:` line because the model often reasons aloud first, strips `<think>` blocks, and **fails closed**: no verdict, or a SUCCESS verdict, yields no reasons and cannot block a completion. `VerifierPolicy` is **off by default** and bounded at 2 rounds. 16 tests. **Remaining with T0513:** the second model call itself and its wiring into the round loop — the agent loop owns the transport, so the verifier does not fabricate one
 - [x] T0520 Detached agent runs — replay buffer + live subscribe; `X-Odysseus-Run-Id` — bounded `ReplayBuffer`, `RunRegistry` and `RUN_ID_HEADER`; a critic found stale teardown could kill a newer run, so the identity check now precedes every registry mutation.
 - [x] T0521 Compare mode deliberately **not** detached — `crates/ui/src/stream_state.rs::detach_decision` is total over a two-variant `ChatRunMode`: Single may detach, Compare is `AttachedOnly` with no unknown/default variant that could silently become detachable. Compare sends one message to several models and needs a single ordered stream for side-by-side watching; independent replay breaks the comparison. 3 tests
-- [x] T0522 `/api/chat/stream`, `/resume`, `/stop`, `/status` — four route contracts; resume/stop require an explicit non-empty run id and never fall back to newest.
+- [ ] T0522 `/api/chat/stream`, `/resume`, `/stop`, `/status` — four route contracts; resume/stop require an explicit non-empty run id and never fall back to newest. **UNMARKED by independent re-verification:** these exist only as string constants in `crates/agent/src/loop_decisions.rs:754-760`; the production router (`crates/web/src/app.rs:482-505`) mounts none of them. See T4301 / T4478.
 - [x] T0523 Tool cancellation on client disconnect (`GeneratorExit` handling) — `plan_teardown`/`apply_teardown` cancel pending tools only for attached/compare disconnects; detached runs drop only the subscriber.
 - [x] T0524 Chat UI: message list, transcript reconstruction from metadata — `crates/ui/src/transcript.rs`. The pure half of `chatRenderer.js:2575`: tool events grouped by round, `firstRound = 0` only when an event names round 0, and one bubble per round with text, tools, and the model/endpoint each round actually used. The JS indexes its zero-based metadata arrays with `r = roundNum - 1`; round 0 has no entry and falls back, matching `roundModels[-1]` being undefined. Per-round model/endpoint win, then the row's actual values, then the requested ones. A plain message with no tool events and at most one round stays a single bubble. 6 tests; DOM construction stays in the caller, which needs no business logic here
 - [x] T0525 **Streaming renderer — port all five behaviours** (frozen blocks, fence append-mode, `token-new` spans, self-heal, degradation latch) — one-pass `fade_spans` never scans the frozen prefix, degrade latch is one-way, and the renderer decisions are pure. A fence language is now lowercased before the tool-tag check and title map, matching Python.
@@ -386,7 +386,7 @@ vertical slice.
 
 - [x] T1100 7 search providers with per-provider SafeSearch mapping — `search/more.rs` pins exactly 7 registry variants and 6 SafeSearch value spaces; fail-closed strict on unknown values. Mutation-verified.
 - [x] T1101 SearXNG 3-stage degradation (news→general, drop language, drop engines, HTML scrape) — exact ladder with per-rung parameter removal; deleting the DropLanguage rung fails two tests.
-- [x] T1102 Comprehensive search: chain × 2 attempts → rank → filter → parallel fetch — exact 5-stage pipeline with 2 attempts/provider.
+- [ ] T1102 Comprehensive search: chain × 2 attempts → rank → filter → parallel fetch — exact 5-stage pipeline with 2 attempts/provider. **UNMARKED by independent re-verification:** `crates/services/src/search/more.rs:426-444` has `PipelineStage::ALL: [Self; 4]` — ProviderChain, Rank, Filter, ParallelFetch. Only `ATTEMPTS_PER_PROVIDER = 2` is correct. See T4456.
 - [x] T1103 **Preserve `source_index`** so `[CONTENT n]` labels match the model's `[n]` citations — 1-based index built BEFORE filtering, filters never renumber, label lookup by REQUESTED url (not the redirected final url). Mutation-verified.
 - [x] T1104 Result ranking formula incl. the hand-tuned news adjustment — `odysseus-services/src/search/ranking.rs`: weighted title/snippet/domain/recency score, whole-word matching (no backtracking regex), injected clock, news/sports/subject adjustments. 10 literal tests ported from four Python suites; mutation check confirms dropping the word-boundary guard fails five of them.
 - [x] T1105 Page content extraction (HTML/PDF/text/JSON) — exact format matrix; a truncated PDF is refused.
@@ -454,7 +454,7 @@ vertical slice.
 - [x] T1419 `pid_alive` delegates to a platform helper — a bare kill(0) **kills the job on Windows** — `platform_probe` selects Win32 OpenProcess/GetExitCodeProcess; a signal-0 observation on Windows is rejected fail closed.
 - [x] T1420 Bg monitor — `mark_followed_up` **only after success**, so failures retry — typestate decision keeps failed runs eligible.
 - [x] T1421 `#!bg` marker — `split_bg_marker` recognizes all seven markers only on the first non-empty line, case-insensitively.
-- [x] T1422 Assistant routes + default-assistant dedupe sweep — `task_more.rs` holds the pure assistant selection/dedupe decision.
+- [ ] T1422 Assistant routes + default-assistant dedupe sweep — `task_more.rs` holds the pure assistant selection/dedupe decision. **UNMARKED by independent re-verification:** no assistant selection/dedupe decision exists anywhere in `crates/services/src` (grep for `assistant` in `task_more.rs` is empty). See T4457.
 - [x] T1423 Task web UI — **replace the 30 s poll with a broadcast subscription** — `task_refresh_policy()` is always `Broadcast`, `needs_poller` is false.
 - [x] T1424 **TEST: no double-fire after restart** — the checkpoint decision skips runs at or before the persisted marker.
 - [x] T1425 **TEST: a webhook-token mismatch returns 404, not 401/403** — constant-time compare, empty token fails closed, token/status failures collapse to 404.
@@ -506,10 +506,10 @@ vertical slice.
 - [x] T1616 Google OAuth — `/authorize` 302 + signed `state`; **callback is auth-exempt** — callback-only exemption and 302 authorize plan reusing email_security's single HMAC source of truth.
 - [x] T1617 Unsubscribe scan/execute/cleanup — **mailto `List-Unsubscribe` only, header re-read server-side** — `execute_unsubscribe_decision` allows only mailto, rejects HTTPS auto-send, and refuses when the re-read header differs (`HeaderChanged`).
 - [x] T1618 Urgency triage with SQLite-atomic checkpointing — typestate `UrgencyAlertPlan` whose checkpoint is obtainable only by consuming the plan on delivery, so a crash mid-triage cannot re-alert.
-- [x] T1619 Email pollers; **prefer IMAP IDLE** with a polling fallback — `poller_mode` picks IDLE unless unavailable/disabled/failed.
+- [ ] T1619 Email pollers; **prefer IMAP IDLE** with a polling fallback — `poller_mode` picks IDLE unless unavailable/disabled/failed. **UNMARKED by independent re-verification:** the Python source has only a 30 s scheduled-send queue (`email_pollers.py:1498-1508`); IMAP IDLE is a Rust-only policy decision (`email_lifecycle.rs:1866,1905-1915`), not a port, and has no production caller. See T4480.
 - [x] T1620 16 agent email tools (`BUILTIN_EMAIL_TOOLS` is the single source of truth) — exact 16-name set, registry validation and both name spellings.
 - [x] T1621 Email UI: library, reader, composer, scheduled, unsubscribe, inbox — `EMAIL_LIBRARY_PANEL` standalone-shell decision.
-- [x] T1622 **TEST: owner isolation on every endpoint** (stricter than `require_user`) — 16 endpoints enumerated; ownerless rows denied to named users even with a mailbox match; mutations fail tests.
+- [ ] T1622 **TEST: owner isolation on every endpoint** (stricter than `require_user`) — 16 endpoints enumerated; ownerless rows denied to named users even with a mailbox match; mutations fail tests. **UNMARKED by independent re-verification:** the implementation does the opposite — a matching named mailbox owner is ALLOWED (`crates/services/src/email_security.rs:913-918`), with a test asserting it (`crates/services/tests/email_security.rs:657-670`). The doc comment at `email_security.rs:896-898` states the stricter rule. This is a §7 security-intent contradiction. See T4479.
 - [x] T1623 **TEST: OAuth callback works with no session, validated by signed `state`** — std-only HMAC-SHA256 + base64url signed state with constant-time compare; missing/tampered/foreign-key state refused even without a session. 37 tests.
 - [x] T1624 **TEST: a crash mid-triage does not re-alert** — `TriageCheckpoint`/`triage_decision` advance the checkpoint atomically with the alert, so a resumed run skips alerted keys; a failed delivery leaves it for retry. 37 deterministic email tests.
 - [x] T1625 **TEST: two owners cannot share a default account** — `crates/services/tests/email_security.rs::two_owners_may_each_hold_one_default` pins the partial unique index `ux_email_accounts_one_default_per_owner`: dialect-specific DDL with owner normalized via COALESCE(owner,''). A second default for the same owner is rejected while another owner keeps theirs. 38 tests
@@ -595,8 +595,8 @@ vertical slice.
 - [x] T2007 Plan-mode blocking — `readOnlyHint`/`destructiveHint` then verb heuristic, **failing closed** — `mcp_tool_is_readonly` applies the hint precedence; `plan_mode_blocked_names` produces qualified names. Every unclassified tool is blocked, including unknown-tool servers.
 - [x] T2008 OAuth — RFC 9728 discovery, DCR, PKCE; tokens + registration persisted encrypted — state machine sequences discovery→DCR→PKCE→exchange→encrypted persist; `SecretText` has a redacting Debug. 33 tests.
 - [x] T2009 OAuth state futures pruned at 300 s — `PendingFlows::register` prunes stale entries BEFORE inserting (matching Python's `register_pending`), `prune` returns the states whose futures the caller must cancel, and the boundary is strict `now - ts > 300` — a flow at exactly 300 s is still live. 8 deterministic tests with injected monotonic seconds; no global registry, no wall clock.
-- [x] T2010 MCP routes; `/authorize` 302 for local hosts else HTML paste-back — a 302 is produced ONLY for genuine local hosts; remote hosts get the paste-back branch.
-- [x] T2011 Built-in servers registered as native Rust tools — all six built-in servers registered natively with no network call.
+- [ ] T2010 MCP routes; `/authorize` 302 for local hosts else HTML paste-back — a 302 is produced ONLY for genuine local hosts; remote hosts get the paste-back branch. **UNMARKED by independent re-verification:** only pure `authorize_response`/`is_local_authority` decisions exist (`crates/ui/src/panels_more.rs:848-880`); no `/api/mcp` route is mounted in `crates/web/src/routes`. See T4309.
+- [ ] T2011 Built-in servers registered as native Rust tools — all six built-in servers registered natively with no network call. **UNMARKED by independent re-verification:** `BUILTIN_NATIVE_TOOLS: [NativeTool; 5]` in `crates/ui/src/panels_more.rs:942-963`, pinned by a 5-entry test (`:483-496`); `image_gen` is explicitly External. See T4481.
 - [x] T2012 MCP UI — `MCP_PANEL` main-shell registration with admin gate. 6 tests.
 - [x] T2013 **TEST: an MCP error result arms the tool gate** — mutation-guarded: changing the marker path or the failure-status path fails the suite.
 - [x] T2014 **TEST: an unknown-tool server is blocked, not allowed** — `ToolAuthority`/`authority_for` classify only the known browser reads; every other MCP name is deliberately unclassified (fail closed). 26 integration tests.
@@ -632,7 +632,7 @@ vertical slice.
 - [x] T2205 `execute_api_call` — recording resolver so the connect is **pinned to the validated IPs** — `RecordingResolver` records answers so a rebind cannot change the pin after validation.
 - [x] T2206 Binary-search truncation for lists; insertion-order for dicts — pure truncation decisions pinned by tests.
 - [x] T2207 HTTP ≥400 returns `untrusted_content: true` — **explicit provenance** — `ApiCallResult` carries `untrusted_content` and `FailureSource` explicitly on HTTP >=400.
-- [x] T2208 `POST /api/v1/chat` — 3 modes, 13 providers, `base_url` validated. **Explicit Axum route, never a server function** — `api_routes.rs` models route registration and validates base_url; private-IP targets refused.
+- [ ] T2208 `POST /api/v1/chat` — 3 modes, 13 providers, `base_url` validated. **Explicit Axum route, never a server function** — `api_routes.rs` models route registration and validates base_url; private-IP targets refused. **UNMARKED by independent re-verification:** no `/api/v1/chat` route is mounted in `crates/web/src/app.rs:483-496`; only `/api/chat` exists (`routes/chat.rs:152`). The 3 modes and 13 providers decision is real, the route is not. See T4459 / T4309.
 - [x] T2209 Codex routes — **replace path-string handler re-invocation with direct service calls** — the pure dispatch decision pins direct calls.
 - [x] T2210 Claude routes — the pure dispatch decision.
 - [x] T2211 Codex plugin ZIP — manifest validation pinning the canonical `/api/codex/` long_description and scoped default_prompt; a tampered manifest fails a test.
@@ -645,7 +645,7 @@ vertical slice.
 
 ## Phase 22 — Tail
 
-- [x] T2300 Vault — **password must never appear in argv** — `crates/services/src/vault.rs`: `BwInvocation` stores argv and the password in separate fields; the only password-bearing constructor (`unlock`) returns the secret as a stdin payload (`password + "\n"`) and its argv is exactly `["unlock", "--raw"]`. There is no API by which a `VaultPassword` can enter `args`. The `--passwordenv` path puts only the variable NAME in argv; `VaultPassword` has a redacting Debug.
+- [ ] T2300 Vault — **password must never appear in argv** — `crates/services/src/vault.rs`: `BwInvocation` stores argv and the password in separate fields; the only password-bearing constructor (`unlock`) returns the secret as a stdin payload (`password + "\n"`) and its argv is exactly `["unlock", "--raw"]`. There is no API by which a `VaultPassword` can enter `args`. The `--passwordenv` path puts only the variable NAME in argv; `VaultPassword` has a redacting Debug. **UNMARKED by independent re-verification:** that "no API" claim is false — `VaultPassword::as_secret()` is `pub` (`vault.rs:30`) and `BwInvocation::without_password(&[&str])` copies arbitrary args (`vault.rs:101-106`), so the vulnerable argv is constructible. The safe `unlock()` path is correct and there is no production caller, so this is a latent §7 hole. See T4458.
 - [x] T2301 Contacts / CardDAV — `tail_more.rs`: RFC 6350 folding/unfold with a one-char continuation stripped, group prefixes and escapes, all-or-nothing stream parse, size/line caps, and redacted credential types with an explicit encrypt-before-store decision.
 - [x] T2302 Blind compare + vote; redacted — neutral session names, `PublicComparison` with identity fields None while blind, slot-token votes and post-vote reveal; a test fails if identity leaks early.
 - [x] T2303 Compare UI — pure side-by-side layout decision reusing the existing `detach_decision(ChatRunMode::Compare)` so compare can never detach.
@@ -669,13 +669,267 @@ vertical slice.
 ## Phase 23 — Decommission
 
 - [ ] T2400 `INCOMPLETE.md` has zero `UNIMPLEMENTED` and zero `PARTIAL` rows, except accepted `REMOVED`
-- [x] T2401 Every `REMOVED` reason reviewed and accepted — `INCOMPLETE.md` §3 lists 12 removals, each with what existed, why it was removed and the replacement (or an explicit "nothing"). The three conditional removals are resolved by spikes: F169 via S5 (FAIL as published, capability confirmed separately), F338 via S4 (`any-tts` makes `kokoroxide` moot) and F176 via S9 (scope decision; the capability remains reachable through registered endpoints). No capability was dropped for licence inconvenience; §12.3.1's escalation ladder was followed where relevant
+- [ ] T2401 Every `REMOVED` reason reviewed and accepted — `INCOMPLETE.md` §3 lists 13 removals (16 counting the three §3.1 conditional rows), each with what existed, why it was removed and the replacement (or an explicit "nothing"). **UNMARKED by independent re-verification:** the claimed count of 12 is wrong (§3 has 13 rows at `INCOMPLETE.md:268-280`, plus 3 at `:289-291`), so the review's completeness is not established. See T4460. The three conditional removals are resolved by spikes: F169 via S5 (FAIL as published, capability confirmed separately), F338 via S4 (`any-tts` makes `kokoroxide` moot) and F176 via S9 (scope decision; the capability remains reachable through registered endpoints). No capability was dropped for licence inconvenience; §12.3.1's escalation ladder was followed where relevant
 - [x] T2402 Every spike has a recorded outcome — `SPIKE_RESULTS.md` records outcomes for all 11 spikes (S1/S2 share a section): PASS/USABLE/FAIL-with-capability-confirmed/SCOPE-CHANGE/DECISION/SPLIT, each with evidence.
 - [x] T2403 Full test suite green — `cargo nextest run --profile ci --no-fail-fast` reports 2293 passed, 0 failed, 0 skipped (re-run after every batch in this session). `cargo clippy --workspace --all-targets --all-features -- -D warnings` clean throughout
 - [x] T2404 `cargo clippy -- -D warnings` clean; `cargo deny` clean; `cargo audit` clean — clippy clean across all targets/features; `cargo deny check advisories licenses bans` → advisories ok, bans ok, licenses ok; `cargo audit` → 0 vulnerabilities, 2 ALLOWED unmaintained warnings (paste, proc-macro-error2).
 - [ ] T2405 A user has run the Rust app through a normal week of use
 - [ ] T2406 Remove the Python app, ChromaDB dependency, and stale config
-- [x] T2407 Final `INCOMPLETE.md` update + changelog entry — final progress line synced to 480/488 and a closing changelog row records the 400→480 milestone, every critic-found defect fixed, and the explicit note that pure decision-layer ports remain PARTIAL until their production callers exist (N1/N2)
+- [ ] T2407 Final `INCOMPLETE.md` update + changelog entry — final progress line synced to 480/488 and a closing changelog row records the 400→480 milestone, every critic-found defect fixed, and the explicit note that pure decision-layer ports remain PARTIAL until their production callers exist (N1/N2). **UNMARKED by independent re-verification:** the progress line reads 484/488 (`TASKS.md:26`, `INCOMPLETE.md:11,39`), not 480/488, and the changelog row (`INCOMPLETE.md:588`) claims 2922 tests while the newest figure is 2995. See T4455.
+
+---
+
+## Phase 24 — Audit remediation (2026-11-27)
+
+Added by the 13-worker file-by-file re-audit (`INCOMPLETE.md` §9). These boxes are
+**unchecked on purpose**: the behaviours in `FEATURE_INVENTORY.md` §S (`F400`–`F426`)
+had no prior mapping, and the mapped-but-unwired gaps below have no production caller.
+Do not tick a box until §11 criteria 3–6 and 11 hold (a route, a store dependency,
+real data flow and an integration test over the real router).
+
+- [ ] T4300 Install a real production `HttpTransport` in `Outbound::production()` and pass a real `CallContext` (cooldown + response cache) from `crates/web/src/routes/chat.rs`; remove the 503-by-default behaviour of capability probe, discovery and ChatGPT provisioning.
+- [ ] T4301 Mount `POST /api/chat/stream`, `/api/chat/{sid}/resume`, `/stop`, `/status` and `/api/chat/rewrite`; wire `odysseus-domain::events` into an SSE body and a real UI consumer. Unlocks F041–F058.
+- [ ] T4302 Add `odysseus-agent`/`odysseus-tools` as server dependencies, wire the agent round loop, and register real `Tool` implementations in `ToolRegistry::default` (currently zero) so tool calls stop failing at `envelope.rs:1036-1041`. Unlocks F060–F085.
+- [ ] T4303 Add page routes for every `app.py:892-949` path (including `/login`) so deep links stop 404ing; make the boot loader inert and remove `#app-loader` after hydration (`startupShell.js:35-63,122-153`).
+- [ ] T4304 Wire the shell widgets in order F003 → F007 → F006 → F004 → F008/F009 → F005, porting the 12 missing persistence keys from `UI_MIGRATION.md`'s re-audit section with typed accessors.
+- [ ] T4305 Wire document, editor-draft, upload and gallery routes and the four live image-proxy endpoints; preserve `ai-upscale` (G1) and the 404-not-403 owner invariant. Unlocks F130–F170.
+- [ ] T4306 Wire memory/RAG/skill routes, call `migrate_vectors()`, inject `Owner` from `AuthContext::effective_user`, set cosine explicitly in `VectorConfig`, and replay `docs/baseline/vector_golden_set.json`. Unlocks F110–F125, F270–F280.
+- [ ] T4307 Wire search, research, notes-reminder, task and event-bus routes; port the 11 housekeeping defaults (not 12) and the 6 event triggers (not 5). Unlocks F180–F218.
+- [ ] T4308 Wire calendar and email routes with real `lettre`/`async-imap`/`mailparse` dependencies behind `spawn_blocking` (D11); add DDL for the 14 sidecar tables and enforce the CalDAV prune/redirect invariants at the handler boundary. Unlocks F220–F262.
+- [ ] T4309 Wire `/api/webhooks` CRUD+test, `/api/v1/chat`, the 11 `/api/mcp` routes, 5 companion routes, 28 codex routes and `/api/claude/plugin.zip`; apply `PinnedConnect` at the transport, not just in the decision. Unlocks F310–F325.
+- [ ] T4310 Implement the two unmapped credential boundaries before exposing their routes: MCP OAuth path confinement (`mcp_routes.py:24-90`) and companion `COMPANION_BASE_URL` host grammar (`pairing.py:40-111`).
+- [ ] T4311 Port or explicitly `REMOVE` (with reasons in `INCOMPLETE.md` §3) the 100 audit-discovered behaviours: F400–F426. Include the auth user-rename owner rewrite (L1), `redact_url` (L4), fixture-email mode (I1) and away replies (I2).
+- [ ] T4312 Reconcile the status registers: mark wired-but-unexposed features PARTIAL with "pure decision layer, no production caller"; correct the stale counts and file pointers listed in `INCOMPLETE.md` §9.2.
+- [ ] T4313 Verify the audit fixes with a real-router integration test per route family and re-run the full §13 gate; do not mark Phase 23 complete until `INCOMPLETE.md` has zero UNIMPLEMENTED/PARTIAL rows.
+
+### 24.1 Application shell & navigation (A1–A12, M1–M16)
+
+- [ ] T4314 Build a real `/login` surface with the three client modes, TOTP step, remember-user, show/hide password, min-length/reserved checks and version label (`login.html:320-568`; A1, F400). A `/login` hitting the 404 fallback is a critical user-facing regression.
+- [ ] T4315 Port the three-session prefetch handoff (`ody-prefetch-sessions/features/settings`) and visualViewport keyboard shift + canvas background bootstrap (`login.html:499-616`; A1, A10, F404).
+- [ ] T4316 Add page routes for `/notes`, `/calendar`, `/cookbook`, `/email`, `/memory`, `/gallery`, `/tasks`, `/library`, `/backgrounds` so deep links stop 404ing (`app.py:892-949`; M1, F001).
+- [ ] T4317 Port the sidebar 3-state mode, rail sync, hamburger cycle and `odysseus-sidebar-mode` key (`sidebar-layout.js:35-241`; M3, F003).
+- [ ] T4318 Port sidebar auto-collapse, backdrop, swipe-to-close, tool-tap close/restore and `sidebar-side` key (`sidebar-layout.js:262-613`; A2, F401). Suppress auto-collapse while a tile-snapped modal exists (`sidebar-layout.js:272-280`).
+- [ ] T4319 Port the Escape cascade in the Python order — hovered window → LIFO menu → typing guard → doclib card → thinking → editor → settings form → top modal (`ui.js:1211-1329`; M6, F006).
+- [ ] T4320 Port `escMenuStack.js` LIFO dismiss registry with idempotent `bindMenuDismiss` and deferred outside-click (`escMenuStack.js:14-102`; M7, F007).
+- [ ] T4321 Port modal register/minimize/restore/close lifecycle, monotonic z counter and `odysseus:modal-opened` event (`modalManager.js`; M4, F004).
+- [ ] T4322 Port modal dock persistence keys `odysseus.mobileDockState.v1` / `odysseus-modal-remembered-dock-<id>`, 13-entry auto-wire map and swipe-down minimize allowlist (`modalManager.js:35-58,180-201,1404-1539`; A4, F401).
+- [ ] T4323 Port toasts (70 px swipe, Ctrl-Z hint, timers), `styledConfirm`/`styledPrompt` (Tab trap, ArrowLeft/Right, focus restore) and hover-card Space activation (`ui.js:34-60,243-450,584-777,167-215`; A3, M8, M9).
+- [ ] T4324 Port mobile sheet swipe thresholds (50 px / 0.3 velocity / 0.35 rubber), keyboard-visible-input scroll, delegated backdrop close and MutationObserver z-promotion (`ui.js:912-1244`; A3).
+- [ ] T4325 Port tile/snap zones, `topPortalZ()` floor 10030, ghost preview, edge-dock width keys and email/doc split geometry (`tileManager.js`, `modalSnap.js`, `toolWindowZOrder.js`; A5, M5, F005).
+- [ ] T4326 Port the theme picker: advanced colours, harmony generator, export/import, fonts, density, scale, 7 animated backgrounds, frosted glass, zone highlight and `PUT /api/prefs/custom-themes` (`theme.js:523-1519`; A6, M10, F402). Keep the `chatgpt→gpt` / `sakura→ume` migrations (`:460-484`).
+- [ ] T4327 Port inline shell scripts: welcome-tip rotation, default-chat pref from `odysseus-default-chat-cache`, and scroll-to-bottom rAF button (`index.html:998-1088,1301-1359`; A7, F403).
+- [ ] T4328 Port `odysseus-auth-user` state wipe on user switch (keeping `odysseus-last-user`), composer restore and privilege-driven hiding (`init.js:6-63`; A8, F403); add a test that a user switch cannot retain the previous user's cached data.
+- [ ] T4329 Port settings sidebar width/collapsed keys and ARIA slider (`settings/sidebar.js:1-69`; A9), plus the 17-button rail hover-label map (`app.js:165-220`; A12).
+- [ ] T4330 Port the UI foreground heartbeat — 12 s minimum gap, `sendBeacon` then keepalive `fetch`, focus/visibility/pointer/key/touch/scroll triggers and 15 s interval (`app.js:131-163`; A11, F404). Without it background jobs see no browser activity.
+- [ ] T4331 Add per-route favicon/title/manifest blob generation (`index.html:118-210`) — Rust currently emits a static title/favicon only (`ui/app.rs:153-176`); no `layout/manifest.rs` exists.
+- [ ] T4332 Add typed accessors and a regression test for all 12 missing UI persistence keys listed in `UI_MIGRATION.md`'s re-audit section (A2–A10); Python wraps writes in try/catch (`storage.js:35-89`), so the Rust wrapper must tolerate failures.
+- [ ] T4333 Port `appConfig.js`'s promise slots, rejection clearing, sessionStorage handoff and invalidation (`appConfig.js:33-86`; M14, F293); the current cold-fetch/inconsistent-snapshot bug is otherwise reproduced.
+- [ ] T4334 Port the remaining UI widgets: `censor.js`, `a11y.js`, `keyboard-shortcuts.js`, `tourHints`/`tourAutoplay`, `windowDrag`/`windowResize`, `spinner.js`, `ui_visibility.js`, `section-management.js`, `emojiPicker.js`, `colorPicker.js` (M15, F302–F305).
+- [ ] T4335 Port `panels.js` memoising lazy import with failed-load not cached (`panels.js:17-52`; M11), using Leptos `Suspense`/`Resource` as the intended replacement.
+- [ ] T4336 Port the global 401 fetch interceptor redirecting to `/login` (`app.js:196-204`; M12) and the `/api/shell/stream` exemption regex consumer (`webhook/auth` regex exists but no route follows it).
+
+### 24.2 Chat UI (B1–B9)
+
+- [ ] T4337 Port `createThinkingAnalysisGate` and `createIncrementalDisplayProjector` (`liveThinkingThrottle.js:60-165`; B1, F405) alongside the existing coalescer in `crates/ui/src/throttle.rs`.
+- [ ] T4338 Add `skill_saved` and `probe_start`/`probe_result`/`probe_done` variants to `odysseus-domain::events` and wire their frontend handlers (`slashCommands.js:3918-3960`; B2, F405).
+- [ ] T4339 Port group-chat state, Fisher–Yates turn shuffle and `[Name]:` cross-injection (`group.js:22,614,703,769-806,978-1004`; B3, F406).
+- [ ] T4340 Port chat cost/action storage keys, variant navigation, stopped/continue and wake-check suppression (`chatRenderer.js:930-933,1704,1920,2330-2364,2772-3061`; B4, F407).
+- [ ] T4341 Port `_resumingStreams`/`_terminalSavedStreams` and the Web Lock + 15 s stale-stream probe (`chat.js:479,624-634,907,1389`; B5).
+- [ ] T4342 Port `odysseus:tool-approval` click interception, the three notification paths and the stream error classifier (`chatStream.js:18-39,252-318`, `chatStreamErrors.js:1-23`; B6).
+- [ ] T4343 Port `chatModelProvenance.js` selected/answered/endpoint alias fallbacks and round inheritance (B7, F056).
+- [ ] T4344 Reconcile the slash registry: 59 commands (not 47), `noUserBubble` field, and 12 easter eggs; add a test pinning the count (`slashCommands.js:5754-6158`; B8, F409).
+- [ ] T4345 Add JS handlers for `usage`, `tool_calls` and `tool_call_delta` — the Rust event vocabulary has variants but no frontend consumer anywhere in `static/js` (B2).
+
+### 24.3 Chat & history backend (C1–C6, F040–F058)
+
+- [ ] T4346 Port the inline `/memory` command short-circuit before context assembly (`chat_routes.py:815-820`, `chat_handler.py:330-352`; C1, F410).
+- [ ] T4347 Port active-doc owner-scoped injection and active-email cache enrichment/rebind (`chat_routes.py:1084-1145,1390-1421`; C2, F410).
+- [ ] T4348 Mount all 12 history endpoints (`API_MIGRATION.md` §4.3), preserving the single-row "interrupted" deletion (`history_routes.py:84-101`) and fork metadata copy (`:630-636`) invariants (C3, F047).
+- [ ] T4349 Replace the stale `compact` 501 in `crates/web/src/routes/sessions.rs:2239-2243` with a real model call now that `LlmClient` exists.
+- [ ] T4350 Mount `POST /api/rewrite` with JSON in/SSE out, no tools or agent loop, and thinking-strip semantics (`chat_routes.py:2719-2827`; F058).
+- [ ] T4351 Mount the 6 assistant endpoints (`assistant_routes.py`; F218), preserving the 404-not-403 run-status rule and the sentinel-owner seeding refusal.
+- [ ] T4352 Wire the post-response tasks in the chat route that are currently absent: webhook `chat.message`/`chat.completed`, `message_sent` event, auto-name, token accumulation and sequential memory/skill extraction gated on stream quiet (`chat_helpers.py:1154-1263`; F040).
+- [ ] T4353 Port the workspace-symlink invariant — canonical child of `DATA_DIR`, no symlink, mode 0700 (`app_initializer.py:35-61`; C4, F411); add a test that refuses a symlinked workspace.
+- [ ] T4354 Port history display-media omission and delete-by-ID `_db_id` sync (`history_routes.py:30-81,283-344`; C5–C6).
+
+### 24.4 Agent & tools (D1–D11, F060–F085)
+
+- [ ] T4355 Port agent tool-mode routing and per-route tool-schema filtering (`agent_loop.py:930-1087,4077-4275`; D2, F412).
+- [ ] T4356 Port Qwen text/document-fence normalization and document-stream events (`agent_loop.py:1944-2150`; D3, F412).
+- [ ] T4357 Port metrics buckets, verifier snapshot/prompt, empty-response fallback and plan directive (`agent_loop.py:3121-3407`; D4).
+- [ ] T4358 Port the concrete tool-execution arg parsers and result formatter (`tool_execution.py:575-750,783,1359`; D5); remove the stale `dispatch.rs`/`format.rs` pointers from `SOURCE_MAPPING.md`.
+- [ ] T4359 Port tool indexing, retrieval and the 1.5 s retry interval (`tool_index.py:146-599`; D6, F083); add the missing `tool_index` vector collection.
+- [ ] T4360 Port `tool_utils.py` singleton setters, `_truncate` and `_parse_tool_args` (D7).
+- [ ] T4361 Port the ~60-regex chat→agent classifier with explanatory-question veto (`action_intents.py:49-165`; D8, F045). The existing `ui/composer.rs` 60-word vocabulary is a different function.
+- [ ] T4362 Port the interactive gate's foreground probe and passive-path allowlist (`interactive_gate.py`; D9, F356); wire it into the chat/session middleware, not just `llm/slot_gate.rs`.
+- [ ] T4363 Port the 18 concrete built-in action bodies (`builtin_actions.py:3394-3414`; D10); the current `ActionRegistry::builtins()` is metadata only.
+- [ ] T4364 Register real `Tool` implementations for the 33 concrete handlers in `src/agent_tools/**` and `src/tools/**` (D11, F066) — filesystem, document, admin, session, subprocess, web, model interaction, coding, bg jobs, vault, cookbook, calendar, notes, contacts, research, search, system, image. Do not count a schema as an implementation.
+- [ ] T4365 Collapse the duplicate security tables in `crates/tools/src/envelope.rs:206-665` and `crates/tools/src/security.rs:124-651` into one definition; today `execute_tool` uses one copy and most tests exercise the other.
+- [ ] T4366 Pin the `None`-vs-`""` producer rule and most-recent-reasoning rule in the agent loop; payload-level sanitisation already preserves null but the producer is unported (F063).
+
+### 24.5 Models, endpoints & LLM (E1–E6)
+
+- [ ] T4367 Mount `POST /api/model-endpoints/test` (`model_routes.py:2226`; E1) and the remaining `model_routes.py:2412-2717` tail (default-chat, tools, dependents, delete).
+- [ ] T4368 Port GPT-5.x+tools `reasoning_effort:"none"` scrubbing and `ODYSSEUS_MISTRAL_REASONING_EFFORT` (`llm_core.py:1171,1228-1235,1432-1436`; E2–E3).
+- [ ] T4369 Port F094 stability `stop` values `["<|im_end|>","<|endoftext|>","</s>"]` to a real `shape.rs` (E6) and correct the doc text.
+- [ ] T4370 Port the Kimi UA pool (`llm_core.py:800-885`; E5) — Rust has one hard-coded UA.
+- [ ] T4371 Wire the 30 s provider cache and `_limits_from_model` into the capabilities route (T0311/T0313; E4) so `context_tokens` is no longer always null.
+- [ ] T4372 Wire the probe SSE emitter and `/api/probe`, `/api/model-endpoints/{id}/probe` (SSE decision table §1.3; E4).
+
+### 24.6 Memory, RAG & embeddings (F1–F7)
+
+- [ ] T4373 Port bullet/numbered memory extraction from assistant lines (`src/memory.py:52-97`; F1).
+- [ ] T4374 Port the inline `remember/memorize/save/note/store:` command (`src/memory.py:99-117`; F2) — distinct from the chat inline command in T4346.
+- [ ] T4375 Port `memory.txt` → `memory.json` startup migration (`src/memory.py:234-259`; F3).
+- [ ] T4376 Add the `"I'm from"` pattern missing from `crates/services/src/memory.rs:1530` (F4) and port `_parse_extraction_json` think/fence/bracket recovery (`memory_extractor.py:241-275`; F5). Add Python-derived tests for both.
+- [ ] T4377 Port `lane_count`, `dedupe_results` and `query_lanes` (`embedding_lanes.py:339-389`; F6), then resolve F124 (embedding runtime) or record a reviewed removal.
+- [ ] T4378 Port owner-dependent RAG candidate fetch (`k*6`/`k*3`, `raise_if_all_failed`, keyword fallback; `rag_vector.py:357-403`; F7) or record the mandatory-owner divergence as REPLACED in `INCOMPLETE.md` §4. Set cosine explicitly in `VectorConfig` before consuming any threshold.
+- [ ] T4379 Close the 4-collections-vs-2-tables gap in `crates/store/src/vectors.rs:133-153` (tool_index and per-lane families) and replay the golden fixture against a populated index.
+
+### 24.7 Documents, uploads & gallery (G1–G7)
+
+- [ ] T4380 Preserve `POST /api/gallery/ai-upscale` (`gallery_routes.py:560-601`; G1) — do not conflate it with the REMOVED local upscaler.
+- [ ] T4381 Port `src/upload_limits.py` env-overridable caps and 413 `format_byte_limit` (G2); Rust hardcodes 100 MiB today.
+- [ ] T4382 Port the cross-user PDF marker rejection (`document_helpers.py:187-206`; G3) and assert 404-not-403 at the route layer.
+- [ ] T4383 Port document language sniffing and email-draft dedupe/event (`document_routes.py:127-175,205-209`; G4); `plan_create` currently returns only version 1.
+- [ ] T4384 Port Office/EPUB extraction and native `.docx` fallback (`markitdown_runtime.py:43-106`, `office_doc.py:16-71`; G5).
+- [ ] T4385 Port inpaint OpenAI mask inversion and multipart handling (`gallery_routes.py:1309-1336`; G6).
+- [ ] T4386 Wire the generated-image owner lookup (`app.py:523-533`; G7) into a real route using `gallery_serving.rs:412-427`.
+- [ ] T4387 Decide implementation vs documented REMOVE for PDF rasterisation F146 (`mupdf`, AGPL compatible) and AcroForm fill F148 (`lopdf`); neither dependency is declared today.
+- [ ] T4388 Preserve the permissive default for gallery proxy SSRF — `gallery_proxy.rs:400-434` is strict-only, whereas Python uses `url_safety.py`'s permissive policy.
+
+### 24.8 Search, research, notes & tasks (H1–H6)
+
+- [ ] T4389 Port search analytics writer/stats (`services/search/analytics.py:97-148`; H1) and its call sites in `core.py:158,193`.
+- [ ] T4390 Port content summarisers and HTML extraction internals (`services/search/content.py:72-159,339-378,407-442`; H2).
+- [ ] T4391 Port search cache invalidation (`services/search/core.py:220-245`; H3).
+- [ ] T4392 Port `src/task_endpoint.py:11-73` candidate chain and `src/task_action_policy.py:5-47` admin-only action gate (H4).
+- [ ] T4393 Port `is_low_quality` (`src/research_utils.py:30-63`; H5) into a real module; the doc points at nonexistent `research/utils.rs`.
+- [ ] T4394 Mount search routes with the pinned connect at the transport and `Accept-Encoding: identity` (F180–F186); the SSRF decision is wired only for web search today.
+- [ ] T4395 Mount research routes and replace the 1.5 s poll with a `broadcast` channel; add the visual report renderer (`src/visual_report.py:1728`; F196).
+- [ ] T4396 Mount task CRUD/run/state-machine routes and the scheduler loops; port the 11 housekeeping defaults and 6 event triggers (H6), not the documented 12/5.
+- [ ] T4397 Port `GET /api/conversations/topics` by calling the existing `services/src/topic.rs::analyze_topics` (F211); the pure function exists but no route does.
+- [ ] T4398 Implement the assistant endpoints' email output target (`task_routes.py:982`) or keep the documented 501 reason until Phase 15 lands.
+
+### 24.9 Calendar & email (I1–I13)
+
+- [ ] T4399 Decide port-vs-REMOVE for fixture-email mode (`email_routes.py:1705-1730`; I1) — it short-circuits list/unread/scan/move with seeded fake mail in production. N2 forbids leaving it invisible.
+- [ ] T4400 Port away-reply automation and the `email_away_replies` table (`email_pollers.py:146-367`; I2), or record a removal.
+- [ ] T4401 Port the Google principal `/user` → `/events` rewrite and `sync direction=both` (`caldav_sync.py:185-228,707-722`; I3–I4).
+- [ ] T4402 Port Gmail OAuth host/transport pinning and mailbox identity recheck (`email_routes.py:73-93,5851-5877,6074-6122`; I5); S8 proved ports only.
+- [ ] T4403 Port `email_received` event firing and the `email_event_seen` baseline-only semantics (`email_routes.py:366-410`; I6), and document `email_body_preview_cache` behaviour (I7).
+- [ ] T4404 Port the event-extraction retry ladder (`builtin_actions.py:1518-1564`; I8) and the cross-account email tool fallbacks/writing-style guidance/pending-draft stash (`mcp_servers/email_server.py:824-967,1058-1311,133-174,1381-1469`; I9).
+- [ ] T4405 Correct the F258 store mapping — urgency state is a per-owner JSON file (`email_routes.py:5582-5597`), not the `email_urgency_alerts` sidecar (I10) — and the Claude plugin command count (3, not 5; I11).
+- [ ] T4406 Correct the F261/T1619 IMAP IDLE claim — the source only runs a 30 s scheduled-send queue (`email_pollers.py:1370-1565`; I12) — and the endpoint counts (19 calendar / 57 email; I13).
+- [ ] T4407 Add DDL and a migration test for the 14 sidecar tables; correct `DATA_MIGRATION.md`'s 15-table claim (I2, §4).
+- [ ] T4408 Mount the 19 calendar and 57 email routes with `spawn_blocking` for IMAP/SMTP (D11), enforcing `prune_plan`, `hardened_dav_client_config`, `require_owner` and non-raising writeback at the handler boundary.
+- [ ] T4409 Give the 16 email tool schemas and the calendar tool real `Tool` implementations through `ToolRegistry::register`, or keep each explicitly disabled in `INCOMPLETE.md` (F262/F262b).
+
+### 24.10 Skills, settings & misc (J1–J2)
+
+- [ ] T4410 Port custom-font discovery and `_derive_family` (`font_routes.py:11-30,33-53`; J1).
+- [ ] T4411 Port compare atomic endpoint pre-validation — resolve both endpoints before any session/header copy (`compare_routes.py:111-140`; J2); test that a failure cannot create a half-populated session or leak the wrong API key.
+- [ ] T4412 Mount the 22 skill routes and wire disk storage plus the pinned skill importer (F270–F280).
+- [ ] T4413 Mount prefs, presets and workspace routes; wire the existing metadata decisions in `services/settings_policy.rs` (F290–F299).
+- [ ] T4414 Mount vault, contacts, CardDAV, compare, signatures, emoji, fonts and colour-picker routes from `tail_policy.rs`/`tail_more.rs` (F330–F345).
+- [ ] T4415 Mount backup export/import, cleanup preview and admin-danger-zone wipes from `tail_policy.rs`; preserve owner-scoped dedup and the `WipeArmed`→`WipeConfirmed` typestate (F294–F305).
+
+### 24.11 Integrations, webhooks & MCP (K1–K9)
+
+- [ ] T4416 Implement MCP OAuth file-path confinement (`mcp_routes.py:24-90`; K1) — `keys_file`/`token_file` must stay under `DATA_DIR/mcp_oauth`, with fail-closed DNS and `GMAIL_*` env bridging. Test that an admin-supplied path outside the directory is refused.
+- [ ] T4417 Implement companion `COMPANION_BASE_URL` host grammar (`pairing.py:40-111`; K2) — reject decimal/`0x` single-label hosts so a bearer token cannot be sent to a public IPv4; also port `lan_ip_candidates`, `find_admin_user` and `mint_token`.
+- [ ] T4418 Port the strict null-owner session gate for `/api/v1/chat` (`webhook_routes.py:45-61,257-277`; K3): a null-owner session is deliberately not resumable.
+- [ ] T4419 Port webhook secret encryption at create and the CRUD input caps (`webhook_routes.py:21-24,117-122`; K4), and decide whether to reproduce the plaintext fallback when no key manager exists.
+- [ ] T4420 Port MCP identity hints from env (`mcp_manager.py:219-227`; K5) and npx/Playwright discovery with cache flags and cancellation reaping (`builtin_mcp.py:22-61,107-145,266-395`; K6).
+- [ ] T4421 Collect `annotations` on the HTTP MCP transport (`mcp_manager.py:362-369`; K7) or document the deliberate fail-closed divergence.
+- [ ] T4422 Port the `X-Odysseus-Event` and `User-Agent` webhook delivery headers (`webhook_manager.py:418-423`; K8) and the Codex capabilities read/write response (`codex_routes.py:167-216`; K9).
+- [ ] T4423 Give the built-in MCP tool bodies real implementations: `manage_rag` → personal docs, `manage_memory` → memory service with owner-env scoping, `builtin_browser` → real stdio client, and record an explicit REMOVED decision for `generate_image` in `INCOMPLETE.md` §3 (K9; F325).
+- [ ] T4424 Wire the webhook event emitters in session/chat routes — `session.created`, `chat.message`, `chat.completed`, `webhook.test` (F310).
+- [ ] T4425 Ship the Codex/Claude plugin ZIP payload as a real static asset; `crates/ui/public/plugin/` does not exist (F317).
+- [ ] T4426 Pin the sync-context `run_coroutine_threadsafe` task lifetime — Python's sync branch does not add its future to `_bg_tasks`, so F313's "never GC'd" claim is weaker than documented.
+
+### 24.12 Auth & sessions (L1–L6, F020–F035)
+
+- [ ] T4427 Port the user-rename owner rewrite across ~10 DB tables plus `user_prefs.json`, `memory.json`, `deep_research/*.json`, `SKILL.md` frontmatter, uploads, personal RAG and caches, with rollback (`auth_routes.py:372-608`; L1). The current `rename_user` only rewrites the auth key and sessions.
+- [ ] T4428 Port ASGI root-prefix path handling (`core/middleware.py:24-40`; L2); Rust redirects to a bare `/login`.
+- [ ] T4429 Port the `api_keys.json` + `.key` Fernet store with 0600 healing (`src/api_key_manager.py:11-114`; L3); the doc points at nonexistent `services/src/keys.rs`.
+- [ ] T4430 Port `redact_url` (`core/log_safety.py:13-27`; L4) with its production callers in `model_routes.py` and `chat_routes.py`; the doc points at nonexistent `services/src/log.rs`.
+- [ ] T4431 Port `get_context_messages()` slash filtering and HMAC approval-grant forwarding (`core/models.py:153-183`; L5) — the chat route currently sends all messages raw.
+- [ ] T4432 Resolve the session cookie name divergence — Python `odysseus_session`, Rust `session` — and correct the comment in `crates/web/src/routes/auth.rs:399` (L6).
+- [ ] T4433 Port the F032 owner sweep (`core/database.py:1396-1517`) at migration time; no Rust code exists despite `DATA_MIGRATION.md` §7.
+- [ ] T4434 Mount the remaining auth endpoints: `/signup`, `/change-password`, `/2fa/*`, `/users*`, `/open-signup`, `/features`, `/integrations*`; `web/routes/auth.rs:57-64` mounts only 5 of ~30.
+- [ ] T4435 Wire `identity.rs::{require_privilege,require_owner}` and the `session_cleanup.rs` sweep into real routes; both currently lack production callers.
+
+### 24.13 System tail, scripts & infra (M1–M6, F350–F362)
+
+- [ ] T4436 Decide port-vs-REMOVE for the 13 dev/ops scripts listed in `INCOMPLETE.md` §9.1 (M1), recording reasons in §3 for each removal.
+- [ ] T4437 Record the disposition of `launcher.py` (Windows splash/tray/browser auto-open) and `setup.py` (first-run dirs/DB/admin credentials) (M2–M3).
+- [ ] T4438 Add `src/assistant_log.py` (explicit no-op) and `src/youtube_handler.py` (re-export shim) to `INCOMPLETE.md`'s shim/removal lists (M4–M5).
+- [ ] T4439 Resolve the shell cross-site guard mismatch: Python guards `/api/cookbook/packages` only (`shell_routes.py:1201`) while F350 claims it for shell exec and Rust is stricter (M6). Pick one and document it.
+- [ ] T4440 Mount `/api/shell/exec` and `/api/shell/stream` through `shell_policy::authorize_shell` and a real process runner with PTY/tmux/detached backends and the 200,000-char cap (F350–F352).
+- [ ] T4441 Mount the four `/api/hwfit/*` routes through `plan_hwfit_probe`/`require_admin` — Python has no admin gate, so the Rust route must supply it (`AGENTS.md` §7).
+- [ ] T4442 Mount the six diagnostics routes with real timed probes using `settings_policy::TimingBudget` (F358).
+- [ ] T4443 Add a production `HttpTransport` and wire `/api/embedding/{models,endpoint}` with SSRF validation and encrypted keys (F124, T4377); `routes/embedding.rs` does not exist.
+- [ ] T4444 Port YouTube ingestion (`services/youtube/youtube_handler.py`) or record a removal; `services/src/youtube.rs` does not exist (F341).
+- [ ] T4445 Extend `/api/ready` with data-directory writability and the `local_first`/`checks`/`timestamp` response shape (`src/readiness.py:15-53`; F359).
+- [ ] T4446 Wire TTS/STT routes with real providers and the fail-closed selection decisions in `tail_policy.rs`; no `ort`/`whisper-rs`/`any-tts` dependency is declared (F337–F339).
+- [ ] T4447 Fill `crates/ml/src/lib.rs` (currently an 8-line doc comment) or record per-capability removals; when inference lands, missing `coreml`/`directml` EPs must refuse rather than fall back to CPU (`AGENTS.md` §7, F176).
+- [ ] T4448 Expand `apps/odysseus-cli` from 4 commands to the ~20 Python shims, or record each as REMOVED.
+- [ ] T4449 Wire `bg_jobs`, `bg_monitor`, `event_bus` and the 30+ startup loops through an explicit `CancellationToken` and `JoinSet` (`apps/odysseus-server/src/main.rs` has no scheduler wiring).
+
+### 24.14 Documentation corrections (T4312 detail)
+
+- [ ] T4450 Correct the ~30 nonexistent target paths in `SOURCE_MAPPING.md` §3/§5/§6 using §10's corrected-target table.
+- [ ] T4451 Correct endpoint counts in `API_MIGRATION.md` (19 calendar, 57 email, 19 models) and `FEATURE_INVENTORY.md` (16 themes, 59 slash commands, 11+6 housekeeping, 60-word escalation).
+- [ ] T4452 Correct `UI_MIGRATION.md` line counts (`ui.js` 1,329, `panels.js` 53) and the `ResizeObserver`/precache/favicon claims recorded in its re-audit section.
+- [ ] T4453 Reconcile `DATA_MIGRATION.md`'s 15-table claim and its L2/metric prose with `SPIKE_RESULTS.md` and `vector_golden_set.json`.
+
+---
+
+### 24.15 Independent re-verification follow-ups (2026-11-27)
+
+These entries were added by an independent re-verification of the ticked boxes.
+Twelve boxes were **unmarked** because a stated acceptance criterion was verified
+false (each points here from its own line). The other entries record contradictions
+that do not yet invalidate a whole box but must be resolved before Phase 23 can
+close. Do not tick any of these until the acceptance criterion is met and an
+integration test exists where the claim concerns production wiring (§11 criteria
+3–6 and 11). Some entries here overlap §24.1–§24.14 (added concurrently from the
+Python-source audit); where they do, the entry with the more specific file:line
+acceptance criterion governs, and both are ticked only after the single underlying
+fix lands.
+
+- [ ] T4454 Reconcile the final test-count claims. `TASKS.md:60,145` say 1215, `TASKS.md:674` says 2293, `INCOMPLETE.md:588` says 2922; a fresh `cargo nextest run --profile ci --no-fail-fast` measured **2995 passed, 0 failed, 0 skipped**. Record one authoritative gate result (with the required `CFLAGS` glibc include path — see T4476) and point all three files at it.
+- [ ] T4455 Fix the stale progress note: `T2407` claims "480/488", but `TASKS.md:26` and `INCOMPLETE.md:11,39` read 484/488 (now lower after the twelve unmarks). Update the note and the changelog row atomically.
+- [ ] T4456 Reconcile the T1102 pipeline-stage count: `crates/services/src/search/more.rs:426-444` has `PipelineStage::ALL: [Self; 4]` (ProviderChain, Rank, Filter, ParallelFetch), while the task says 5. Check Python's `search/core.py` and either implement the missing stage (asserted by a test) or correct the task text with the source evidence.
+- [ ] T4457 Implement or explicitly `REMOVE` (with a reason in `INCOMPLETE.md` §3) the "assistant routes + default-assistant dedupe sweep" claimed by T1422. No assistant selection/dedupe decision exists in `crates/services/src` — `task_more.rs` has no `assistant` symbol at all.
+- [ ] T4458 Close the vault argv type hole. `VaultPassword::as_secret()` is `pub` (`crates/services/src/vault.rs:30`) and `BwInvocation::without_password(&[&str])` copies arbitrary args (`:101-106`), so the "structurally impossible" claim at `:110-112` is false. Constrain every public constructor so the vulnerable `["unlock", password, "--raw"]` argv is unconstructible, and add a test that fails if any public path reopens it (§7 invariant).
+- [ ] T4459 Mount `POST /api/v1/chat` as a real Axum route, or reword T2208 to "pure registration decision; no route mounted". No `/api/v1/chat` exists in `crates/web/src/app.rs:483-496`; only `/api/chat` (`routes/chat.rs:152`). The 3 modes / 13 providers decision at `integrations/src/api_routes.rs:162-180,325` is real.
+- [ ] T4460 Re-review every `REMOVED` row for T2401. `INCOMPLETE.md:268-280` has **13** rows and `:289-291` has 3 conditional rows, not the "12" claimed. Confirm each reason against the Python source and correct the count.
+- [ ] T4461 Correct the symbol names cited by ticked tasks: T1414 says `ensure_defaults` but the code has `reconcile_housekeeping` (`crates/services/src/shell_policy.rs:798`); T1420 says `mark_followed_up` but the code has `PendingFollowUp::mark` (`crates/services/src/task_more.rs:676`). Semantics exist; the register's pointers do not.
+- [ ] T4462 Correct the housekeeping trigger inversion. Python `task_scheduler.py:251-263` and Rust `shell_policy.rs:415-529` have **5 event-triggered + 6 cron** defaults, but `FEATURE_INVENTORY.md:318`, `TASKS.md:697` (T4307) and `REWRITE_PLAN.md:381` say 6 event / 5 cron and (in REWRITE_PLAN) 12 defaults. All 6 cron rows carry `ship_paused: true`, so porting the wrong split changes behavior.
+- [ ] T4463 Set cosine explicitly in `VectorConfig` and fix the false comment at `crates/store/src/vectors.rs:157-159` (it claims L2 is what Python's ChromaDB used). The golden set declares cosine (`docs/baseline/vector_golden_set.json:18-24`) and Python does too (`embedding_lanes.py:79-87`); thresholds calibrated on cosine are invalid under L2. Then replay the 200-query golden set. Extends T4306.
+- [ ] T4464 Bring slash commands to parity with Python's **59** (`static/js/slashCommands.js:5754-6158`) or document a deliberate deviation. Rust has 47 (`crates/services/src/skills_more.rs:1360-1890`, pinned by `tests/skills_more.rs:779-780`); the 12 trailing easter eggs and `noUserBubble` are absent. Update the exact-47 test together with any additions.
+- [ ] T4465 Remove the stale "17 built-in themes" claim at `UI_MIGRATION.md:528`; verified 16 in both `crates/ui/src/theme.rs:271` and Python `static/js/theme.js:11-32` (the same file already corrects it at `:611`).
+- [ ] T4466 Refresh drifted test-count claims or reword them as "≥N". Verified: T0064 19→24 (`web/tests/auth_routes.rs`), T0205 32→37 (`web/tests/session_routes.rs`), T2111 36→37 (`services/tests/settings_more.rs`), T2202 9→14 (`integrations/src/redaction.rs`), T1916 32→33 (`services/tests/cookbook_policy.rs`). T1208 "19", T1210 "26", T1427 "15", T1304 "23", T1417 "36" and T1513 "31" are whole-file totals, not feature test counts; T1505/T1501's "4 tests" are unsupported.
+- [ ] T4467 De-duplicate `REPORT_CSP` / `PDF_PREVIEW_CSP`: they are defined in both `crates/agent/src/research_loop.rs:324,329` and `crates/services/src/document_more.rs:467,470`, a silent drift risk for a security boundary. Move to one shared crate-visible source and assert equality in a test.
+- [ ] T4468 Give S11 a real outcome section in `SPIKE_RESULTS.md`. T2402 says every spike has an outcome with evidence, but S11 has only a summary row (`:537`) and a note (`:539-552`), no `## S11` section. Add one that points at `docs/baseline/vector_golden_set.json`.
+- [ ] T4469 Fix the `chatgpt-subscription` mismatch: the route accepts it as a provider (`crates/web/src/routes/chat.rs:697`) but `prepare()` rejects it (`crates/llm/src/llm_call.rs:1056-1058`), and `build_chatgpt_responses_payload` (`payloads.rs:432`) is exercised only in tests. Either wire the builder or refuse the provider at the route; add a test covering the chosen behavior.
+- [ ] T4470 Add search to `GET /api/sessions`. `ArchivedQuery.search` exists at `crates/web/src/routes/sessions.rs:1575,1647` but the main listing (`:424-463`) has no search parameter. Check Python's `session_routes.py` and wire the parameter with an owner-scoped test.
+- [ ] T4471 Audit the deliberate stubs for N2 honesty. Three session endpoints (`sessions.rs:63-73,2265-2266`) and one notes endpoint (`notes.rs:48-50`) return 501/503; confirm each renders/records a reason and that no stub is presented as working.
+- [ ] T4472 Refresh the audit cross-references in `INCOMPLETE.md` §9.2 after the doc edits (the stale-mapping table still cites pre-edit line numbers) and reconcile the behaviour count across `INCOMPLETE.md` §9.1, `FEATURE_INVENTORY.md` §S and this file's Phase 24 intro (the docs shifted 102 → 100 during this verification).
+- [ ] T4473 Split T4300's scope. The chat provider transport is already real (`crates/web/src/routes/mod.rs:338-369` builds a `ReqwestTransport`); only the `Outbound` seam used by capability probe, discovery and device flow installs `UnavailableTransport` (`:175-223,241-245`). Correct T4300 so it does not imply the LlmClient half is missing, and fix the probe/discovery 503 and OAuth 502 with a real process-level transport plus a live integration test.
+- [ ] T4474 Actually run the "mutation-verified / N mutations killed" checks that are asserted but not reproducible from the tree (e.g. T0064, T0071, T0048, T0610, T0717, T1104, T1113, T2111, T2308, T2316), or reword them to "verified during development, not reproducible in-repo". Commit the mutation record.
+- [ ] T4475 Add a real-router integration test per route family before any Phase 24 box is ticked, and correct the endpoint count in `INCOMPLETE.md` §9 and `API_MIGRATION.md` §7 to **57 method+path / 50 unique paths** (`crates/web/src/app.rs:482-505`). Sessions are extensively mounted; the loader's inline `loader.js` fallback does clear `#app-loader` after ~5.3 s, though `hydrate.rs:42-73` never calls the stop hook.
+- [ ] T4476 Record the environment prerequisite for the §13 gate in this checkout: `CC=clang` with no glibc dev headers on the include path makes `ring`, `sqlite-vec` and `libsqlite3-sys` fail with `assert.h`/`stdio.h` not found. With `CFLAGS=-I/nix/store/…-glibc-2.40-66-dev/include`, fmt, clippy `-D warnings`, nextest (2995 passed), the native-license checker, `cargo deny` and `cargo audit` all pass. Document this so the verified gate is reproducible without a false "tests fail" conclusion.
+- [ ] T4477 Fix T0049: `crates/store/tests/baseline.rs:279-289` asserts only `tables >= 28`, `triggers == 3` and 0 FK violations; the 33-table / 81-index claims are printed, not asserted. Either pin them as assertions against the real DB fixture or correct the task text.
+- [ ] T4478 Wire or re-scope the four Phase 4 SSE routes from T0522. They exist only as string constants (`crates/agent/src/loop_decisions.rs:754-760`). Add the mounted routes, an SSE body built from `odysseus-domain::events`, a UI consumer and a byte-exact integration test — or rewrite T0522 as "decision constants only".
+- [ ] T4479 Resolve the T1622 security-intent contradiction. `crates/services/src/email_security.rs:896-898` documents ownerless rows as denied to named users even with a mailbox match, but `:913-918` allows them and `crates/services/tests/email_security.rs:657-670` pins that. Decide which behavior is correct against Python `email_helpers.require_owner`, then make code, docs and tests agree.
+- [ ] T4480 Reconcile T1619 with the source: Python's `email_pollers.py` has only a 30 s scheduled-send queue, no IMAP IDLE. Either wire `poller_mode` and document the divergence as a deliberate improvement, or retire the IDLE claim from F261/T1619 and the inventory.
+- [ ] T4481 Reconcile the built-in MCP server count: T2011 says six native servers but `crates/ui/src/panels_more.rs:942-963` has `BUILTIN_NATIVE_TOOLS: [NativeTool; 5]` (image_gen is External). Also dedupe `BUILTIN_EMAIL_TOOLS`, which exists in four copies (`tools/src/parsing.rs:34`, `policy.rs:126`, `security.rs:271`, `services/src/email_lifecycle.rs:1945`), so the T1620 "single source of truth" claim is literally true.
+- [ ] T4482 Correct the residual Phase 0 numeric claims: T0069 says 7 privilege booleans but `crates/store/src/auth.rs:381-404` has 9; T0047 says 30 datetime tables but the enumeration spans 28 (`crates/store/tests/datetime_columns.rs:66-133`). Either fix the claims or update the assertions.
+- [ ] T4483 Commit the stream-parser recorded vectors and gate outputs, or reword T0502–T0511's "N recorded cases, diff N/N, gate pass". Only parser source and a handful of unit tests are in the tree; the recordings referenced by `rust/HANDOFF.md:57` and `rust/MAP.md:42` are not reproducible by a fresh auditor.
+- [ ] T4484 Correct T0714's prose to match its code. The task says `plan_mode_disabled_tools()` is "the inverse of the readonly allowlist unioned with `PLAN_MODE_KNOWN_MUTATORS`", but `crates/tools/src/policy.rs:657-663` only filters `PLAN_MODE_KNOWN_MUTATORS` by removing anything in `PLAN_MODE_READONLY_TOOLS`; no inverted allowlist is computed. The 51-tool count (`:900`) is correct only because the sets happen to be disjoint. Either reword the claim or implement the described union with a test that denies a non-mutator, non-readonly tool. Also reconcile minor Phase 5–9 drifts: T0817 says 14 tests but `services/tests/rag_policy.rs` has 15; T0815 cites `CHUNK_SIZE`/`CHUNK_OVERLAP` but the constants are `DEFAULT_CHUNK_SIZE`/`DEFAULT_CHUNK_OVERLAP` (`personal_docs.rs:32-34`).
 
 ---
 

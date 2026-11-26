@@ -591,3 +591,55 @@ from the theme's HSL. Port the derivation exactly (the `h2hsl`/`hsl2hsl` pair in
 
 **No Node.js in deployment.** Tailwind and the Leptos bundle are build-time only; the
 shipped artifact is a single static binary plus hashed assets.
+
+---
+
+## Re-audit corrections (2026-11-27)
+
+`crates/leptos`-side reality check from `INCOMPLETE.md` §9: the Rust shell has only
+`/`, `/sessions`, `/settings` and `/models` routes (`crates/ui/src/app.rs:118-123`);
+every other deep link hits the fallback and renders 404. No sidebar, modal, tile,
+toast, dialog, theme-picker, group-chat or settings component exists in the tree.
+
+### Corrected counts
+
+| Earlier claim | Verified value |
+|---|---|
+| `ui.js` 875 lines | 1,329 (`static/js/ui.js`) |
+| `panels.js` 57 lines | 53 |
+| 47 slash commands | 59 (`slashCommands.js:5754-6158`) |
+| 17 built-in themes | 16 (`theme.js:11-32`) |
+| Sidebar CSS vars via `ResizeObserver` | Direct inline styles + late-bound `window.syncRailSide` (`sidebar-layout.js:78-127,355-358`) |
+| 57-entry + 55-entry precache | 57 entries + 19 `KATEX_FONTS`; the `/` cache branch is unreachable because the worker's scope is `/static/` |
+| Per-route favicon/title/manifest blob | Implemented in Python (`index.html:118-210`); Rust emits a static title and favicon only |
+
+### Missing persistence keys
+
+`UI_MIGRATION.md`'s preserved-key list omits at least 12 keys that Python writes:
+`sidebar-side`, `odysseus-auth-user`, `odysseus-last-user`,
+`odysseus-default-chat-cache`, `odysseus-custom-themes`,
+`odysseus.mobileDockState.v1`, `odysseus-modal-remembered-dock-<id>`,
+`odysseus-edge-dock-width:<side>:<id>`, `odysseus-email-doc-split-width`,
+`odysseus-settings-sidebar-width`, `odysseus-settings-sidebar-collapsed`, and
+`ody-prefetch-sessions`/`ody-prefetch-features`. Add typed accessors and a test that
+fails if any key is dropped. Python wraps every write in try/catch (`storage.js:35-89`);
+the Rust wrapper must preserve that tolerance.
+
+### New UI behaviours requiring targets
+
+Register in `FEATURE_INVENTORY.md` §S (`F400`–`F409`) and implement before the
+corresponding status can change: the login page client UI, shell layout interactions,
+theme customisation workflow, inline head scripts, session prefetch handoff and
+foreground heartbeat, the thinking analysis gate, group-chat behaviours, chat
+metrics/action storage keys, stream interception/error classification, and the full
+59-command slash registry with `noUserBubble`.
+
+### Boot-loader defect
+
+`crates/ui/src/hydrate.rs:42-73` never calls `window.__odysseusLoaderWaveStop()` nor
+removes `#app-loader`; the overlay is `fixed inset-0 z-[99999]`
+(`crates/ui/src/app.rs:98-112`); the inline `loader.js` fallback clears `#app-loader`
+after ~5.3 s, so the app is covered and unclickable for roughly five seconds on every
+load. Python makes it inert as soon as the shell is wired
+(`startupShell.js:35-63,122-153`). Call the stop hook at the equivalent point before
+exposing any interactive surface (T4475).

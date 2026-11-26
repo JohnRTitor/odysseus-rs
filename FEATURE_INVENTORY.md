@@ -16,8 +16,11 @@ status signal.
 | **REMOVED** | Intentionally removed. Reason documented. |
 | **REPLACED** | Existing behaviour intentionally replaced. Old and new behaviour both documented. |
 
-**Every row currently reads `UNIMPLEMENTED` or `REMOVED`**, because implementation has
-not started. The `Target phase` column is the plan.
+**Status caveat (2026-11-27 re-audit):** implementation is in progress but almost
+entirely at the *decision layer* — `TASKS.md` ticks many ports that have no production
+caller. Do not read a ticked task as a shipped feature; `INCOMPLETE.md` is authoritative
+(N1) and `INCOMPLETE.md` §9 records the verified wiring state and 100 behaviours that
+were never mapped. The `Target phase` column is the plan, not a completion claim.
 
 ---
 
@@ -43,8 +46,9 @@ not started. The `Target phase` column is the plan.
 | [P. Integrations, webhooks, tokens & external APIs](#p-integrations-webhooks-tokens--external-apis) | F310–F325 | 16 |
 | [Q. Contacts, vault, compare & misc](#q-contacts-vault-compare--misc) | F330–F345 | 16 |
 | [R. System, health & diagnostics](#r-system-health--diagnostics) | F350–F362 | 13 |
+| [S. Audit-discovered gaps](#s-audit-discovered-gaps-2026-11-27) | F400–F426 | 27 |
 
-**Total: 300 features.**
+**Total: 327 features** (300 from the original source audit + 27 added by the 2026-11-27 re-audit in `INCOMPLETE.md` §9).
 
 ---
 
@@ -61,7 +65,7 @@ not started. The `Target phase` column is the plan.
 | F007 | Ad-hoc dropdown stack | `escMenuStack.js` (DOM-free core) | LIFO dismiss registry; `bindMenuDismiss(el, onClose, isOutside)`; stashes `close` on `el._dismiss` | none | Low | Low | `components/ui/dropdown.rs` | 0 | UNIMPLEMENTED |
 | F008 | Toast notifications | `ui.js:300` (`showToast`), `showError` | Swipe-to-dismiss, auto-sizing | none | Low | Low | `components/ui/toast.rs` | 0 | UNIMPLEMENTED |
 | F009 | Dialogs (styled confirm/prompt) | `ui.js:584,681` | `styledConfirm`, `styledPrompt` | none | Low | Low | `components/ui/dialog.rs` | 0 | UNIMPLEMENTED |
-| F010 | Theme system | `theme.js` (2,115 L) | 17 built-in themes + max 8 custom; `applyColors()` writes `--bg/--fg/--panel/--border/--red` + 10 syntax vars to `documentElement`; 4 fonts; UI density; UI text scale; 12 animated background patterns; frosted glass | localStorage | High | Med | `components/layout/theme.rs` + Tailwind CSS vars | 0 | UNIMPLEMENTED |
+| F010 | Theme system | `theme.js` (2,115 L) | **16** built-in themes (audit correction: `theme.js:11-32`, `theme.rs:271`; docs previously said 17) + max 8 custom; `applyColors()` writes `--bg/--fg/--panel/--border/--red` + 10 syntax vars to `documentElement`; 4 fonts; UI density; UI text scale; 12 animated background patterns; frosted glass | localStorage | High | Med | `components/layout/theme.rs` + Tailwind CSS vars | 0 | UNIMPLEMENTED |
 | F011 | Pre-paint theme script (FOUC avoidance) | `index.html:17-206` | Nonce'd inline script reads `localStorage['odysseus-theme']` and sets CSS vars synchronously before first paint; derives syntax colours from HSL; swaps favicon + `theme-color` | localStorage | Med | **High** | `odysseus-ui` head script + `leptos_meta` | 0 | UNIMPLEMENTED |
 | F012 | PWA manifest & service worker | `static/sw.js` (239 L), `index.html:182-206,2589` | 3 strategies (stale-while-revalidate for `/`, network-first for js/css, cache-first for other static); 57-entry precache + 55-entry panel precache; per-route manifest blob | Cache API | Med | Low | Leptos hashed assets + `sw.js` rewrite | 0 | UNIMPLEMENTED |
 
@@ -99,14 +103,14 @@ not started. The `Target phase` column is the plan.
 | F042 | SSE event vocabulary | `src/agent_loop.py:3454-3461`, `src/llm_core.py:2582` | `delta`, `thinking`, `tool_call_delta`, `tool_calls`, `usage`, `model_actual`, `tool_start/progress/output`, `agent_step/prep/terminal`, `ask_user`, `plan_update`, `doc_*`, `ui_control`, `web_sources`, `rag_sources`, `memories_used`, `compacted`, `context_trimmed`, `metrics`, `fallback`, `loop_breaker_triggered`, `rounds_exhausted`, `budget_exceeded`, `research_*`, `message_saved`, … | n/a | High | **Critical** | `odysseus-domain/src/events.rs` (typed enum) | 4 | UNIMPLEMENTED |
 | F043 | Detached agent runs | `src/agent_runs.py`, `chat_routes.py:2625-2631` | Streams survive client disconnect; replay buffer + live subscribe; `/api/chat/resume/{sid}`, `/api/chat/stop/{sid}`, `/api/chat/stream_status/{sid}`; `X-Odysseus-Run-Id` header. **Compare mode is deliberately NOT detached** | in-memory + DB | High | High | `odysseus-services/src/agent_runs.rs` | 4 | UNIMPLEMENTED |
 | F044 | Per-session stream state | `chat.js:622-630` | 6 parallel Maps (`_backgroundStreams`, `_activeStreams`, `_streamRunIds`, `_streamGenerations`, `_sendStates`, `_pendingRunStops`) + a generation counter so a superseded preflight send bails **before** the POST | in-memory | Med | High | `odysseus-ui` signals | 4 | UNIMPLEMENTED |
-| F045 | Agent-mode auto-escalation | `chat.js:1889-1901`, `src/action_intents.py` | ~200-word regex over the user message flips chat→agent; an open document forces agent mode | n/a | Low | Med | `odysseus-agent/src/intents.rs` | 4 | UNIMPLEMENTED |
+| F045 | Agent-mode auto-escalation | `chat.js:1889-1901`, `src/action_intents.py` | **60-word** regex (audit correction: `chat.js:1884`; docs previously said ~200/50) over the user message flips chat→agent; an open document forces agent mode | n/a | Low | Med | `odysseus-agent/src/intents.rs` | 4 | UNIMPLEMENTED |
 | F046 | Group chat | `group.js` (1,250 L) | N participant sessions; fans out via `/api/session/{id}/inject_messages` | `chat_messages` | Med | Med | `odysseus-ui/src/components/group.rs` | 22 | UNIMPLEMENTED |
 | F047 | Message editing & forking | `history_routes.py:346,596` | Edit cascades; fork = copy-on-write branch | `chat_messages` | Med | Med | `odysseus-services/src/history.rs` | 4 | UNIMPLEMENTED |
 | F048 | Message history rendering | `chatRenderer.js:2561` `addMessage` | Reconstructs multi-round agent transcripts from `metadata.tool_events[]` grouped by `ev.round`, interleaved with `round_texts[]`/`round_models[]`/`round_endpoint_ids[]`, plus `pendingAskUser`. **Metadata is a first-class transcript format** | `chat_messages.metadata` | High | High | `odysseus-ui/src/components/chat/transcript.rs` | 4 | UNIMPLEMENTED |
 | F049 | Streaming renderer | `streamingRenderer.js` (206 L) | Frozen blocks rendered once; live tail re-renders per token except an open fence which uses **append-mode** (`Text.appendData`, no re-parse); `token-new` fade spans; self-heals if `innerHTML` is clobbered; **degradation latch** permanently falls back to full re-render on throw | n/a | Med | Med | `odysseus-ui/src/components/chat/stream_renderer.rs` | 4 | UNIMPLEMENTED |
 | F050 | Streaming segmenter | `streamingSegmenter.js` | Pure split/freeze logic, fuzz-tested token-by-token | n/a | Low | Low | `odysseus-ui/src/components/chat/segmenter.rs` | 4 | UNIMPLEMENTED |
 | F051 | Live thinking throttle | `liveThinkingThrottle.js` | DI-first trailing-edge coalescer; one DOM commit per 100 ms for reasoning text | n/a | Low | Low | `odysseus-ui` | 4 | UNIMPLEMENTED |
-| F052 | Slash commands | `slashCommands.js` (6,520 L) | Declarative registry: 47 top-level commands, 2 levels of sub-commands, per-command `alias[]/category/help/usage/default/hidden/noUserBubble/handler`; `LEGACY_ALIASES` maps ~35 flat aliases (incl. `rm/mv/cp/cat`); stateful setup wizard; skills contribute **dynamic** commands | `data/skills/` | High | Med | `odysseus-ui/src/components/slash.rs` | 14 | UNIMPLEMENTED |
+| F052 | Slash commands | `slashCommands.js` (6,520 L) | Declarative registry: **59** top-level commands (audit correction: `slashCommands.js:5754-6158`; docs previously said 47), 2 levels of sub-commands, per-command `alias[]/category/help/usage/default/hidden/noUserBubble/handler`; `LEGACY_ALIASES` maps ~35 flat aliases (incl. `rm/mv/cp/cat`); stateful setup wizard; skills contribute **dynamic** commands | `data/skills/` | High | Med | `odysseus-ui/src/components/slash.rs` | 14 | UNIMPLEMENTED |
 | F053 | Slash autocomplete | `slashAutocomplete.js` | Popup keyboard navigation | n/a | Low | Low | `odysseus-ui` | 14 | UNIMPLEMENTED |
 | F054 | Composer ↑-recall | `composerArrowUpRecall.js` | Recalls the last user message on an empty composer | n/a | Low | Low | `odysseus-ui` | 4 | UNIMPLEMENTED |
 | F055 | Message metrics display | `chatRenderer.js` `displayMetrics` | Token counts, TPS, context %, cost | `chat_messages.metadata` | Med | Low | `odysseus-ui` | 4 | UNIMPLEMENTED |
@@ -311,7 +315,7 @@ lines of code fence, completion verifier max 2 rounds.
 | F211 | Event bus | `src/event_bus.py` (119 L) | **Not a pub/sub broker** — a threshold counter bus backed by the DB. `fire_event` resolves an ownerless event to the first admin, increments `trigger_counter`, and when it reaches `trigger_count` **persists `next_run` before** handing off to the scheduler, so a restart mid-queue does not lose the event | `scheduled_tasks` | Med | Med | `odysseus-services` | 13 | UNIMPLEMENTED |
 | F212 | Built-in task actions | `src/builtin_actions.py` (3,436 L) | Registry `BUILTIN_ACTIONS` + `BUILTIN_ACTION_INFO`. Housekeeping: `tidy_sessions`, `tidy_documents`, `consolidate_memory`, `tidy_research`, `audit_skills`. Email: `summarize_emails`, `draft_email_replies`, `email_auto_translate`, `check_email_urgency` (~900 lines with SQLite-atomic checkpointing). Calendar: `extract_email_events`, `classify_events` (heuristic + LLM tagging). Assistant: `daily_brief`. Skills: `learn_sender_signatures`, `test_skills` (advisory only — never rewrites or demotes), `audit_skills`. Remote: `ssh_command`, `run_script`, `run_local`. Serving: `cookbook_serve` | varies | High | Med | `odysseus-services/src/actions.rs` | 13 | UNIMPLEMENTED |
 | F213 | `TaskNoop`/`TaskDeferred` control flow | `builtin_actions.py:412,424` | Deliberately `BaseException` subclasses, not `Exception` | n/a | Low | Med | `odysseus-domain/src/errors.rs` | 13 | UNIMPLEMENTED |
-| F214 | Housekeeping defaults | `task_scheduler.py:251-263,2313-2519` | 12 seeded actions per owner; 5 event-triggered (every 5), 5 cron with `ship_paused: True`. `ensure_defaults` is a large reconciliation: legacy-name remap, retire retired actions, dedupe by score, force `notifications_enabled=False` and `output_target="none"`, orphan `TaskRun` sweep | `scheduled_tasks` | High | Med | `odysseus-services` | 13 | UNIMPLEMENTED |
+| F214 | Housekeeping defaults | `task_scheduler.py:251-263,2313-2519` | **11** seeded actions per owner (audit correction; docs previously said 12); **6** event-triggered and 5 cron with `ship_paused: True`. `ensure_defaults` is a large reconciliation: legacy-name remap, retire retired actions, dedupe by score, force `notifications_enabled=False` and `output_target="none"`, orphan `TaskRun` sweep | `scheduled_tasks` | High | Med | `odysseus-services` | 13 | UNIMPLEMENTED |
 | F215 | Task webhook trigger | `task_routes.py:1045` | **`POST /api/tasks/{task_id}/webhook/{token}` is UNAUTHENTICATED — the path token IS the credential.** 404 on mismatch (enumeration-safe); auto-pauses admin-only-action tasks for non-admins; 409 if already running. Middleware-exempt via regex `^/api/tasks/[^/]+/webhook/[^/]+/?$` | `scheduled_tasks.webhook_token` | Med | **Critical** | `odysseus-web` | 13 | UNIMPLEMENTED |
 | F216 | Natural-language task parsing | `task_routes.py:1089` | NL → structured task draft. **Returns a draft only, never creates a live task** | n/a | Med | Low | `odysseus-services` | 13 | UNIMPLEMENTED |
 | F217 | Tasks UI | `tasks.js` (3,188 L) | 30 s notification poll (first fire at 1.5 s); badge CSS classes on both the sidebar button and the rail icon; custom time/date pickers; UTC↔local conversion; bulk select/delete with animated removal; run history | n/a | Med | Low | `odysseus-ui/src/components/tasks.rs` | 13 | UNIMPLEMENTED |
@@ -481,6 +485,45 @@ consequences.
 
 ---
 
+## S. Audit-discovered gaps (2026-11-27)
+
+These rows were added by the file-by-file re-audit recorded in `INCOMPLETE.md` §9.
+None had an entry in any planning document before that audit. Item numbers in the
+Behaviour column refer to `INCOMPLETE.md` §9.1. All are **UNIMPLEMENTED** until a
+production caller, real data flow and tests exist (§11).
+
+| ID | Feature | Source | Behaviour (audit item) | Data | Complexity | Risk | Target | Phase | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| F400 | Login page client behaviour | `static/login.html:320-616` | Login/signup/setup modes, TOTP step, remember-user, prefetch handoff, viewport keyboard shift (A1) | sessionStorage | Med | High | `odysseus-ui` login route | TBD | UNIMPLEMENTED |
+| F401 | Shell layout interactions | `sidebar-layout.js`, `ui.js`, `modalManager.js`, `modalSnap.js`, `tileManager.js` | Sidebar swipe/backdrop/autocollapse, hover-card Space, dock persistence, snap geometry, tile zones (A2–A5) | localStorage | High | Med | `odysseus-ui` shell components | TBD | UNIMPLEMENTED |
+| F402 | Theme customisation workflow | `theme.js:85-129,523-1519` | Custom-theme server sync, saved-theme migrations, harmony, export/import, zone highlight (A6) | `/api/prefs/custom-themes` | High | Med | `odysseus-ui` + prefs route | TBD | UNIMPLEMENTED |
+| F403 | Inline shell scripts | `index.html:998-1088,1301-1359`, `settings/sidebar.js`, `init.js` | Welcome tip, default-chat pref, scroll-to-bottom, settings sidebar keys, auth-user wipe (A7–A9) | localStorage | Med | Med | `odysseus-ui` head + shell | TBD | UNIMPLEMENTED |
+| F404 | Session handoff & foreground heartbeat | `login.html:499-507`, `app.js:131-220` | `ody-prefetch-*` handoff, 12 s UI heartbeat, rail hover labels (A10–A12) | sessionStorage | Low | Med | `odysseus-ui` | TBD | UNIMPLEMENTED |
+| F405 | Thinking gate & missing SSE variants | `liveThinkingThrottle.js`, `slashCommands.js` | Analysis gate/display projector, `skill_saved` + probe events (B1–B2) | n/a | Med | Med | `odysseus-ui`, `odysseus-domain::events` | TBD | UNIMPLEMENTED |
+| F406 | Group-chat behaviours | `group.js:22,614,703,769-806,978-1004` | State keys, Fisher–Yates shuffle, `[Name]:` cross-injection (B3) | localStorage | Med | Med | `odysseus-ui` group component | 22 | UNIMPLEMENTED |
+| F407 | Chat metrics & action storage | `chatRenderer.js`, `chat.js` | Cost/action keys, variant navigation, stop/continue, Web Lock stale probe (B4–B5) | localStorage | Med | Med | `odysseus-ui` | TBD | UNIMPLEMENTED |
+| F408 | Stream interception & provenance | `chatStream.js`, `chatStreamErrors.js`, `chatModelProvenance.js` | Approval click interception, error classifier, alias fallbacks (B6–B7) | n/a | Med | Med | `odysseus-ui` | TBD | UNIMPLEMENTED |
+| F409 | Slash command count & fields | `slashCommands.js:5754-6158` | 59 commands (docs said 47), `noUserBubble`, 60-word escalation regex (B8–B9) | `data/skills/` | Med | Low | `odysseus-ui`, `odysseus-agent` | 14 | UNIMPLEMENTED |
+| F410 | Inline memory & context injection | `chat_routes.py`, `chat_handler.py` | Inline `/memory` command, active-doc/email injection (C1–C2) | `chat_messages` | Med | High | `odysseus-services` chat | 3 | UNIMPLEMENTED |
+| F411 | History cascade & workspace invariant | `history_routes.py`, `app_initializer.py` | Single-row merge delete, fork metadata copy, canonical workspace child (C3–C6) | `chat_messages` | Med | High | `odysseus-services`, `odysseus-store` | 4 | UNIMPLEMENTED |
+| F412 | Agent routing & normalization | `agent_loop.py:930-1087,1944-2150,3121-3407` | Tool-mode routing, Qwen/doc-fence normalization, verifier snapshot, empty fallback (D1–D4) | n/a | High | High | `odysseus-agent` | 4 | UNIMPLEMENTED |
+| F413 | Tool execution & selection internals | `tool_execution.py`, `tool_index.py`, `tool_utils.py`, `action_intents.py`, `interactive_gate.py` | Arg parsers, indexing/retrieval, singleton helpers, intent classifier, foreground probe (D5–D9) | `tool_index` | High | High | `odysseus-tools`, `odysseus-agent` | 5 | UNIMPLEMENTED |
+| F414 | Concrete actions & tool bodies | `builtin_actions.py`, `src/agent_tools/**`, `src/tools/**` | 18 action bodies and all 33 concrete tool operations; Rust registers 0 handlers (D10–D11) | varies | Very high | Critical | `odysseus-tools`, `odysseus-services` | 5/13 | UNIMPLEMENTED |
+| F415 | Model test route & shaping gaps | `model_routes.py:2226,2412-2717`, `llm_core.py` | `/api/model-endpoints/test`, GPT-5 reasoning scrub, Mistral effort, F094 stop values (E1–E6) | `model_endpoints` | Med | Med | `odysseus-web`, `odysseus-llm` | 2/3 | UNIMPLEMENTED |
+| F416 | Memory/RAG extraction internals | `src/memory.py`, `memory_extractor.py`, `embedding_lanes.py`, `rag_vector.py` | Bullet extraction, inline command, legacy migration, JSON recovery, lane helpers, owner-dependent fetch (F1–F7) | `memory.json`, vectors | High | High | `odysseus-services`, `odysseus-store` | 7 | UNIMPLEMENTED |
+| F417 | Document/image unmapped behaviours | `gallery_routes.py`, `upload_limits.py`, `document_helpers.py`, `office_doc.py` | `ai-upscale`, upload caps, PDF marker authz, language sniff, EPUB/docx, inpaint mask, generated-image owner (G1–G7) | files | High | High | `odysseus-web`, `odysseus-services` | 8/9/17 | UNIMPLEMENTED |
+| F418 | Search internals | `services/search/{analytics,content,core}.py` | Analytics writer/stats, summarisers/HTML extraction, cache invalidation (H1–H3) | search cache | Med | Low | `odysseus-services` | 10 | UNIMPLEMENTED |
+| F419 | Task/research policy gaps | `task_endpoint.py`, `task_action_policy.py`, `research_utils.py` | Endpoint candidate chain, admin-only action gate, `is_low_quality`, corrected housekeeping count (H4–H6) | `scheduled_tasks` | Med | Med | `odysseus-services` | 13 | UNIMPLEMENTED |
+| F420 | Calendar/email undocumented behaviours | `email_routes.py`, `email_pollers.py`, `caldav_sync.py`, `builtin_actions.py` | Fixture mode, away replies, Google principal rewrite, `both` sync, Gmail pinning, event baseline, retry ladder (I1–I13) | `scheduled_emails.db` | Very high | Critical | `odysseus-services`, `odysseus-web` | 15/16 | UNIMPLEMENTED |
+| F421 | Custom fonts & compare guard | `font_routes.py`, `compare_routes.py` | Font discovery/`_derive_family`, atomic endpoint pre-validation (J1–J2) | files | Low | Med | `odysseus-web`, `odysseus-services` | 22 | UNIMPLEMENTED |
+| F422 | Integration security boundaries | `mcp_routes.py:24-90`, `pairing.py:40-111`, `webhook_routes.py` | MCP OAuth path confinement, companion host grammar, null-owner chat gate, webhook secret encryption (K1–K4) | `mcp_oauth/`, auth | High | Critical | `odysseus-integrations`, `odysseus-web` | 19/21 | UNIMPLEMENTED |
+| F423 | MCP/webhook implementation details | `mcp_manager.py`, `builtin_mcp.py`, `webhook_manager.py`, `codex_routes.py` | Env identity hints, npx discovery, HTTP annotations, delivery headers, capabilities response (K5–K9) | n/a | Med | Med | `odysseus-integrations` | 19/21 | UNIMPLEMENTED |
+| F424 | Auth/session internals | `auth_routes.py:372-608`, `core/middleware.py`, `api_key_manager.py`, `log_safety.py`, `core/models.py` | Rename owner rewrite, ASGI root path, Fernet key store, `redact_url`, slash/HMAC context (L1–L6) | `auth.json`, ~10 tables | High | Critical | `odysseus-store`, `odysseus-web` | 0/20 | UNIMPLEMENTED |
+| F425 | Dev/ops scripts & packaging | `scripts/**`, `launcher.py`, `setup.py`, `assistant_log.py`, `youtube_handler.py` | 13 scripts, desktop shell, first-run setup, two undocumented shims (M1–M5) | files | Low | Low | `apps/odysseus-cli`, `INCOMPLETE.md` §3 | 22 | UNIMPLEMENTED |
+| F426 | Shell cross-site guard semantics | `shell_routes.py:72-75,1201` | Guard applies to cookbook packages only; F350 claims shell exec; decide port-vs-fix (M6) | n/a | Low | Med | `odysseus-services` | 20 | UNIMPLEMENTED |
+
+---
+
 ## Removed / replaced summary
 
 | Item | Status | Reason |
@@ -502,4 +545,5 @@ consequences.
 | `/api/image/denoise` | **REMOVED** | Real-ESRGAN; `resup` is a CLI not a library; no maintained Rust path |
 | `/api/image/upscale-local` | **REMOVED** | Same |
 | `/api/image/enhance-face` | **REMOVED** | GFPGAN; no identified Rust path |
-| Local diffusion generation | **HOLD** | Scope decision pending (spike S9); the inpaint/harmonize proxy path may already cover the use case |
+| Local diffusion generation | **REMOVED** | Spike S9 scope decision: local SD duplicates the inpaint/harmonize `ModelEndpoint` proxy path; `diffusion_server.py` stays an optional external backend (`INCOMPLETE.md` §3) |
+| F169 `/api/image/remove-bg` | **REMOVED** | Spike S5 FAIL as published (`rembg-rs` does not compile against current `ort` and yields a threshold, not a matte); `INCOMPLETE.md:285` is authoritative over the stale UNIMPLEMENTED note in `API_MIGRATION.md:365` |

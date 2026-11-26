@@ -574,3 +574,58 @@ frontend branches on `error`.
 | Response shape | Byte-identical where a test exists. |
 | SSE event names | Byte-identical, enforced by round-trip tests. |
 | Deprecations | `/api/auth/signup-toggle`, `POST /api/sessions/save` → no-op 200, documented. |
+
+---
+
+## 7. Re-audit corrections (2026-11-27)
+
+The endpoint inventory below was checked against all 385 distinct literal paths in
+the Python `app.py`/`routes/**` decorators. `INCOMPLETE.md` §9 records the full audit.
+**The single most important correction is that the target column is still aspirational:**
+`crates/web/src/app.rs:482-505` mounts only api_tokens, auth, chat, model_endpoints,
+notes, oauth, sessions, settings, session server functions and four system routes —
+57 method+path combinations / 50 unique paths. Every endpoint listed here that is not in that set is
+**MAPPED-NO-IMPL**, not done.
+
+### 7.1 Counts and missing paths
+
+| Item | Earlier value | Verified value |
+|---|---|---|
+| Calendar endpoints | 16 (`§4.9`) | **19** method+path combinations (`calendar_routes.py:832-1619`) |
+| Email endpoints | grouped buckets | **57** combinations; `DELETE /api/email/compose-upload/{token}` and `DELETE /api/email/scheduled/{sid}` were omitted from §4.10 and are now included |
+| Model endpoints | 18 (`§4.6`) | **19** — `POST /api/model-endpoints/test` (`model_routes.py:2226`) was missing |
+| Codex calendar endpoints | ellipsis in §4.21 | 3 concrete paths (`codex_routes.py:420-493`) |
+| Email plugin commands | "same as F315" | Claude exposes **3** (list/read/draft-document), not 5 |
+
+Additional unmapped endpoints and behaviours: `PUT /api/prefs/custom-themes`
+(`theme.js:85-129`), `/api/gallery/ai-upscale` (`gallery_routes.py:560-601`),
+`/api/fonts/custom` (`font_routes.py:11-30`), `GET /api/editor-drafts` and its item
+route, `/api/db/stats`, `/api/diagnostics/logs`, `/api/diagnostics/services`,
+`/api/rag/stats`, `/api/presets*`, `/api/research/{archive,hide-image,unhide-images,spinoff}`,
+`/api/signatures*`, `/api/inject_context/{sid}`, `/api/conversations/topics`,
+`/api/session/{sid}/context` (distinct from the wired `context_info` route), and the
+`model_routes.py:2412-2717` tail. Their behaviour is described in `INCOMPLETE.md` §9.1.
+
+### 7.2 Status corrections
+
+- `§4.9` `/api/image/remove-bg`: **REMOVED** (spike S5), not UNIMPLEMENTED. F176 local
+  diffusion is also **REMOVED** (spike S9); both are authoritative in `INCOMPLETE.md` §3.
+- `§4.9` hwfit: "Ported as admin-gated" describes a pure decision
+  (`crates/services/src/cookbook_policy.rs::plan_hwfit_probe`), **not a route**. The four
+  `/api/hwfit/*` endpoints do not exist in Rust. When they are added they must go
+  through `require_admin`, because the Python handlers have no admin gate.
+- `§1.3` SSE table: the typed vocabulary in `crates/domain/src/events.rs` has no
+  `skill_saved`, `probe_start`, `probe_result` or `probe_done` variants; add them before
+  the stream routes are wired.
+- `/api/ready`: Python checks data-directory writability and reports `local_first`,
+  `checks` and `timestamp`; Rust `crates/web/src/routes/system.rs:57-79` checks only
+  a DB connection. An unwritable data directory will not fail readiness.
+
+### 7.3 Production transport gap
+
+`Outbound::production()` (`crates/web/src/routes/mod.rs:214-223`) installs
+`UnavailableTransport`, whose every call fails. The capability probe, model discovery
+and ChatGPT provisioning therefore answer 503/502 in the shipped binary despite
+having handler code. Installing a real `HttpTransport` (with explicit timeouts and
+pinned connect where required) is a precondition for calling any of those endpoints
+implemented.
