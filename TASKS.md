@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 214 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 221 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -315,7 +315,7 @@ vertical slice.
 
 - [x] T0800 Token budget: `agent_input_token_budget = 6000` auto sentinel, hard max 200 000, max 90 messages — `crates/agent/src/context.rs` pins all four exact constants and `BudgetMode` distinguishes the value-keyed auto sentinel from an explicit budget
 - [x] T0801 Per-route trimming; strip internal `_protected` markers — cap → budget → `compaction::trim_for_context` → strip markers, in that order so protection survives trimming
-- [ ] T0802 Context compaction — speculative per candidate; only the winner's state applies
+- [x] T0802 Context compaction — speculative per candidate; only the winner's state applies — `crates/agent/src/speculative.rs`. `SpeculationSet` gives every candidate its OWN cloned message buffer and per-route trim; `commit(winner)` touches only the winner's plan, loser plans stay pending and a second commit returns None. `discard` keeps indices stable. `SummaryTrust::Untrusted` is refused so untrusted text never enters `system`. 13 integration tests mutation-targeted for buffer isolation, winner-only commit and fail-closed trust.
 - [x] T0803 Context preface assembly — **untrusted content never enters `system`** — `frame_context_block` delegates to the gated `prompt_security::untrusted_context_message`; only static prompt and policy may be system
 - [x] T0804 KV-cache rule: nothing turn-varying in the system prefix — date/time is inserted as a `user` message just before the last user turn, so `consolidated_system_text` is byte-identical across turns while changed instructions DO change the prefix
 - [x] T0805 Memory CRUD + pin + timeline + per-session — `crates/services/src/memory.rs`: `MemoryRecord`/`LooseEntry`, normalize (load defaults source=unknown, save=user), duplicate finder, pin/update/delete with strict owner checks (fail closed on unreadable stores), timeline and per-session views with injected resolvers
@@ -331,7 +331,7 @@ vertical slice.
 - [x] T0815 Chunking: `CHUNK_SIZE = 1000`, overlap 200 — both Python chunkers now ported in `odysseus-services/src/personal_docs.rs`: the sentence-aware `split_into_chunks` (already gated) and the char-based `split_chunks` from `personal_docs.py`, including the duplicate-tail regression. 4 new literal tests from `test_split_chunks_no_duplicate_tail.py` plus Unicode/edge cases; mutation check confirms removing the `j >= n` break fails the regression test. RAG orchestration (T0814/T0816) remains separate.
 - [ ] T0816 RAG routes; admin except upload, which needs `can_use_documents`
 - [ ] T0817 Teacher escalation — inline SSE so the user sees it; recursion guard
-- [ ] T0818 Tier 1 regex eval; Tier 2 opt-in LLM eval
+- [x] T0818 Tier 1 regex eval; Tier 2 opt-in LLM eval — the five tool-error and six give-up patterns are ported without the regex crate (boundary-aware ASCII case-folding), with Python reason strings and the `tier2_enabled` opt-in gate. Tier 2's LLM transport stays with the caller. Deterministic; an injection-shaped tool result returns Failure.
 - [ ] T0819 **TEST: golden-set top-10 agreement meets the agreed threshold**
 - [ ] T0820 **TEST: untrusted content never lands in a `system` message**
 - [ ] T0821 **TEST: the system prefix is byte-identical across turns**
@@ -372,11 +372,11 @@ vertical slice.
 - [ ] T1007 Multimodal assembly with a shared 24 000-char inline budget
 - [ ] T1008 Path confinement on every attachment
 - [ ] T1009 Attachment reference reservation — raise if a referenced upload is gone
-- [ ] T1010 Base64 stripped from persisted history and the FTS index
+- [x] T1010 Base64 stripped from persisted history and the FTS index — `crates/domain/src/attachments.rs::persistable_message_content` collapses multimodal blocks to readable text plus stable attachment-ref lines. `search_index_text` strips legacy serialized data-URL blocks. The exact Python oracle (`Find this useful caption\n[1 inline media payload omitted]`) is pinned.
 - [ ] T1011 VL fallback for non-vision models
 - [ ] T1012 YouTube transcript + comments
-- [ ] T1013 **TEST: base64 never appears in `chat_messages.content`**
-- [ ] T1014 **TEST: owner mismatch returns 404**
+- [x] T1013 **TEST: base64 never appears in `chat_messages.content`** — the ported Python assertion checks `not stored.contains("base64")`, `not stored.contains("A"*100)`, and the exact full stored string including the attachment line and vision description.
+- [x] T1014 **TEST: owner mismatch returns 404** — `crates/web/src/error.rs::owner_mismatch_is_not_found_not_forbidden` pins `AppError::NotFound("no such upload")` → 404 and explicitly NOT 403, because a 403 would confirm the resource exists (§6).
 
 ---
 
@@ -643,7 +643,7 @@ vertical slice.
 
 ## Phase 22 — Tail
 
-- [ ] T2300 Vault — **password must never appear in argv**
+- [x] T2300 Vault — **password must never appear in argv** — `crates/services/src/vault.rs`: `BwInvocation` stores argv and the password in separate fields; the only password-bearing constructor (`unlock`) returns the secret as a stdin payload (`password + "\n"`) and its argv is exactly `["unlock", "--raw"]`. There is no API by which a `VaultPassword` can enter `args`. The `--passwordenv` path puts only the variable NAME in argv; `VaultPassword` has a redacting Debug.
 - [ ] T2301 Contacts / CardDAV — vCard parse + unfold; passwords encrypted
 - [ ] T2302 Blind compare + vote; redacted
 - [ ] T2303 Compare UI
@@ -660,7 +660,7 @@ vertical slice.
 - [ ] T2314 Emoji proxy (hardening-tested), fonts, colour picker, language icons
 - [ ] T2315 Window tiling & snapping
 - [ ] T2316 Onboarding tours
-- [ ] T2317 **TEST: a vault password never appears in a process argument list**
+- [x] T2317 **TEST: a vault password never appears in a process argument list** — 6 behavioural tests port from the Python source-level assertions: the vulnerable `["unlock", password, "--raw"]` shape is unconstructible, the secret appears only on stdin with its trailing newline, and the env path carries only `BW_PASSWORD` as a NAME.
 
 ---
 

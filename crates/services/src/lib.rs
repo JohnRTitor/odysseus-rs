@@ -23,6 +23,9 @@ pub mod topic;
 /// Pure helpers for personal-document RAG, ported from `rag_vector.py`.
 pub mod personal_docs;
 
+/// Vault invocation hygiene: secrets never enter process argv.
+pub mod vault;
+
 /// Control-flow outcomes for scheduled-task actions, ported from `builtin_actions.py`.
 pub mod task_control;
 pub mod task_policy;
@@ -35,3 +38,4 @@ pub mod skills;
 
 /// Pure search-result scoring, ported from `services/search/ranking.py`.
 pub mod search;
+pub mod skill_policy;
