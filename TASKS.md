@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 213 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 214 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -624,7 +624,7 @@ vertical slice.
 
 - [ ] T2200 Outgoing webhooks; HMAC-SHA256 over the exact body; per-delivery client; redirects disabled
 - [ ] T2201 Webhook SSRF + DNS pinning — **override only `connect_tcp`, so SNI and `Host` survive**
-- [ ] T2202 Error sanitisation — IPv6 (incl. bracketed), then IPv4, then URL; **log without the URL**
+- [x] T2202 Error sanitisation — IPv6 (incl. bracketed), then IPv4, then URL; **log without the URL** — `crates/integrations/src/redaction.rs` ports `sanitize_error` with the three passes in Python's exact order, so an IPv4-mapped `::ffff:192.168.0.1` is scrubbed as one unit rather than leaving a stray `::ffff:`. The scanners are deliberately broad but the stdlib `IpAddr::from_str` is the arbiter, so clock times (`12:34:56`), MACs and `std::vector` are left alone (ReDoS-safe: no backtracking regex). URLs lose scheme AND host as one `[redacted-url]` unit, matching the Python regex. Truncation to 200 chars never splits a multibyte character. 9 tests including the ordering and false-positive cases
 - [ ] T2203 Fire-and-forget with a strong-reference task set
 - [ ] T2204 8 integration presets; `api_key` encrypted at rest; masked on read
 - [ ] T2205 `execute_api_call` — recording resolver so the connect is **pinned to the validated IPs**
