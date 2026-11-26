@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 192 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 194 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -390,12 +390,12 @@ vertical slice.
 - [ ] T1105 Page content extraction (HTML/PDF/text/JSON)
 - [ ] T1106 Web fetch caps: soft 2 MB, hard 20 MB; manual redirect loop (max 5), each hop re-resolved and re-pinned
 - [ ] T1107 **Force `Accept-Encoding: identity` and refuse any compressed response**
-- [ ] T1108 SSRF policy consolidation — one policy, three modes, injectable resolver
+- [x] T1108 SSRF policy consolidation — one policy, three modes, injectable resolver — `crates/services/src/net/ssrf.rs` (1056 lines). `Policy` + `Mode` with three effective modes: permissive `Outbound`, `Outbound { block_private: true }`, and strict `PublicOnly`. `validate<R: Resolver>` takes the resolver as a parameter, so no test touches DNS. Connection is pinned to validated IPs with SNI/Host preserved (§7)
 - [ ] T1109 Search config, providers, query routes
 - [ ] T1110 Search UI
 - [ ] T1111 **TEST: a gzip response is refused** — `test_web_fetch_size_caps.py`
 - [ ] T1112 **TEST: every redirect hop is re-validated and re-pinned**
-- [ ] T1113 **TEST: loopback / link-local / metadata / CGNAT blocked per mode**
+- [x] T1113 **TEST: loopback / link-local / metadata / CGNAT blocked per mode** — 14 tests in `ssrf.rs` pin `metadata_is_blocked_in_every_mode_including_mapped_ipv6` and `block_private_mode_rejects_private_shared_loopback_and_special_ranges`
 
 ---
 
