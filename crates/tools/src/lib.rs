@@ -12,3 +12,4 @@ pub mod parsing;
 pub mod policy;
 pub mod registry;
 pub mod schemas;
+pub mod security;
