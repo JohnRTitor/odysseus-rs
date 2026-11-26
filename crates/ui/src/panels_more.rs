@@ -936,7 +936,10 @@ impl NativeTool {
 /// These are the server entries of `_MCP_TOOL_MAP` in `tool_execution.py`. The
 /// stdio-only servers (`image_gen`, `memory`, `rag`, `email`) and the NPX
 /// browser are not in this set: they are not folded into native execution.
-pub const BUILTIN_NATIVE_TOOLS: [NativeTool; 6] = [
+/// In particular `image_gen` MUST NOT appear — `generate_image` has no Rust
+/// backend and is deliberately absent from `FUNCTION_TOOL_SCHEMAS` (T1809).
+/// Registering it natively would advertise a tool that cannot run (N2).
+pub const BUILTIN_NATIVE_TOOLS: [NativeTool; 5] = [
     NativeTool {
         server_id: "bash",
         tool_name: "bash",
@@ -956,10 +959,6 @@ pub const BUILTIN_NATIVE_TOOLS: [NativeTool; 6] = [
     NativeTool {
         server_id: "web_fetch",
         tool_name: "web_fetch",
-    },
-    NativeTool {
-        server_id: "image_gen",
-        tool_name: "generate_image",
     },
 ];
 

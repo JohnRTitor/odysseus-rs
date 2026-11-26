@@ -57,3 +57,45 @@
           s.setProperty('--hl-variable', hsl2h((fH[0]+30)%360,Math.min(fH[1]+5,60),fH[2]));
           s.setProperty('--hl-params', hsl2h(fH[0],Math.max(fH[1]-5,10),dk?Math.min(fH[2]+8,85):Math.max(fH[2]-8,25)));
           // Apply advanced overrides if present
+        if (c.advanced) {
+          var a = c.advanced;
+          var advMap = {userBubbleBg:'--user-bubble-bg',aiBubbleBg:'--ai-bubble-bg',bubbleBorder:'--bubble-border',sidebarBg:'--sidebar-bg',sectionAccent:'--section-accent',brandColor:'--brand-color',inputBg:'--input-bg',inputBorder:'--input-border',sendBtnBg:'--send-btn-bg',sendBtnHover:'--send-btn-hover',codeBg:'--code-bg',codeFg:'--code-fg',toggleBg:'--toggle-bg',toggleActive:'--toggle-active',accentPrimary:'--accent-primary',accentError:'--accent-error'};
+          for (var k in advMap) { if (a[k]) s.setProperty(advMap[k], a[k]); }
+        }
+      }
+      // Apply font early
+      if (t && t.font) {
+        var fm = {mono:"'Fira Code', monospace",sans:"system-ui, -apple-system, 'Segoe UI', sans-serif",serif:"Georgia, 'Times New Roman', serif",opendyslexic:"'OpenDyslexic', sans-serif"};
+        if (fm[t.font]) { s.setProperty('--font-family', fm[t.font]); }
+        else { s.setProperty('--font-family', "'" + t.font.replace(/'/g,'') + "', sans-serif"); }
+      }
+      // Apply density class on html
+      if (t && t.density && t.density !== 'comfortable') {
+        document.documentElement.classList.add('density-' + t.density);
+      }
+      // Apply UI text-size scale early (global accessibility pref, independent
+      // of the active theme) so there's no flash on load.
+      try {
+        var _us = localStorage.getItem('odysseus-ui-scale');
+        if (_us && _us !== '100') document.documentElement.classList.add('ui-scale-' + _us);
+      } catch(e){}
+      // Restore the sidebar mode before first paint. Otherwise the icon rail
+      // and full sidebar can both flash visible until sidebar-layout.js runs.
+      try {
+        var _mobileStartup = window.matchMedia && window.matchMedia('(max-width: 768px)').matches;
+        if (_mobileStartup) {
+          document.documentElement.classList.add('ody-sidebar-off', 'ody-mobile-startup-sidebar-hidden');
+        } else {
+          var _sm = localStorage.getItem('odysseus-sidebar-mode') || 'full';
+          if (_sm === 'mini') document.documentElement.classList.add('ody-sidebar-mini');
+          else if (_sm === 'off') document.documentElement.classList.add('ody-sidebar-off');
+        }
+      } catch(e){}
+      // Apply background pattern on body once available
+      if (t && t.bgPattern && t.bgPattern !== 'none') {
+        document.addEventListener('DOMContentLoaded', function() {
+          document.body.classList.add('bg-pattern-' + t.bgPattern);
+        }, {once:true});
+      }
+    } catch(e){}
+  })();

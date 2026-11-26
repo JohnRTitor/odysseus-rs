@@ -31,7 +31,7 @@ use {
         theme::{syntax_vars, theme},
     },
     panels_more::{
-        AuthorizeResponse, BUILTIN_NATIVE_TOOLS, CompareLayout, EditorTab, GalleryMode,
+        AuthorizeResponse, BUILTIN_NATIVE_TOOLS, CompareLayout, EditorTab, GalleryMode, NativeTool,
         GallerySelection, HighlightGrammar, HighlightToken, LibrarySort, LibraryTab, Registration,
         TabId, TabStrip, TitleEdit, TitleEditKey, WIPE_KINDS, WipeDecision, WipeKind, WipeRefusal,
         WipeTarget, authorize_response, builtin_registration, close_library, compare_columns,
@@ -480,14 +480,16 @@ fn paste_back_action_is_relative_and_escaped() {
 /// the module, so dropping a server from the registry fails this test.
 #[test]
 fn every_builtin_server_registers_a_native_tool() {
-    let expected: [(&str, &str); 6] = [
+    let expected: [(&str, &str); 5] = [
         ("bash", "bash"),
         ("python", "python"),
         ("filesystem", "read_file"),
         ("web_search", "web_search"),
         ("web_fetch", "web_fetch"),
-        ("image_gen", "generate_image"),
     ];
+    // T1809: generate_image has no Rust backend and must never be registered.
+    assert_eq!(builtin_registration("image_gen"), Registration::External);
+    assert_eq!(register_native_tools(&["image_gen"]), Vec::<&NativeTool>::new());
     assert_eq!(BUILTIN_NATIVE_TOOLS.len(), expected.len());
     for (server_id, tool_name) in expected {
         let registration = builtin_registration(server_id);

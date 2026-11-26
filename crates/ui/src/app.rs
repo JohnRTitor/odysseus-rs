@@ -529,3 +529,24 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod prepaint_integrity {
+    use super::PREPAINT_SCRIPT;
+
+    #[test]
+    fn the_prepaint_script_is_syntactically_complete() {
+        // A truncated script throws "Unexpected end of input" in the browser
+        // and sets NO theme variables at all — every substring test still
+        // passes, which is exactly how this defect escaped. Pin the closing
+        // braces and the last statement from the Python source.
+        assert!(PREPAINT_SCRIPT.contains("})();"), "prepaint script must close its IIFE");
+        assert!(
+            PREPAINT_SCRIPT.contains("bg-pattern-"),
+            "prepaint script must include the final defensive block"
+        );
+        let opens = PREPAINT_SCRIPT.matches('{').count();
+        let closes = PREPAINT_SCRIPT.matches('}').count();
+        assert_eq!(opens, closes, "prepaint script has unbalanced braces");
+    }
+}
