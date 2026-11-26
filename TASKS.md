@@ -23,7 +23,7 @@ in the same commit that completes it.
 **Commit message format:** `<type>(<scope>): <summary> [T<NNNN>]`
 e.g. `feat(store): baseline migration from live sqlite_master [T0105]`
 
-**Status:** 255 / 488 complete · 4 blocked · Phase 4 in progress
+**Status:** 259 / 488 complete · 4 blocked · Phase 4 in progress
 
 **Spike outcomes:** see `SPIKE_RESULTS.md` — **11 of 11 resolved** (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11); 0 pending. Of those, **2 features were removed** (F169 remove-bg, S5 FAIL as published; F176 local diffusion, S9 scope decision) and **2 remain blocked or unverified**: F146 PDF rasterisation is licence-resolved (`mupdf` is AGPL-3.0, not on `deny.toml`; `poppler-rs` links GPL-2.0 libpoppler while reporting MIT), and S6 CUDA is unverified for want of a GPU.
 
@@ -299,10 +299,10 @@ vertical slice.
 - [x] T0709 `retire_for_session()` returns whether the card carried external provenance — session taint is preserved and returned
 - [x] T0710 Document-content digest binding — rejects changed version, changed content, changed id or a missing document; a document mutated between card and click invalidates the approval
 - [ ] T0711 Approval card UI — three options, display-only payload
-- [ ] T0712 Per-turn `ToolPolicy`; guide-only mode disables **and** hides
-- [ ] T0713 `email_tool_policy_names` returns **both** spellings
-- [ ] T0714 Plan mode — allowlist inverted, unioned with the static mutator backstop
-- [ ] T0715 Non-admin + delegated tool blocks; non-admins get MCP dropped entirely
+- [x] T0712 Per-turn `ToolPolicy`; guide-only mode disables **and** hides — `crates/tools/src/policy.rs`: `ToolPolicy` has both `blocked_tools` and `hidden_tools`; a guide-only turn sets `disable_mcp` and hides every tool, so the model cannot even see what it may not call. `detect_guide_only_turn` matches the recorded phrases and rejects ordinary guidance; the disallow message is explicit.
+- [x] T0713 `email_tool_policy_names` returns **both** spellings — §7 invariant: a bare built-in email name and its `mcp__email__<name>` form dispatch to the same tool, so a denylist in either spelling must match both. `email_policy_names_return_both_spellings` pins the exact set; the gate checks the full alias set.
+- [x] T0714 Plan mode — allowlist inverted, unioned with the static mutator backstop — `plan_mode_disabled_tools()` is the DENYLIST (inverse of the readonly allowlist) unioned with `PLAN_MODE_KNOWN_MUTATORS`, the deterministic fail-closed set. `known_and_plan_modes_are_stable_and_disjoint` pins 51 disabled tools and checks known mutators are present and readonly tools absent.
+- [x] T0715 Non-admin + delegated tool blocks; non-admins get MCP dropped entirely — `is_public_blocked_tool` blocks any `mcp__` prefixed name for a non-admin (fail closed on non-string identifiers), and `delegated_credential_blocked_tools` is checked BEFORE owner lookup. Three delegated tests in `tests/security.rs` plus a delegation test in `policy.rs`.
 - [ ] T0716 Approval replay — run the sealed action **before round 1** so the model sees the real result
 - [ ] T0717 **TEST: every Group A approval/policy/capability test passes**
 - [x] T0718 **TEST: ambiguous action fails high** — the approval layer matches `security.rs`: an unknown action denies BOTH read and write rather than guessing narrower
