@@ -51,3 +51,9 @@ pub mod renderer;
 
 /// Pure panel, editor and integration decisions.
 pub mod panels_more;
+
+/// Pure chat UI decisions.
+pub mod chat_ui;
+
+/// Pure settings UI decisions.
+pub mod settings_ui;
