@@ -115,6 +115,8 @@ email_accounts(
   is_default BOOLEAN NOT NULL, enabled BOOLEAN NOT NULL,
   imap_host, imap_port INTEGER, imap_user, imap_password, imap_starttls BOOLEAN,
   smtp_host, smtp_port INTEGER, smtp_security, smtp_user, smtp_password,
+  -- NOTE (2026-11-27 audit): core/database.py:2393-2407 also encrypts
+  -- smtp_password at migration time via secret_storage.py:57-65,86-87; see INCOMPLETE.md §10.4.
   from_address, display_name, oauth_provider VARCHAR,
   oauth_access_token TEXT, oauth_refresh_token TEXT, oauth_token_expiry VARCHAR,
   created_at/updated_at, PRIMARY KEY(id))

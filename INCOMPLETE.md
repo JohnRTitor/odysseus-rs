@@ -6,14 +6,15 @@
 **A feature must not be removed from this file until it satisfies all 11 criteria in
 `REWRITE_PLAN.md` §11 (Definition of Done).**
 
-**Last updated:** 2026-11-27 — final register reconciliation (T2401, T2407, T4312;
-the file-by-file feature-completeness re-audit remains recorded in §9).
-**Authoritative status:** `TASKS.md:26` — **650 / 673 tasks complete · 1 blocked ·
-22 unchecked** (a fresh grep found 673 checkbox lines = 672 `[x]`/`[ ]` plus the
-single blocked `[!]` T0120). Most ticks are *pure decision-layer ports with no
-production caller*, so wired-but-unexposed features stay **PARTIAL** here until
-their production callers exist (N1/N2); 11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
-**The rewrite is not feature-complete** — see §9.
+**Last updated:** 2026-11-27 — second-pass 14-worker file-by-file audit (§10);
+the first audit remains recorded in §9.
+**Authoritative status:** `TASKS.md:26` — **669 / 694 tasks complete · 1 blocked ·
+24 unchecked** (the 21 new Phase 25 boxes in §10 are deliberately unchecked; the
+earlier 650/673 and 669/673 figures were point-in-time counts). Most ticks are
+*pure decision-layer ports with no production caller*, so wired-but-unexposed
+features stay **PARTIAL** here until their production callers exist (N1/N2);
+11 / 11 spikes resolved (`SPIKE_RESULTS.md`).
+**The rewrite is not feature-complete** — see §9 and §10.
 
 ---
 
@@ -37,9 +38,9 @@ their production callers exist (N1/N2); 11 / 11 spikes resolved (`SPIKE_RESULTS.
 
 | Metric | Count |
 |---|---|
-| Total features inventoried | 327 (300 original + 27 audit-discovered, `FEATURE_INVENTORY.md` §S) |
-| Checklist tasks complete | 650 / 673 (`TASKS.md:26`) — decision-layer ticks, not shipped features; 1 blocked, 22 unchecked |
-| Behaviours never mapped before the re-audit | 100 (`INCOMPLETE.md` §9.1) |
+| Total features inventoried | 347 (300 original + 27 first-audit + 20 second-audit, `FEATURE_INVENTORY.md` §S/§T) |
+| Checklist tasks complete | 669 / 694 (`TASKS.md:26`) — decision-layer ticks, not shipped features; 1 blocked, 24 unchecked |
+| Behaviours never mapped before the re-audit | 100 (`INCOMPLETE.md` §9.1) + ~100 found by the second pass (`INCOMPLETE.md` §10) |
 | Blocked tasks | 1 (T0120, environment: no Python interpreter/load generator) |
 | Spikes resolved | 11 / 11 (`SPIKE_RESULTS.md`) |
 | rust-anything gated ports | 28 units / 2798 recorded Python cases |
@@ -608,6 +609,8 @@ against a populated install before release.
 
 | 2026-11-27 | File-by-file feature-completeness re-audit (13 concurrent workers, 318 Python source files, 385 literal endpoint paths). Verified that the shipped router mounts 57 method+path combinations (50 unique paths) of 493 endpoints, that `odysseus-agent`/`odysseus-tools`/`odysseus-integrations`/most of `odysseus-services` have no production caller, that `ToolRegistry::default` registers zero tool implementations, and that `UnavailableTransport` is the production default. Added 27 audit-discovered feature rows (`F400`–`F426`) to `FEATURE_INVENTORY.md` §S, the full audit register inlined into this file's §9, corrected endpoint counts and stale targets in `API_MIGRATION.md`, `SOURCE_MAPPING.md` and `UI_MIGRATION.md`, and added unchecked remediation tasks T4300–T4484. Corrected the stale S11/L2 and 15-sidecar-table claims. | audit |
 | 2026-11-27 (final) | **Final register reconciliation (T2401, T2407, T4312).** The authoritative status is `TASKS.md:26` — **650 / 673 tasks complete · 1 blocked · 22 unchecked**. A fresh grep finds 673 checkbox lines (672 `[x]`/`[ ]` plus the single blocked `[!]` T0120); the former 480/488, 484/488 and 472/488 figures were point-in-time counts and are superseded. **T2401:** all **16** removal decisions documented in §3 (13 rows) + §3.1 (3 conditional rows) were re-checked against the Python source and accepted — no removal was made for licence inconvenience. **T4312:** every wired-but-unexposed feature stays `PARTIAL` here with the reason "pure decision layer, no production caller" until §11 criteria 3–6 and 11 hold; stale counts and file pointers were corrected in both registers (including `REWRITE_PLAN.md` §3.3's `ai_interaction.py:30`, and the §9 "185 unchecked" figure, which counted all T43xx/T44xx boxes rather than the unchecked subset). **The rewrite is not feature-complete:** pure decision layers are not production wiring, so T2400's "zero UNIMPLEMENTED/PARTIAL" is deliberately not claimed. | docs |
+| 2026-11-27 | **T4314/A1 first production wiring.** Added shadcn component crates (pinned to 0.6.x — 0.9.x drags in unmaintained `chrono` and an unrecorded native time-zone crate), a real `/login` Leptos route and `crates/ui/src/login.rs` driving the existing auth APIs: status bootstrap, setup, login, 200 `requires_totp` prompt, validation, remember-user, prefetch handoff and redirect. Tailwind now scans a pinned copy of the shadcn classes and defines the semantic theme tokens; real-router tests assert both the route and the compiled CSS. Sign-up stays disabled with a reason (no Rust endpoint); canvas background and full viewport listener remain outstanding, so A1 stays PARTIAL. | implementation |
+| 2026-11-27 (second pass) | **14 concurrent file-by-file auditors** (12 Python/JS slices, one Rust-wiring check, one 854-file Python-test corpus pass). Found ~100 further behaviours with no prior mapping and no production caller; added 20 feature rows `F427`–`F446` (`FEATURE_INVENTORY.md` §T), 21 unchecked tasks `T4485`–`T4505` (`TASKS.md` §25) and the full evidence/wiring/correction register in §10. Verified: 57 API method+path combos mounted, **0/33** tool handlers registered, `UnavailableTransport` still the production default, `core_wiring.rs`/`final_ops.rs` with zero production consumers. Corrected 14 stale endpoint counts, F103/F147/F220, `smtp_password` encryption, K1's Gmail bridging, T4362–T4364/T4450, and the "30+ background loops" claim. **Verdict: not feature-complete.** | audit |
 
 ---
 
@@ -631,11 +634,16 @@ These are real Python behaviours with **no entry in any planning document**. Eac
 new work; none can be closed by ticking an existing box.
 
 ### A. Application shell & navigation (12)
-- **A1** `login.html:320-616` — the entire client login UI: login/signup/setup modes,
-  `/api/auth/status` redirect, dynamically injected TOTP step, confirm/min-length checks,
-  remember-user, version label, three-session prefetch handoff, show/hide password,
-  visualViewport keyboard shift, canvas background bootstrap. No `/login` page exists
-  in Rust (`crates/web/src/app.rs:503-504`) and the fallback renders 404.
+- **A1 — PARTIAL** `login.html:320-616` — the client login UI. **Now wired:**
+  `crates/ui/src/login.rs` renders a real `/login` page with shadcn components,
+  `/api/auth/status` bootstrap and redirect, setup/login modes, the 200
+  `requires_totp` step, confirm/min-length/reserved checks, remember-user,
+  version label, show/hide password, focus-time viewport padding, the three-key
+  prefetch handoff and `replace('/')`. A real-router test asserts the route and
+  the compiled shadcn CSS. **Still outstanding:** self-service sign-up (no Rust
+  `POST /api/auth/signup` exists, so the row renders disabled with a reason),
+  the full `visualViewport` resize listener, and the canvas background bootstrap
+  with its seven patterns. The item stays here until those are closed.
 - **A2** `sidebar-layout.js:262-613` — auto-collapse at <700 px / `MIN_CHAT_WIDTH=380`,
   backdrop and swipe-to-close, tool-tap close and restore on modal close, swipe-to-open
   with side persistence; key `sidebar-side` (`storage.js:10`).
@@ -876,10 +884,297 @@ until §11 criteria 3–6 and 11 hold. Specific high-impact wiring gaps:
 | No integrations consumer | `Cargo.toml:62` declares the crate but no crate depends on it | Webhooks, MCP, companion, codex/claude all unavailable |
 | `UnavailableTransport` in production | `crates/web/src/routes/mod.rs:214-223` | Capability probe, discovery and ChatGPT provisioning answer 503/502 |
 | Boot loader stop hook unused | `crates/ui/src/hydrate.rs:42-73` never calls `__odysseusLoaderWaveStop()`; the inline `loader.js` fallback clears `#app-loader` after ~5.3 s (`startupShell.js:35-63`) | App covered/unclickable for ~5 s on every load instead of clearing once the shell is wired (T4475) |
-| No `/login` or deep-link pages | `crates/ui/src/app.rs:118-123` | Every page except `/`, `/sessions`, `/settings`, `/models` is a 404 |
+| Most deep-link pages | `crates/ui/src/app.rs:118-124` | `/login` now renders a real form; every other page except `/`, `/sessions`, `/settings`, `/models` is still a 404 |
 | No calendar/email/document/gallery routes | `crates/web/src/routes/mod.rs:46-54` | Entire subsystems unreachable despite large pure layers |
 | No sidecar DDL/migration | `crates/store/src/schema.rs:32-44` | 14 `scheduled_emails.db` tables have no Rust schema |
 
 **Reconciliation rule:** `TASKS.md` ticks *tasks*, not features. A ticked task whose
 output is a pure function with test-only callers does not move a row out of this file.
 The Phase 23 gate (`INCOMPLETE.md` §6) therefore remains closed.
+
+---
+
+## 10. Second-pass file-by-file audit (2026-11-27)
+
+Fourteen concurrent read-only auditors re-swept the entire Python tree file by file
+(12 disjoint source/JS slices, one Rust production-wiring check, one Python-test
+corpus check — 854 test files enumerated, 41 read closely). Every candidate was
+grepped against §2–§4, §9, `FEATURE_INVENTORY.md` §S/A–R, `SOURCE_MAPPING.md` §10,
+`API_MIGRATION.md` §7, `UI_MIGRATION.md` re-audit and `TASKS.md` §24 first; only
+behaviours with **no prior entry and no production Rust caller** are listed here.
+They are registered as **F427–F446** in `FEATURE_INVENTORY.md` §T with unchecked
+remediation tasks **T4485–T4505** in `TASKS.md` §25. None is closed by a ticked
+Phase 24 decision-layer box.
+
+### 10.1 Clusters (authoritative summary)
+
+| ID | Cluster | Representative Python evidence | Rust status | Severity | Task |
+|---|---|---|---|---|---|
+| N01 | Startup state migrations & invariants | `core/database.py:2666-2691` `research_pending`; `app.py:1037-1053,1185-1205`; `app_initializer.py:88-109,132-136`; `integrations.py:772-810` | `sessions.rs:165` reads `mode` only; `vec_policy.rs:138-155` pure rebuild plan; no caller | user-visible / data-loss | T4485 |
+| N02 | Deployment & entrypoint contract | `docker/entrypoint.sh:14-155`; `docker-compose.yml:116-132`; `setup.py:90-155,204-240`; `app.py:33-48`; `core/platform_compat.py:112-452`; `app.py:960-986` | no `deploy/` tree; `cookbook_policy.rs:430-484` partial SSH validation only | config/ops (one security gate) | T4486 |
+| N03 | Tool-body security gates | `tools/system.py:537-729`; `admin_tools.py:87-262,520-773`; `tools/vault.py:47-189`; `tools/research.py:33-74`; `session_tools.py:187-219,374-403`; `test_active_email_reply_guard.py:4-13`; `test_teacher_eval_tier2.py:175-299` | schema/prompt text only; no enforcement; `registry.rs:76-87` has zero implementations | **security/authz** | T4487 |
+| N04 | Legacy tool bodies | `ai_interaction.py:78-330,341-522,620-943`; `web_tools.py:88-170`; `document_tools.py:174-349`; `tools/notes.py:150-202`; `tools/system.py:85-202`; `tools/calendar.py:39-194`; `coding_tools.py:9-57`; `test_ask_user_persistence.py:33-97` | name/schema/arg-parser tables only (`tool_ops.rs:777-787,1228-1229`); no producers | data-loss / user-visible | T4488 |
+| N05 | Agent prompt & context construction | `agent_loop.py:1572-1932,2179-2206,1726-1758`; `integrations.py:746-765`; `mcp_manager.py:661-709`; `chat_helpers.py:1119-1248` | route flags only (`agent_tools.rs:552-563,653-674`); no prompt builders | user-visible | T4489 |
+| N06 | Model resolution & capability layer | `model_discovery.py:19-90`; `endpoint_resolver.py:169-222`; `model_capabilities.py:14-841`; `test_context_cache_per_endpoint.py:20-39`; `cookbook_routes.py:1521-1955` | seams only (`model_endpoints_resolver.rs:36-42,243-249`); `discovery_scan.rs` injects hosts | config / user-visible | T4490 |
+| N07 | Chat UI send & recovery | `chat.js:906,1440-1445,906-1105,4499,4950-5179,5422-5468,5519-5937`; `modelPicker.js:905-910` | `chat_ui.rs:1995-2050` stream lifecycle only; no send path | **security/privacy** / data-loss | T4491 |
+| N08 | Chat cost, compare & TTS UX | `chatRenderer.js:497-590,812-915`; `compare/{state,index,vote,stream}.js`; `tts-ai.js:354-448` | cost ledger keys only (`chat_ui.rs:1549-1728`); no pricing/host/vote rules | user-visible | T4492 |
+| N09 | Email UI security & composition | `emailLibrary/utils.js:65-248`; `emailLibrary.js:5828-5999`; `emailLibrary/replyRecipients.js:7-26`; `document.js:2360-4056`; `test_email_unsubscribe_candidates.py:10-85` | generic sanitizer (`ui/markdown/sanitize.rs:116`), no email caller | **security/privacy** / data-loss | T4493 |
+| N10 | Documents, gallery & editor | `pdf_form_doc.py:25-388`; `document.js:8215-9018`; `documentLibrary.js:69-2274`; `test_gallery_delete_file_ordering.py:43-68`; `galleryEditor.js:3860-3923`; `backup_routes.py:80-124`; `admin_wipe_routes.py:39-172` | pure `document_pdf.rs` decisions; `panels_more.rs:1130-1262` typestate only | data-loss / **security** | T4494 |
+| N11 | Memory, RAG & embeddings internals | `embedding_lanes.py:74-336`; `embeddings.py:19-281`; `embedding_routes.py:112-374`; `personal_docs.py:216-416`; `memory_provider.py:33-327`; `rag_singleton.py:14-63`; `chat_helpers.py:1119-1248` | `embed.rs` absent; `tail_ops.rs:561-632` pure endpoint decision | data-loss / config | T4495 |
+| N12 | Email & calendar backend semantics | `email_routes.py:311-363`; `test_note_reminder_fire_scope.py:87-173`; `calendar/reminders.js:16-114`; `test_checkin_digest_owner_scope.py:44-70`; `assistant_routes.py:185-251` | no tag policy/digest gate; `notes.rs:50,457-469` stub | **security/authz** | T4496 |
+| N13 | Search, hwfit & research services | `services/search/cache.py:14-63`; `services/hwfit/{profiles,image_models,hf_discovery}.py`; `auth_routes.py:829-917`; `cookbook_routes.py:3316-3363`; `diagnostics_routes.py:73-108` | stats/decisions only (`search_ops.rs:49-108`, `cookbook_policy.rs:511-536`); no `hwfit/` dir | config / **security** | T4497 |
+| N14 | Tasks, skills, notes & cookbook UI | `tasks.js:218-317`; `skills.js:64-1816`; `notes.js:28-2895`; `sessions.js:345-1775`; `cookbookRunning.js:425-911,3746-3809`; `cookbook_helpers.py:608-789`; `codex_routes.py:825-877` | pure task/skills policies; no UI persistence | **security** / data-loss | T4498 |
+| N15 | Integrations, MCP & CLI helper | `integrations/**/odysseus_api.py:13-214`; `mcp_oauth.py:19-44`; `mcp_manager.py:20-35`; `email_thread_parser.py:31-34`; `mcp_routes.py:81-90,212-242` | `mcp_flow.rs:486-517` pure redirect; `security_ops.rs:10` only path confinement | **security/authz** | T4499 |
+| N16 | UI persistence-key registry | 40+ keys across email/doc/notes/sessions/gallery/skills/cookbook/editor/compare/chat UI (§10.2/N16, `UI_MIGRATION.md` §11.1) | `UI_MIGRATION.md:506-517` lists a fraction; no typed accessors | data-loss | T4500 |
+| N17 | Tool handler wiring (0/33) | `agent_tools/__init__.py:37-68` (33 handlers); `agent_tools.rs:190` Venice host | `tool_ops.rs:2917-2951` name table; `registry.rs:76-87` zero impls; `core_wiring.rs:257-283` names 5 nonexistent types | **critical** | T4501 |
+| N18 | Endpoint-count & mapping corrections | 14 stale counts and 20+ nonexistent targets (§10.4/§10.5) | docs only | docs | T4502 |
+| N19 | Router/stub/gate completeness | `app.rs:485-515,513`; `routes/mod.rs:214-223`; `sessions.rs:2229-2338`; `notes.rs:457-469` | 57 method+path / 50 paths; `UnavailableTransport` default; `/api/*` fallback returns HTML | **critical** | T4503 |
+| N20 | Document register reconciliation (this audit) | all 14 worker reports | new rows/tasks/corrections added atomically | docs | T4504 |
+| N21 | Shell/widget UI behaviours | `censor.js:44-203`; `fileHandler.js:23-461`; `calendar.js:3620-3668`; `assistant.js`, `voiceRecorder.js`, `composerArrowUpRecall.js`, `signature.js`, `slashAutocomplete.js`, `startupShell.js`, `providerDeviceFlow.js`, `workspace.js`, `presets.js` | pure decisions only (`settings_ui.rs`, `shell_ui.rs`); no DOM caller | user-visible / privacy / data-loss | T4505 |
+
+### 10.2 Detailed evidence (new behaviours)
+
+**N01 Startup state migrations.** `core/database.py:2666-2691` persists a transient
+`research_pending` mode (both helpers swallow DB errors); `chat_routes.py:1315-1326`
+forces research on the next turn unless it is an approval continuation, `:1623-1627`
+persists only `agent|research|chat`, and `:1680-1693` sets the pending marker and asks
+2–3 clarifying questions. `app.py:1037-1053` deletes `Nobody`/`Incognito` sessions and
+their messages at boot; `:1185-1205` backfills skill owners from `auth.json` (first
+admin, then first user, with the known-user set). `app_initializer.py:88-109` rebuilds
+an empty memory-vector index when memories exist and deliberately **keeps** an
+unhealthy object so health reports DEGRADED/DOWN rather than DISABLED; `:132-136`
+applies the saved Brave key from `api_keys.json` to search config.
+`integrations.py:772-810` is an import-time, one-way Miniflux migration from
+`settings.json` (it pops both keys) — no Rust counterpart exists for any of these.
+
+**N02 Deployment contract.** `docker/entrypoint.sh:14-155`: PUID/PGID creation,
+opt-in Docker-socket group plumbing, `/proc/self/mountinfo` broad-mount exclusions with
+`find -xdev` chown repair, `CUDA_HOME` auto-detection,
+`VLLM_USE_FLASHINFER_SAMPLER=0`, `gosu exec` for signal delivery. `docker-compose.yml:116-132`
+regenerates SearXNG `settings.yml`, mints a 48-byte secret and invokes
+`migrate_searxng_settings.py`; the script's atomic write (`fchmod` before `fchown`,
+fsync file + parent) exists for the container's `cap_drop: ALL` set. `setup.py:90-155`
+seeds admin credentials from `ODYSSEUS_ADMIN_USER`/`ODYSSEUS_ADMIN_PASSWORD` with
+non-interactive skip and one-time generated-password display. `app.py:33-48` strips a
+BOM from `.env` (`utf-8-sig`) so `AUTH_ENABLED=false` is not silently ignored, and
+disables Windows HF symlinks. `core/platform_compat.py:112-452` adds process-tree kill,
+an SSH argv builder that rejects leading `-` hosts/users, WSL path translation and
+PowerShell invocation, Git-Bash path probing and `IS_APPLE_SILICON`. `app.py:960-986`
+is the sanitised `/api/client-perf` log sink; `chat.js:339-381` sends its payload.
+
+**N03 Tool-body security gates.** All live inside tool bodies, not the envelope:
+`tools/system.py:537-729` applies six path prefixes plus ~19 `(method, prefix)` pairs,
+filters `/openapi.json`, impersonates the owner via internal headers and marks HTTP
+≥400 as `untrusted_content`. `admin_tools.py:87-262` validates manage_mcp stdio
+commands (denied interpreters, version-suffix canonicalisation, code-exec flags,
+remote URLs, shell metachars, 25 dangerous env vars) **before** any DB write;
+`:520-773` refuses setting secret or structured settings (a `token` **suffix**, so
+`agent_input_token_budget` stays writable), masks secret reads and resolves both bare
+and `mcp__email__` tool spellings. `tools/vault.py:92-147` requires a reason and logs
+access into assistant chat; `tools/research.py:33-74` confines research ids with
+`fullmatch([A-Za-z0-9_-]+)` for read **and** delete; `session_tools.py:374-403` refuses
+delete of current/starred sessions and AI unstar, `:187-219` denies exact-owner
+mismatch including legacy null-owner rows. `test_active_email_reply_guard.py:4-13`
+pins a deny gate for reply/send/create_document (bare and MCP names) while an active
+email is in context. `test_teacher_eval_tier2.py:175-299` pins an approval-sealed
+Tier-2 skill save with parent context forwarding. `test_chat_tool_screenshot_xss.py:9-83`
+and `chatRenderer.js:24-54` pin screenshot/image-src allowlists and label escaping.
+
+**N04 Legacy tool bodies.** `ai_interaction.py:221-330` (`pipeline`: JSON or
+`model|instruction` grammar, 10-step cap, fail-fast model resolution, 5000-char step
+cap, untrusted failure), `:341-522` (`manage_memory`: strict `load_all_for_update()`
+before add, 8-char ID prefix with full owner check, vector update + event),
+`:620-943` (`ui_control`: eight actions, toggle aliases, `switch_model` writing
+endpoint/model/headers to the DB and in-memory session, dual-source theme validation),
+`:78-205` (`_resolve_model`: `model@endpoint`, live probe, exact/partial match,
+image-only fallback only when the endpoint answered). `web_tools.py:88-170` adds the
+`{"full": true}` budget override and a leading partial-content notice; `document_tools.py:174-349`
+preserves quoted email history and creates a markdown PDF-edit derivative rather than
+overwriting the source; `tools/notes.py:150-202` parses natural-language due dates in
+the user's timezone; `tools/system.py:85-202` auto-publishes skills and emits
+`skill_added`; `tools/calendar.py:39-194` normalises batch events and creates an
+immediate Note reminder when the requested pre-time passed; `coding_tools.py:9-57`
+persists `agent_todos/` with exactly one `in_progress`. `test_ask_user_persistence.py:33-97`
+pins `ask_user` after `tool_output` and an identical copy in `metrics.tool_events`.
+
+**N05 Prompt construction.** `agent_loop.py:1572-1932,2179-2206` replaces the system
+prompt with fixed LoRA messages (≤5 deduped memory facts, four recent tool events with
+500/2200-char caps, numbered active documents) and **clears MCP schemas**, with an
+`_agent_injected` marker protocol; `:1726-1758` compacts an active email draft by
+splitting quoted history and capping each half at 1200 chars with an explicit
+do-not-rewrite directive. `integrations.py:746-765` injects every enabled integration
+into the system prompt; `mcp_manager.py:661-709` adds a cached third-party MCP tool
+listing (identity label, 120-char truncation, arg hints, `builtin_browser` included).
+`chat_helpers.py:1119-1248` defers memory extraction to every fourth message pair and
+skill extraction to explicit agent rounds ≥2/tool calls ≥2, suppresses both for
+incognito/compare and waits for stream idle (0.25 s polls, 120 s cap) before each job.
+
+**N06 Model resolution/capabilities.** `model_discovery.py:19-90` runs
+`tailscale status --json` (5 s timeout) and caches even an empty result for 60 s;
+`endpoint_resolver.py:169-222` uses the same command as a DNS-fallback host override,
+matching `HostName`/`DNSName` case-insensitively and preserving the port. The Rust
+seams (`model_endpoints_resolver.rs:36-42,243-249`, `discovery_scan.rs:174-211`) inject
+both results and produce neither. `model_capabilities.py:14-841` plus eight reader
+modules are a canonical normalisation layer (19 capability tokens, evidence source,
+confidence/assertion/probe status, 12 deterministic controls, seven reasoning-control
+mechanisms); see the F103 correction in §10.5. `cookbook_routes.py:1521-1955` auto-registers
+a `ModelEndpoint` on serve and starts an **untracked** crash watchdog (25/35/60/180 s
+`tmux capture-pane`, reachability probe before deleting the row).
+
+**N07–N09 UI.** `chat.js:1440-1445` warns before sending a string that looks like an
+API key; `modelPicker.js:905-910` deliberately refuses to auto-populate the composer
+from a per-browser favourite; `:4499,4950-5179,5422-5468` caps auto-recovery at three
+handshakes, re-attaches through `/api/chat/resume/{sid}` and distinguishes rich SSE
+replays from plain text, with a 20 s tab-stall release. `chatRenderer.js:497-590` uses
+longest-substring price matching (so `gpt-4o-mini` is not billed at 16×) and hides cost
+for local/private/subscription endpoints. `emailLibrary/utils.js:65-248` performs a
+**four-pass** DOM sanitization and blocks remote images until a user action;
+`replyRecipients.js:7-26` excludes *all* own addresses by exact lowercase match;
+`document.js:2360-4056` keeps a 45-day/800 ms reply draft, falls back to the SMTP
+account, and runs send side-effects only after success.
+
+**N10 Documents/gallery.** `pdf_form_doc.py:25-388` stores field schemas in a
+`.fields.json` sidecar and uses percent-encoded field names plus comment anchors;
+`document_processor.py:474-568` creates a document and `doc_update` event on
+attachment. `document.js:8215-9018` queues suggestions with id dedupe and applies only
+the first literal `String.replace`. `test_gallery_delete_file_ordering.py:43-68` pins
+commit-then-unlink; `test_gallery_exif_orientation.py:52-71` pins display dimensions
+for EXIF orientation 6/8. `galleryEditor.js:3860-3923` restores an arbitrary
+`*.geproj.json` with unbounded image dimensions/URLs. `backup_routes.py:80-124` refuses
+an import with zero writes when the memory store is unreadable; `admin_wipe_routes.py:39-172`
+cascades into the live session cache, `memory.json`, the vector index, skills and both
+gallery directories.
+
+**N11 Memory/RAG.** `embedding_lanes.py:74-336` resets a lane when its
+`sha256(lane|url|model|dim)` fingerprint changes, re-embeds in 100-row batches and
+**restores the old collection on write failure** (explicit `None`/len checks avoid
+numpy truthiness); it also backfills empty lanes from the legacy collection.
+`embeddings.py:19-281` defines HTTP-first selection with a 3 s connect, a 400-error
+split/trim ladder, a persisted admin endpoint with the decrypted key placed in the
+environment, and a process-wide down latch. `embedding_routes.py:42-374` mounts seven
+admin endpoints and resets RAG/lane/tool-index/Chroma state on endpoint change.
+`personal_docs.py:248-416` persists `excluded_files.json` with boundary-aware clearing;
+`memory_provider.py:33-327` is a pluggable registry that rejects duplicate ids and
+tool-name conflicts; `rag_singleton.py:14-63` throttles failed init for 30 s.
+
+**N12 Email/calendar back end.** `email_routes.py:311-363` normalises tags, limits
+them to seven visible values, drops done tags when answered and clears them in the DB
+on send; `test_note_reminder_fire_scope.py:87-173` requires an owned note, ignores
+client overrides and restricts `test-*` ids to admins; `calendar/reminders.js:16-114`
+polls notes every 60 s with a five-minute staleness window and a 200-entry fired cap;
+`test_checkin_digest_owner_scope.py:44-70` requires a `CalendarCal.owner` join;
+`assistant_routes.py:185-251` recomputes all check-in `next_run` values on timezone
+change.
+
+**N13 Search/hwfit/research services.** `services/search/cache.py:14-63` is a 1000-entry
+disk LRU with age expiry; `content.py:190-204` includes the effective byte cap in the
+cache key so a truncated fetch cannot satisfy a full-budget request.
+`services/hwfit/profiles.py:28-238`, `image_models.py:170-433` and `hf_discovery.py:267-374`
+implement quant/context/vision profiles, ranked image models and a 24 h atomic HF
+cache; `image_models.py:258-259` deliberately disables quant-repo discovery (preserve
+the no-op). `auth_routes.py:829-917` integration tests send real notifications;
+`cookbook_routes.py:3316-3363` gates `kill-pid` on PID ≥100, a strict signal enum and a
+5 s timeout; `diagnostics_routes.py:73-108` performs live YouTube/research probes.
+
+**N14 Tasks/skills/cookbook UI.** `tasks.js:218-317` parses
+`email[:<addr>|account=<id>]` output targets and invalidates the settings snapshot in
+`finally`; `skills.js:1759-1816` bulk-deletes non-passing skills using a client-computed
+threshold; `notes.js:28-2895` autosaves drafts and tracks first-open hints;
+`sessions.js:345-1775` persists folder order/collapse and first-load flags;
+`cookbookRunning.js:425-911,3746-3809` redacts `hf_*`/secret values before writing
+localStorage, keeps 24 h tombstones and runs two cross-tab leaders (12 s/15 s TTL);
+`cookbook_helpers.py:608-789` is the serve-command injection gate (12-binary allowlist,
+`\` continuation folding, exact GGUF prelude, two safe `$(...)` forms, rejection of any
+remaining `;`, `&&`, `||`, `$(`); `codex_routes.py:825-877` atomically appends adopted
+cookbook sessions.
+
+**N15 Integrations/MCP.** Both `integrations/**/odysseus_api.py` copies expose 20 CLI
+command forms and refuse any path not starting `/api/codex/` — the only barrier to
+sending an operator token to an arbitrary path. `mcp_oauth.py:19-44` resolves the
+redirect origin in the order `OAUTH_REDIRECT_BASE_URL` → `APP_PUBLIC_URL` →
+`http://localhost:$APP_PORT` (the fixed `localhost` host is load-bearing for DCR);
+`mcp_routes.py:81-90,212-242` bridges `GMAIL_*` env values and writes/strips Google
+credentials — see the K1 correction in §10.5. `email_thread_parser.py:31-34` versions
+its cache (`THREAD_PARSER_VERSION = 6`); `mcp_manager.py:20-35` adds a Playwright
+first-run cache hint.
+
+**N21 Shell/widget UI.** `censor.js:44-203` reprocesses streamed chat with a
+MutationObserver (100 ms first pass, then 2 s ×30, final at 60 s) and a
+`odysseus-sensitive-blur-change` toggle; `fileHandler.js:23-461` keeps failed uploads
+in `pendingFiles` for retry and writes `gallery-fresh-chat-upload`; `calendar.js:3620-3668`
+caches calendars/events for 10 min but never cached ranges and invalidates on a
+`calendar-refresh` event; `assistant.js` has a check-in run-status poll and settings
+modal, `voiceRecorder.js` has four STT modes with attachment fallback,
+`composerArrowUpRecall.js` is a draft/IME-guarded prompt-history walker, `signature.js`
+persists a 0–10 smoothness, `slashAutocomplete.js` ranks commands and merges a slash
+catalog, `startupShell.js` defers route opening, `providerDeviceFlow.js` runs the admin
+device flow and `workspace.js`/`presets.js` own picker and character-chat state. None
+has a DOM/component caller in `crates/ui/src`. `emojiShortcodes.js:23-456` (≈370 shortcodes
+with token boundaries) is explicitly disabled in Rust (`markdown/disabled.rs:20-24`)
+with no REMOVED decision — a port-or-REMOVE decision is required.
+
+**N16 Persistence keys.** `UI_MIGRATION.md:506-517` omits ~40 keys: email
+(`showTags`, `last-seen-uid`, `lastAccountId`, per-account sessionStorage list cache,
+`bubblesDisabled`, `summaryCollapsed`), documents (`doc-open-`, `doc-minimized-`,
+`doc-actions-recent`, `doc-fontsize`, `suggestions-`, reply-draft, `doclib-pos`),
+notes/calendar, sessions (`folder-state`, `folder-order`, swipe hint, active flag),
+gallery (`known-empty`, `fresh-chat-upload`), skills (`skillsSectionsCollapsed`),
+cookbook (12 keys), editor (`ge-tool-model-`, `ge-right-panel-width`, `ge-shortcuts-pos`)
+and chat/compare (`research.synapseMinimized`, `research-settings`, compare vote/
+selection/synthesis keys, `shuffle-pool-excluded`, `model-collapsed`, `models-order`).
+
+### 10.3 Wiring verdict (Rust-side audit)
+
+- The shipped router mounts **57 API method+path combinations / 50 unique paths**
+  (`app.rs:485-515`; with `GET /` it is 58/51). Fifteen Python route families have no
+  Rust route at all; unknown `/api/*` paths fall through to `ui_shell` (`app.rs:513`)
+  and answer HTML instead of a clean 404.
+- `ToolRegistry::default()` (`registry.rs:76-87`) still registers **zero** tool
+  implementations. `tool_ops.rs:2917-2951` is a 33-name table; the five concrete types
+  named in `core_wiring.rs:257-283` do not exist in `crates/tools/src/`.
+- `UnavailableTransport` is still installed in `Outbound::production()`
+  (`routes/mod.rs:214-223`) in both middleware stacks (`app.rs:591-594,616-619`), so
+  capability probe, discovery and device-flow provisioning answer 503/502. The
+  provider chat transport is separate and real (`:338-383`).
+- `core_wiring.rs` and `final_ops.rs` have **no production consumer** — only their
+  test files reference them. T4300–T4313 and T4431–T4475 are decision layers; boxes
+  ticked on that basis must not be read as shipped features.
+- T4300's own acceptance text says the box "stays unchecked until both land with a
+  live router test", yet it is ticked. Four mounted 501s and several UI-disabled
+  components are honest but incomplete (`§9.3`); the stub inventory is extended with
+  the transport 503s, model-picker disabled state (`ui/src/models.rs:345-357,397-417`),
+  session export (`ui/src/sessions.rs:62,997`) and the decision-only YouTube 501
+  (`final_ops.rs:858-871`).
+
+### 10.4 Stale and disproved claims corrected by this audit
+
+| Where | Earlier claim | Verified fact |
+|---|---|---|
+| `INCOMPLETE.md`, `TASKS.md` status lines | 650/673 · 22 unchecked | **669/673 · 1 blocked · 3 unchecked** before this audit's new tasks; commit `4142179` ticked 19 boxes |
+| `API_MIGRATION.md:204,266,238,320,342,428,450,468,380,417,530,539` | chat 9, auth 30, sessions 21, documents 24, gallery 32, notes 11, tasks 30, research 14, cookbook 16, device flow 3 providers, codex ~20, tail 48 | 8, 29, 18, 23, 33, 10, 28, 15, 17 (+4 shell package routes), **2** providers (6 routes), 28 codex + 1 Claude, tail itemisation sums to **65**; embeddings' 7 endpoints are absent from the inventory, STT is 2 not 1, emoji 1 not ~3 |
+| `FEATURE_INVENTORY.md:330` (F220) | calendar 16 endpoints | 19 method+path combos (`calendar_routes.py:832-1619`); already listed as corrected in §9.2 but never applied here |
+| `FEATURE_INVENTORY.md:227` (F147) | annotations `{{annot:...}}` | zero matches; real format is `- value <!-- annotation id=… -->` (`pdf_form_doc.py:31-34`, `document.js:985`) |
+| `FEATURE_INVENTORY.md:177` (F103), `SOURCE_MAPPING.md:217` | "vision/tool support detection; LM Studio probe" | canonical capability layer with 19 tokens, evidence/confidence/status, 12 controls, seven reasoning mechanisms and eight readers (`model_capabilities.py:14-841`) |
+| `DATA_MIGRATION.md:561` | encrypted columns list omits `smtp_password` | `core/database.py:2393-2407` also encrypts `email_accounts.smtp_password` (`secret_storage.py:57-65,86-87`) |
+| `INCOMPLETE.md:768` / `TASKS.md:841` (K1) | "MCP OAuth path confinement **and `GMAIL_*` bridging**" | only `confine_mcp_oauth_path` exists; zero Rust hits for the Gmail env/credential half — K1 is PARTIAL |
+| `TASKS.md:767-768` (T4362–T4364), `:884` (T4450) | "real tool implementations", "82 replacements all point at existing paths" | name tables only; `SOURCE_MAPPING.md:139-145` still names ~20 nonexistent targets (§10.5) |
+| `SOURCE_MAPPING.md:256-258,488` | `odysseus-services/src/hwfit/*.rs` target exists; platform helpers registered in §9.1 | neither is true; only `cookbook_policy.rs`/`cookbook_more.rs` decisions exist, and §9.1 has no platform row |
+| `crates/services/src/tail_ops.rs:89` | `migrate_searxng_settings.py` has "no caller" | invoked by `docker-compose.yml:131` from the SearXNG entrypoint |
+| `sessions.rs:68-69,2231-2234` | 501 because "no model client" | `routes/mod.rs:338-383` builds a real `ReqwestTransport`; the missing orchestration is compaction, not a client |
+| `SOURCE_MAPPING.md:44`, `REWRITE_PLAN.md:92,161,336`, `TASKS.md:880`, `PERFORMANCE_PLAN.md:57,101-119` | "30+ background loops" | `app.py:1033-1272` starts **9** tracked tasks + one awaited reconciliation; the list in `PERFORMANCE_PLAN.md` has 12 rows, one never scheduled |
+
+### 10.5 Source targets that do not exist in the Rust tree
+
+`SOURCE_MAPPING.md:139-145` still points at `odysseus-tools/src/fs/{read,write,edit,patch,ls,glob,grep}.rs`,
+`document.rs`, `admin.rs`, `session.rs`, `subprocess.rs`, `{web,model,interaction,coding,bgjob}.rs`
+and `domains/*.rs`; `crates/tools/src/` contains only `approval, envelope, lib, parsing,
+path_guard, policy, registry, replay, schemas, security, selection, tool_ops`. The
+`odysseus-services/src/hwfit/` directory named at `:256-258` is also absent. These are
+recorded here because they affect the new tasks in §10.1: an implementer following the
+old table cannot find a place to start.
+
+**Definition of Done applies unchanged:** every row above stays `UNIMPLEMENTED` until
+it has a production caller, real data flow, a test that fails if it is stubbed, and a
+real-router integration test where a route is involved (§11, N1/N2). The 14-worker
+audit found **no evidence that the rewrite is feature-complete**; it found a large,
+largely unwired decision layer and roughly 100 previously unmapped behaviours.

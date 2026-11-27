@@ -9,6 +9,7 @@
 
 pub mod app;
 pub mod composer;
+pub mod login;
 pub mod markdown;
 pub mod models;
 pub mod pwa;

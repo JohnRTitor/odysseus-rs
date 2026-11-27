@@ -201,7 +201,7 @@ logic and moves into `interactive_gate` as an explicit hook.
 Status legend: **U** = UNIMPLEMENTED (all rows, since nothing is built).
 `Phase` is the target phase from `REWRITE_PLAN.md` §5.
 
-### 4.1 Chat & streaming (9) — Phase 4
+### 4.1 Chat & streaming (8) — Phase 4
 
 | Method | Current path | Target | Notes |
 |---|---|---|---|
@@ -235,7 +235,7 @@ Headers: `X-Tz-Offset`, `X-Tz-Name` (request); `X-Odysseus-Run-Id` (response).
 entirely. A transitional compatibility shim accepting `application/x-www-form-urlencoded`
 should be kept for one release.
 
-### 4.2 Sessions (21) — Phase 1
+### 4.2 Sessions (18) — Phase 1
 
 `GET /api/sessions` · `POST /api/session` · `PATCH /api/session/{sid}` ·
 `POST /api/session/{sid}/inject_messages` · `POST /api/session/{sid}/delete` (beacon) ·
@@ -263,7 +263,7 @@ with a sanitised filename (`test_session_export_filename.py`).
 `POST /api/session/{sid}/fork` · `GET /api/conversations/topics` ·
 `GET /api/session/{sid}/context` · `POST /api/session/{sid}/compact`
 
-### 4.4 Auth, users, 2FA, settings, integrations (30) — Phases 0, 20, 21
+### 4.4 Auth, users, 2FA, settings, integrations (29) — Phases 0, 20, 21
 
 **Auth-exempt** (must stay exempt): `/api/auth/setup`, `/signup`, `/login`, `/logout`,
 `/status`, `/features`, `/settings`, `/integrations/presets`, `/api/health`,
@@ -317,7 +317,7 @@ background poller checks.
 **`GET /api/email/oauth/google/callback` is exempt from session auth** (validated by
 signed `state`). Preserve exactly.
 
-### 4.6 Documents & PDF (24) — Phase 8
+### 4.6 Documents & PDF (23) — Phase 8
 
 ```
 POST   /api/document                              PUT/PATCH/DELETE /api/document/{doc_id}
@@ -339,7 +339,7 @@ POST   /api/document/{id}/prepare-signed-reply
 `attachment`. Temp files unlinked after response via a `Drop` guard or a
 `tokio::fs::remove_file` in a spawned task.
 
-### 4.7 Gallery & image (32) — Phase 17
+### 4.7 Gallery & image (33) — Phase 17
 
 ```
 POST   /api/gallery/upload · gallery/{id}/replace · gallery/{id}/rename · gallery/{id}/rotate
@@ -377,7 +377,7 @@ Verified as **19** method+path combinations in `routes/calendar_routes.py`
 `PUT/DELETE /api/calendar/events/{uid}` · `POST /api/calendar/import` (multipart `.ics`) ·
 `GET /api/calendar/export/{cal_id}` (download) · `POST /api/calendar/quick-parse`
 
-### 4.9 Cookbook / model serving (16) + shell (6) — Phases 13, 18
+### 4.9 Cookbook / model serving (17) + shell (6+4 package routes) — Phases 13, 18
 
 Nearly every cookbook route is `require_admin`. All interpolated `ssh`/`docker`/`tmux`
 values pass through `validate_remote_host` / `validate_ssh_port`.
@@ -414,7 +414,7 @@ device-flow routes below are a separate concern. All admin-gated. Probe SSE even
 `POST /api/probe-selected` · `GET /api/probe` (SSE) · `GET /api/providers` ·
 `GET /api/discover` · `GET /api/default-chat` · `GET/POST /api/tools`
 
-Device flow, 3 providers × 3 routes: `/api/copilot/device/{start,poll,cancel}`,
+Device flow, 2 providers × 3 routes: `/api/copilot/device/{start,poll,cancel}`,
 `/api/chatgpt-subscription/device/{start,poll,cancel}`.
 
 ### 4.11 Memory (13) — Phase 7
@@ -425,7 +425,7 @@ Device flow, 3 providers × 3 routes: `/api/copilot/device/{start,poll,cancel}`,
 
 `/add`, `/import` require `can_manage_memory`. All move to JSON (no `Form(...)`).
 
-### 4.12 Notes (11) — Phase 12
+### 4.12 Notes (10) — Phase 12
 
 `GET/POST /api/notes` · `GET/PUT/DELETE /api/notes/{id}` ·
 `POST /api/notes/{id}/pin` · `/archive` · `/items/{index}/toggle` ·
@@ -447,7 +447,7 @@ Device flow, 3 providers × 3 routes: `/api/copilot/device/{start,poll,cancel}`,
 segment (`/audit-all/status`) which the router matches ahead of the `{skill_id}`
 capture — structural, not incidental.
 
-### 4.14 Tasks & assistant (30) — Phase 13
+### 4.14 Tasks & assistant (28) — Phase 13
 
 `GET/POST /api/tasks` · `/tasks/onboarding` · `/tasks/notifications` ·
 `GET/PUT/DELETE /api/tasks/{id}` · `POST /api/tasks/{id}/{pause,resume,revert,run,stop,clear-cache}` ·
@@ -465,7 +465,7 @@ Assistant: `GET /api/assistant/session` · `GET/PATCH /api/assistant/settings` �
 optional slash. Behaviour: 404 on token mismatch (enumeration-safe), 409 if already
 running, auto-pause admin-only-action tasks for non-admins.
 
-### 4.15 Research (14) — Phase 11
+### 4.15 Research (15) — Phase 11
 
 `GET /api/research/active` · `/status/{sid}` · `/library` · `/detail/{sid}` ·
 `POST /api/research/start` · `/cancel/{sid}` · `/result/{sid}` · `/result-peek/{sid}` ·
@@ -527,7 +527,7 @@ Must remain an explicit Axum route (never a server function). Requires bearer sc
 `GET /pair` renders admin HTML and **never mints** (CSRF). `POST /pair` mints a
 chat-scoped token, returns JSON with `?format=json` including a QR PNG data-URI.
 
-### 4.22 Codex / Claude (~20) — Phase 21
+### 4.22 Codex / Claude (28 codex + 1 Claude) — Phase 21
 
 `/api/codex/{capabilities,plugin.zip,todos,emails,memory,…}` and `/api/claude/*`.
 
@@ -536,7 +536,7 @@ chat-scoped token, returns JSON with `?format=json` including a QR PNG data-URI.
 `_as_owner()`. In Rust, this becomes direct service-function calls with an explicit
 owner parameter — no string matching, no request-state mutation.
 
-### 4.23 Remaining tail (48) — Phase 22
+### 4.23 Remaining tail (65 itemised; 7 embedding endpoints omitted) — Phase 22
 
 Vault (6), Contacts (10), Compare (5), Cleanup (2), Backup (2), Prefs (3),
 Presets (8), Workspace (2), Diagnostics (6), Signature (3), Editor drafts (5),
@@ -637,3 +637,28 @@ and ChatGPT provisioning therefore answer 503/502 in the shipped binary despite
 having handler code. Installing a real `HttpTransport` (with explicit timeouts and
 pinned connect where required) is a precondition for calling any of those endpoints
 implemented.
+
+### 7.4 Second-pass corrections (14-worker audit, 2026-11-27)
+
+**Endpoint counts.** The §4 heading counts were re-grepped from the canonical
+(non-shim) route files and corrected: chat 8 (not 9), sessions 18 (not 21), auth 29
+(not 30), documents 23 (not 24), gallery 33 (not 32, including three paths already
+marked REMOVED), notes 10 (not 11), tasks+assistant 28 (not 30), research 15 (not 14),
+cookbook 17 (not 16, plus four cookbook-prefixed package routes in `shell_routes.py`),
+codex 28 + Claude 1 (not ~20), device flow **2** providers (not 3), and the remaining
+tail's own itemisation sums to 65 (not 48). `FEATURE_INVENTORY.md:330` (F220) still
+claimed calendar 16 endpoints; the source has 19 (`calendar_routes.py:832-1619`).
+
+**Missing family.** `embedding_routes.py:112-374` mounts **seven** admin endpoints
+(model catalog/download/status/delete, endpoint POST/DELETE plus status), absent from
+§4.23 and §7.1. The endpoint-change handler resets RAG singleton, HTTP-embed down
+latch, lane state, tool index and Chroma client; no Rust route or reset cascade exists
+(F437/T4495). `routes/stt_routes.py` has two routes (not one) and
+`routes/emoji_routes.py` one (not ~3).
+
+**Runtime gap (unchanged verdict).** `crates/web/src/app.rs:485-515` still mounts only
+57 API method+path combinations / 50 unique paths. Unknown `/api/*` paths are handed
+to `ui_shell` at `app.rs:513`, so a missing family answers HTML rather than a clean
+404. With `GET /` included the router table is 58/51. The full list of route families
+with no Rust route, the 0/33 tool-handler state and the complete stub inventory are
+in `INCOMPLETE.md` §10.3.

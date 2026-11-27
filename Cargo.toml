@@ -181,10 +181,27 @@ leptos_router = "0.8"
 leptos_meta = "0.8"
 leptos_axum = "0.8"
 leptos-use = "0.8"
+# Shadcn component crates for the login surface (T0433/A1). Individual crates,
+# not the umbrella `leptos-shadcn-ui`: the latter's default feature is
+# `all-components` (47 crates), while AGENTS.md §12.3 requires enabling only
+# what is used. All are MIT; `default-features = false` is explicit so a future
+# default cannot silently pull a stylesheet or extra runtime into the wasm build.
+# Pinned to 0.6.x: 0.9.x pulls `leptos-shadcn-signal-management`, which depends
+# on `chrono` (RUSTSEC-2026-0543, unmaintained) and drags in an unrecorded
+# native-time-zone crate. 0.6.x has the same component surface without either.
+leptos-shadcn-button = { version = "=0.6.0", default-features = false }
+leptos-shadcn-input = { version = "=0.6.1", default-features = false }
+leptos-shadcn-label = { version = "=0.6.0", default-features = false }
+leptos-shadcn-card = { version = "=0.6.0", default-features = false }
+leptos-shadcn-checkbox = { version = "=0.6.0", default-features = false }
 console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-gloo-net = "0.6"
+# Browser transport for the login page. Only the hydrate build uses it; the
+# server already owns reqwest through odysseus-llm and must not grow another
+# HTTP client (AGENTS.md §8).
+gloo-net = { version = "0.6", default-features = false, features = ["http"] }
+web-sys = "0.3"
 gloo-timers = { version = "0.3", features = ["futures"] }
 
 # --- dev / test (T0005) ---

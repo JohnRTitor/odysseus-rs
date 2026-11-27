@@ -117,6 +117,7 @@ pub fn App() -> impl IntoView {
                 <Router>
                     <Routes fallback=NotFound>
                         <Route path=path!("") view=Home/>
+                        <Route path=path!("/login") view=crate::login::LoginPage/>
                         <Route path=path!("/sessions") view=crate::sessions::SessionsPage/>
                         <Route path=path!("/settings") view=Settings/>
                         <Route path=path!("/models") view=Models/>

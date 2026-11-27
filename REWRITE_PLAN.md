@@ -89,7 +89,7 @@ All numbers measured, not estimated.
 | Raw-sqlite3 sidecar tables | 15 (`data/scheduled_emails.db`) |
 | Python tests | **829** files / **109,715 LOC** |
 | JS tests | 5 `.mjs` files (**not run by CI**) |
-| Background loops at startup | 30+ (`app.py:1056-1270`) |
+| Background loops at startup | 9 tracked + 1 awaited (`app.py:1033-1272`); the "30+" claim in earlier docs was wrong (§10.4 audit) |
 
 Largest Python files: `src/agent_loop.py` 6,455 · `routes/email_routes.py` 6,152 ·
 `routes/cookbook_routes.py` 4,583 · `src/llm_core.py` 3,730 · `routes/model_routes.py` 2,717.
@@ -158,7 +158,7 @@ These are load-bearing behaviours, not incidental complexity:
 | 3 coexisting SSRF policies | `url_safety.py` (permissive), `url_security.py` (strict), pinned variants | One configurable policy |
 | Route-ordering hazards | `/api/skills/{id}` declared before `/audit-all/status`; `/api/tasks/{id}` before `/runs/recent`; `GET /api/search` defined twice | Declarative routing, no order dependence |
 | `/api/hwfit/*` shells out over SSH with **no admin gate** | `hwfit_routes.py:185-412` | Admin-gated, or documented as a fix |
-| 30+ background loops started unconditionally | `app.py:1056-1270` | Audited task set, opt-in where appropriate |
+| 9 tracked background loops + one awaited reconciliation | `app.py:1033-1272` (second-pass audit, `INCOMPLETE.md` §10.4) | Audited task set, opt-in where appropriate |
 | `MAX_DEBATE_ROUNDS`, `escalate_and_learn()`, `SESSIONS_FILE` for chat sessions, `src/config.py` | vestigial | Not migrated; documented |
 
 ### 3.3 Dead / vestigial code — documented, NOT migrated
@@ -333,7 +333,7 @@ See `PERFORMANCE_PLAN.md` for the full treatment. Summary of the honest position
 
 Rust will improve throughput (serialization, SSE parsing, query overhead) and startup
 (import graph, not lazy init). It will **not** automatically reduce idle RSS unless the
-30+ unconditional background loops are audited — that is an application-logic win
+The 9 tracked startup loops (plus one awaited reconciliation) are audited — that is an application-logic win
 available in any language, and claiming it as a Rust win would be dishonest.
 
 ---

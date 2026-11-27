@@ -54,7 +54,7 @@ state · unnecessary serialization · filesystem activity · network activity.
 | # | Hotspot | Category | Severity |
 |---|---|---|---|
 | H1 | Import-time initialisation | Python runtime | **High** |
-| H2 | 30+ unconditional background loops | Application logic / polling | **High** |
+| H2 | 9 tracked startup loops + one awaited reconciliation (`app.py:1033-1272`; corrected by the 2026-11-27 audit) | Application logic / polling | **High** |
 | H3 | SSE stream parsing | Serialization | Med |
 | H4 | Tool-call text parsing | CPU (regex) | Med |
 | H5 | JSON request/response | Serialization | Med |
@@ -98,7 +98,7 @@ Expect the single largest improvement here.
 
 ---
 
-### H2 — 30+ unconditional background loops · **application logic / polling**
+### H2 — 9 tracked startup loops + one awaited reconciliation · **application logic / polling**
 
 **CURRENT.** `app.py:1056-1270` starts, unconditionally at startup:
 

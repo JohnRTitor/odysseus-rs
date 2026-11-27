@@ -249,6 +249,55 @@ async fn the_compiled_stylesheet_is_referenced_and_actually_served() {
     );
 }
 
+/// T0433/A1: `/login` is a real Leptos route, not the shell's 404 fallback.
+/// A `fallback` would still answer 200 with "Not found", so the body has to be
+/// checked as well as the status.
+#[tokio::test]
+async fn the_login_page_is_a_registered_route() {
+    let response = odysseus_web::app::router(&state())
+        .oneshot(from_loopback("/login"))
+        .await
+        .expect("router responds");
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .expect("body reads");
+    let html = String::from_utf8_lossy(&body);
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        html.contains("data-testid=\"login-page\""),
+        "/login fell through to the shell's NotFound route: {html}"
+    );
+    assert!(
+        html.contains("Sign In"),
+        "the login form must render its submit label server-side: {html}"
+    );
+}
+
+/// The shadcn component crates emit their utility classes from dependency
+/// sources. If the pinned copy in `crates/ui/style/shadcn-classes.rs` drifts,
+/// Tailwind silently emits no declarations and the form arrives unstyled — the
+/// build stays green, so this assertion is the only guard.
+#[tokio::test]
+async fn shadcn_login_classes_have_real_css_declarations() {
+    const HREF: &str = "/pkg/odysseus-ui.css";
+    let response = odysseus_web::app::router(&state())
+        .oneshot(from_loopback(HREF))
+        .await
+        .expect("router responds");
+    let body = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .expect("body reads");
+    let css = String::from_utf8_lossy(&body);
+    for class in [".bg-primary", ".border-input", ".text-muted-foreground"] {
+        assert!(
+            css.contains(class),
+            "compiled Tailwind output is missing {class}; re-copy the shadcn class \
+             strings into crates/ui/style/shadcn-classes.rs and rebuild"
+        );
+    }
+}
+
 /// The favicon is a committed source asset under `site/static`, not a data URI.
 /// A data-URI icon would need `img-src data:` in the CSP, which this deployment does
 /// not grant, so the file has to be served for the icon to appear at all.

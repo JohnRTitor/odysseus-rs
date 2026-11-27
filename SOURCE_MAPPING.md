@@ -41,7 +41,7 @@ injected.
 | `/api/generated-image/{filename}` `:513` | `routes/generated_image.rs` | Web | Response shaping + owner check. |
 | ~40 `include_router()` calls `:642-864` | `odysseus-web/src/router.rs` | Web | Becomes a declarative route tree. |
 | All `@app.get("/")`, `/notes`, `/calendar`, … `:892-949` | `odysseus-ui` shell routes | UI | Leptos routes replace path→DOM-click dispatch. |
-| `_startup_event()` `:1033-1272` | `apps/odysseus-server/src/bootstrap.rs` | Application | 30+ background loops → an explicit, audited task list. |
+| `_startup_event()` `:1033-1272` | `apps/odysseus-server/src/bootstrap.rs` | Application | 9 tracked startup loops + one awaited reconciliation (`app.py:1033-1272`; the earlier "30+" figure was wrong — see §11.3) → an explicit, audited task list. |
 | `_shutdown_event()` `:1274-1297` | `apps/odysseus-server/src/bootstrap.rs` | Application | |
 | `uvicorn.run(...)` `:1300-1306` | `main.rs` | Web | `APP_BIND` / `APP_PORT` preserved. |
 
@@ -514,3 +514,44 @@ dev/ops utilities, `launcher.py`, `setup.py`, `src/assistant_log.py` and
 `crates/services/**` are pure decision layers reachable only from tests. Before
 marking any of them done, add the route/store dependency, wire a production caller
 and add an integration test over the real router (`REWRITE_PLAN.md` §11).
+
+---
+
+## 11. Second-pass audit corrections (2026-11-27)
+
+`INCOMPLETE.md` §10 records the 14-worker re-audit. This section corrects targets that
+the first audit missed; a path marked **absent** does not exist in this tree.
+
+### 11.1 Absent targets still present in §3/§5/§6
+
+| Claimed target | Reality (verified) |
+|---|---|
+| `odysseus-tools/src/fs/{read,write,edit,patch,ls,glob,grep}.rs`, `document.rs`, `admin.rs`, `session.rs`, `subprocess.rs`, `{web,model,interaction,coding,bgjob}.rs`, `domains/*.rs` (`:139-145`) | **Absent.** `crates/tools/src/` contains only `approval, envelope, lib, parsing, path_guard, policy, registry, replay, schemas, security, selection, tool_ops`. The 33 concrete handlers (F443) and their security gates (F429) have no target path; use `tool_ops.rs` for the name table and add real handler modules there. |
+| `odysseus-services/src/hwfit/*.rs` (`:256-258`) | **Absent.** The only real counterparts are test-only decisions in `crates/services/src/cookbook_policy.rs:511-536,1156-1706` and `cookbook_more.rs:764-772`; the hwfit catalogue/profile/ranking behaviour is F439. |
+| `deploy/` (`:334-337`) | **Absent.** Docker entrypoint, SearXNG wrapper and headless admin bootstrap (F428) have no destination yet. |
+| `odysseus-services/src/platform.rs` (implied at `:488`) | **Absent.** Only `shell_policy.rs:1305-1361` (`pid_alive`/platform probe) and `cookbook_policy.rs:430-484` (SSH host validation) exist; the full helper surface is F428. |
+
+### 11.2 Newly mapped source with no target (registered in `FEATURE_INVENTORY.md` §T)
+
+`core/database.py` `research_pending` helpers; `app.py:960-986` client-perf sink;
+`docker/entrypoint.sh` + `docker-compose.yml:116-132`; `integrations.py:746-810`;
+`ai_interaction.py` legacy tool bodies; `agent_loop.py` LoRA/minimal prompt paths;
+`model_capabilities.py` + eight readers (canonical layer); `tools/system.py`,
+`admin_tools.py`, `tools/{vault,research,notes,calendar}.py` tool bodies and gates;
+`embedding_lanes.py` fingerprint reset, `embeddings.py` runtime policy,
+`embedding_routes.py` seven endpoints; `services/hwfit/**`; `services/search/cache.py`;
+`cookbook_helpers.py` serve-command gate; both `odysseus_api.py` plugin CLIs;
+`emailLibrary/utils.js` sanitizer, `document.js` draft/suggestion flows,
+`chat.js` send/recovery, `censor.js`, `fileHandler.js`, `voiceRecorder.js`,
+`composerArrowUpRecall.js`, `signature.js`, `startupShell.js`, `workspace.js`,
+`presets.js`; plus 40+ persistence keys listed in `INCOMPLETE.md` §10.2/N16.
+
+### 11.3 Corrected behaviour claims
+
+`FEATURE_INVENTORY.md:177` (F103) and `:217` here: `model_capabilities.py` is a
+canonical normalisation layer, not merely vision/tool detection. `FEATURE_INVENTORY.md:227`
+(F147): annotations use `- value <!-- annotation id=… -->`, not `{{annot:...}}`.
+`:256-258`: hwfit target absent (above). `:488`: `platform_compat` behaviours are not
+in `INCOMPLETE.md` §9.1; they are now F428. `DATA_MIGRATION.md:561` must add
+`email_accounts.smtp_password`. K1 (`INCOMPLETE.md:768`) is PARTIAL: only
+`confine_mcp_oauth_path` landed, not the `GMAIL_*` credential bridge.

@@ -643,3 +643,42 @@ after ~5.3 s, so the app is covered and unclickable for roughly five seconds on 
 load. Python makes it inert as soon as the shell is wired
 (`startupShell.js:35-63,122-153`). Call the stop hook at the equivalent point before
 exposing any interactive surface (T4475).
+
+---
+
+## 11. Second-pass UI audit (2026-11-27)
+
+The 14-worker re-audit (`INCOMPLETE.md` §10) found further frontend behaviour with no
+target and no production component. It is registered as F433–F435, F440, F442 and F446
+in `FEATURE_INVENTORY.md` §T with tasks T4491–T4493, T4498, T4500 and T4505.
+
+### 11.1 Persistence keys missing from §7.1
+
+The keys above are in addition to the re-audit list at `:616-626`:
+
+- **Email** (`emailLibrary.js`, `emailInbox.js`, `emailLibrary/state.js`): `odysseus.email.showTags`, `odysseus-email-last-seen-uid`, `odysseus.email.lastAccountId`, `odysseus.email.list.<account|folder|filter|attachments>` (sessionStorage, 10 min), `odysseus.email.bubblesDisabled` (written, never read), `odysseus.email.summaryCollapsed`.
+- **Documents** (`document.js`, `documentLibrary.js`): `odysseus-doc-open-<sid>`, `odysseus-doc-minimized-<sid>`, `odysseus-doc-actions-recent`, `odysseus-doc-fontsize`, `odysseus-suggestions-<docId>`, `odysseus.email.replyDraft.v1:<encoded>` (45-day expiry), `doclib-pos`.
+- **Notes/calendar**: `odysseus-notes-view`, `odysseus-notes-first-open-hint-v1`, `odysseus-note-draft-<id|__new__>`, five flat reminder keys, `odysseus.cal.detailH`, `cal-notif-fired`.
+- **Sessions/gallery/skills**: `ody-incognito-sessions`, `odysseus-folder-state`, `odysseus-folder-order`, `ody-swipe-hint-shown`, `ody-session-active`, `gallery-known-empty`, `gallery-fresh-chat-upload`, `skillsSectionsCollapsed`.
+- **Cookbook/editor**: `cookbook-presets`, `cookbook-tasks`, `cookbook-serve-state`, `cookbook-serve-favorite-models`, `cookbook-removed-tasks`, `cookbook-last-state`, `cookbook_dl_tab_folded_v1`, `odysseus-cookbook-shared-state-leader`, `cookbook_cached_models_scan_v3_ltx_video`, `hwfit_*` (4 keys), `ge-tool-model-<tool>`, `ge-right-panel-width`, `ge-shortcuts-pos`.
+- **Chat/compare/model**: `research.synapseMinimized`, `odysseus-research-settings[-collapsed]`, `odysseus-compare-votes` (cap 200), `odysseus-compare-selections-<mode>`, `odysseus-compare-synth-<mode>`, `odysseus-shuffle-pool-excluded`, `odysseus-model-collapsed`, `models-order`.
+- **Shell** (`storage.js` and widgets): `sidebar-collapsed`, `sidebar-width`, `currentSessionId`, `compare-save-results`, `compare-continue-chat`, `compare-blind`, `compare-randomize`, `odysseus-model-expanded`, `odysseus-model-endpoints`, `odysseus-selected-model`, `odysseus-sessions-sort`, `odysseus-search-scope`, `odysseus-incognito`, `odysseus-rag-active`, `odysseus-mcp-active`, `sidebar-section-order`, `admin-last-tab`, `odysseus-density`, `odysseus-workspace`, `section-collapsed`, `odysseus.signature.smoothness`, `odysseus-hidden-presets`, `odysseus-char-sessions`, `odysseus-recent-colors`, `odysseus-ui-visibility`, `odysseus-hint-drag-to-snap-seen`, `odysseus-tour-autoplay-seen-<tour>`, dynamic `winsize-<id>` and `odysseus.addModels.<sectionId>.open`.
+
+`crates/ui/src/settings_ui.rs:2532` already declares `section-collapsed` and
+`:2604` `odysseus-recent-colors` without a doc entry; `shell_ui.rs:3029-3124` covers
+only the 13 first-audit keys. T4500 owns typed accessors and a drift test.
+
+### 11.2 Behavioural gaps
+
+- **Send/recovery** (`chat.js`): API-key exfiltration confirm, no cross-user favourite auto-pick, context pill and compact popup, while-streaming queue, three-handshake reconnect, rich-vs-plain resume finalization, tab-stall lock release, edit/regenerate attachment preservation.
+- **Email** (`emailLibrary/utils.js`, `document.js`): four-pass HTML sanitizer with control-compaction, blocked remote images loaded only on user action via `no-referrer` blob URLs, exact-address reply-all exclusion across multiple own accounts, 45-day reply draft, send side-effects after confirmed success.
+- **Document/gallery** (`document.js`, `galleryEditor.js`, `test_gallery_*`): suggestion queue with stale-text guard, commit-then-unlink delete ordering, EXIF orientation-aware display dimensions, project-file validation for arbitrary image URLs/unbounded dimensions.
+- **Shell** (`censor.js`, `fileHandler.js`, `voiceRecorder.js`, `composerArrowUpRecall.js`, `signature.js`, `slashAutocomplete.js`, `startupShell.js`, `providerDeviceFlow.js`, `workspace.js`, `presets.js`): streaming censor observer (100 ms, then 2 s ×30, final 60 s), upload failure retry retaining `pendingFiles`, four STT modes, draft/IME-guarded prompt recall, signature smoothness, slash ranking with skill-catalog merge, deferred route opener and `modal-dismissed` arbitration, admin device-flow runner, workspace/character-chat state.
+- **Emoji shortcodes**: `emojiShortcodes.js:23-456` (≈370 shortcodes, strict token boundaries) is explicitly disabled in Rust (`crates/ui/src/markdown/disabled.rs:20-24`) with no `REMOVED` decision. T4505 must record a port-or-REMOVE decision; F305 cannot stay UNIMPLEMENTED while the Rust path silently diverges.
+
+### 11.3 Persistence-key divergence
+
+`crates/services/src/notes_policy.rs:16-19,27-32,305-359` uses owner+note-scoped
+reminder keys instead of Python's five flat keys. This is a deliberate privacy
+improvement, but it is recorded only in code; T4500 decides whether it is documented
+as REPLACED or reverted for byte-level parity.

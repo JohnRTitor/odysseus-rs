@@ -48,7 +48,13 @@ default = []
 # route sets 404 on it). It is axum-specific, so it is not dragged into the
 # `hydrate` build, where there is no server response to amend.
 ssr = ["leptos/ssr", "leptos_meta/ssr", "leptos_router/ssr", "dep:leptos_axum", "dep:http"]
-hydrate = ["leptos/hydrate", "dep:console_error_panic_hook", "dep:wasm-bindgen"]
+hydrate = [
+    "leptos/hydrate",
+    "dep:console_error_panic_hook",
+    "dep:wasm-bindgen",
+    "dep:gloo-net",
+    "dep:web-sys",
+]
 
 [dependencies]
 odysseus-domain = { workspace = true }
@@ -67,6 +73,14 @@ serde = { workspace = true, features = ["derive"] }
 # see AGENTS.md §12.3.
 serde_json = { workspace = true }
 
+# Login surface (T0433/A1). Each component is an individual shadcn crate so the
+# hydrate build carries only what the login form uses.
+leptos-shadcn-button = { workspace = true }
+leptos-shadcn-input = { workspace = true }
+leptos-shadcn-label = { workspace = true }
+leptos-shadcn-card = { workspace = true }
+leptos-shadcn-checkbox = { workspace = true }
+
 # Markdown rendering (T0530-T0532, `UI_MIGRATION.md` §5). Versions are
 # centralised in the workspace manifest so the sanitizer cannot diverge.
 pulldown-cmark = { workspace = true }
@@ -75,6 +89,19 @@ regex = { workspace = true }
 
 console_error_panic_hook = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
+gloo-net = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = [
+    "Storage",
+    "Window",
+    "Location",
+    "HtmlInputElement",
+    "HtmlElement",
+    "Document",
+    "Element",
+    "EventTarget",
+    "Event",
+    "VisualViewport",
+] }
 
 # `leptos/ssr` is what turns on `tachys/ssr`, and `tachys/ssr` is what makes
 # `RenderHtml::to_html` produce markup instead of panicking with "You are
